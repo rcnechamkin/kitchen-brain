@@ -81,7 +81,7 @@ async fn out_of_it_then_bought(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(added["result"], "added");
     assert_eq!(added["list"], "Fred Meyer");
-    assert_eq!(added["item"]["aisle"], "Household");
+    assert_eq!(added["item"]["aisle"], "Cleaning");
     assert_eq!(added["known"], true);
     assert_eq!(state_of(&app, "Dishwasher Pods").await, "OUT");
 
@@ -627,4 +627,34 @@ async fn things_can_be_kept_in_the_pantry_from_a_search(pool: PgPool) {
     assert!(names.contains(&"Lime") && names.iter().any(|n| n.eq_ignore_ascii_case("gochujang paste")));
     let (status, _) = call(&app, "POST", "/api/v1/stock", Some(json!({"item": "  "}))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test]
+async fn new_things_land_in_aisles_people_would_guess(pool: PgPool) {
+    let app = app(pool);
+    let costco = list_id(&app, "Costco").await;
+    let url = format!("/api/v1/lists/{costco}/items");
+    for (typed, aisle) in [
+        ("frozen mango chunks", "Frozen"),
+        ("dish soap", "Cleaning"),
+        ("cat food", "Pets"),
+        ("lavender fabric softener", "Laundry"),
+        ("kids toothbrush", "Personal care"),
+        ("everything bagel seasoning", "Spices"),
+        ("hot dog buns", "Deli"),
+        ("hazelnut coffee creamer", "Dairy"),
+        ("vitamin d", "Pharmacy"),
+        ("quinoa salad", "Pasta, rice & beans"),
+        ("birthday candles", "Other"),
+    ] {
+        let (_, added) = call(&app, "POST", &url, Some(json!({ "item": typed }))).await;
+        assert_eq!(added["item"]["aisle"], aisle, "{typed}");
+    }
+    // The catalog's catch-alls are split up, and hand-picked aisles are left alone.
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    let aisle_of = |n: &str| stock.as_array().unwrap().iter().find(|s| s["name"] == n).map(|s| s["aisle"].as_str().unwrap().to_string());
+    assert_eq!(aisle_of("Peanut Butter").as_deref(), Some("Breakfast & spreads"));
+    assert_eq!(aisle_of("Shampoo").as_deref(), Some("Personal care"));
+    assert_eq!(aisle_of("Red Wine Vinegar").as_deref(), Some("Oil & vinegar"));
+    assert_eq!(aisle_of("Toilet Paper").as_deref(), Some("Paper goods"));
 }

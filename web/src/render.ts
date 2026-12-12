@@ -1,6 +1,6 @@
 // Draws the two places (List, Pantry) from the saved state.
 import {
-  addItem, addSet, find, keepInPantry, parseQuantity, bought, clearCart, dismissHint, haveTheRest, moveEntry, otherList, pickUp, removeEntry,
+  addItem, addSet, find, keepInPantry, sortPantry, parseQuantity, bought, clearCart, dismissHint, haveTheRest, moveEntry, otherList, pickUp, removeEntry,
   setStock, show, showOnly, tapStaple, toggle,
 } from "./actions";
 import { button, el, icon } from "./dom";
@@ -68,8 +68,20 @@ function row(r: Row): HTMLLIElement {
 function section(title: string, rows: Node[], action?: Node, cls = ""): Node[] {
   const end = action ?? el("span", { className: "n" }, String(rows.length));
   const h2 = el("h2", { className: cls }, el("span", {}, title), el("i", { className: "rule" }), end);
-  h2.dataset.aisle = title;
+  h2.dataset.jump = title;
   return [h2, el("ul", { className: cls }, ...rows)];
+}
+
+/** A to Z, under a letter each, so nobody has to remember which aisle a thing was put in. */
+function byLetter<T extends { name: string }>(rows: T[], draw: (row: T) => Node): Node[] {
+  const sorted = [...rows].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const groups = new Map<string, Node[]>();
+  for (const r of sorted) {
+    const first = r.name.normalize("NFD").charAt(0).toUpperCase();
+    const letter = /[A-Z]/.test(first) ? first : "#";
+    groups.set(letter, [...(groups.get(letter) ?? []), draw(r)]);
+  }
+  return [...groups].flatMap(([letter, drawn]) => section(letter, drawn, undefined, "letter"));
 }
 
 function byAisle<T extends { aisle: string; aislePos: number; name: string }>(rows: T[], draw: (row: T) => Node): Node[] {
@@ -223,12 +235,15 @@ function pantryView(): Node[] {
   const hints = pantryHints();
   if (state.find.trim()) return foundView(hints);
   if (!state.pantry.length) return [empty("Nothing in the Pantry yet.")];
-  const draw = (s: Staple): Node => stapleRow(s, hints.get(s.id));
-  if (state.pantryOnly) return byAisle(state.pantry.filter((s) => s.state === state.pantryOnly), draw);
+  const az = state.pantrySort === "az";
+  // A to Z shows each thing's aisle under it, so where it lives is learned by looking.
+  const draw = (s: Staple): Node => stapleRow(s, hints.get(s.id), az);
+  const group = (rows: Staple[]): Node[] => (az ? byLetter(rows, draw) : byAisle(rows, draw));
+  if (state.pantryOnly) return group(state.pantry.filter((s) => s.state === state.pantryOnly));
   const kept = state.pantry.filter((s) => s.staple !== false);
   const unmarked = kept.filter((s) => s.state === "UNKNOWN").length;
   const setup = unmarked ? [lead(`${unmarked} not marked yet`, button("link", haveTheRest, "We have them"))] : [];
-  return [...setup, ...byAisle(state.pantry, draw)];
+  return [...setup, ...group(state.pantry)];
 }
 
 /** What the find box turned up, best first, with each row's aisle; and a way to add what isn't there. */
@@ -260,25 +275,34 @@ function foundView(hints: Map<string, Hint>): Node[] {
   return out;
 }
 
-/** Aisle names across the top of the Pantry; a tap jumps there, and the one you're in is underlined. */
+/** Across the top of the Pantry: how it's sorted (tap to switch), then letters or aisles
+ *  to jump to. The one on screen is underlined. */
 function drawAisleBar(): void {
   const on = state.view === "pantry" && !state.find.trim() && state.lists.length > 0;
-  const aisles = on ? [...view.querySelectorAll<HTMLElement>("h2[data-aisle]")] : [];
-  aisleBar.hidden = aisles.length < 2;
+  const heads = on ? [...view.querySelectorAll<HTMLElement>("h2[data-jump]")] : [];
+  aisleBar.hidden = !heads.length;
   if (aisleBar.hidden) return void aisleBar.replaceChildren();
-  aisleBar.replaceChildren(
-    ...aisles.map((h2) => {
-      const name = h2.dataset.aisle ?? "";
+  const az = state.pantrySort === "az";
+  const sort = Object.assign(button("sort", () => sortPantry(az ? "aisle" : "az"), az ? "A–Z" : "Aisles"), {
+    ariaLabel: az ? "Sorted A to Z. Sort by aisle" : "Sorted by aisle. Sort A to Z",
+  });
+  aisleBar.classList.toggle("letters", az);
+  const jumps = el(
+    "div",
+    { className: "jumps" },
+    ...heads.map((h2) => {
+      const name = h2.dataset.jump ?? "";
       return Object.assign(button("", () => jumpTo(name), name), { ariaLabel: `Go to ${name}` });
     }),
   );
+  aisleBar.replaceChildren(sort, jumps);
   spy();
 }
 
 const headerBottom = (): number => document.querySelector("header")!.getBoundingClientRect().bottom;
 
 function jumpTo(aisle: string): void {
-  const h2 = view.querySelector<HTMLElement>(`h2[data-aisle="${CSS.escape(aisle)}"]`);
+  const h2 = view.querySelector<HTMLElement>(`h2[data-jump="${CSS.escape(aisle)}"]`);
   if (!h2) return;
   const top = scrollY + h2.getBoundingClientRect().top - headerBottom() + 1;
   scrollTo({ top, behavior: still.matches ? "auto" : "smooth" });
@@ -288,14 +312,15 @@ function jumpTo(aisle: string): void {
 function spy(): void {
   if (aisleBar.hidden) return;
   const line = headerBottom() + 8;
-  const heads = [...view.querySelectorAll<HTMLElement>("h2[data-aisle]")];
+  const heads = [...view.querySelectorAll<HTMLElement>("h2[data-jump]")];
   const atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
   const current = atBottom ? heads[heads.length - 1] : (heads.filter((h) => h.getBoundingClientRect().top <= line).pop() ?? heads[0]);
-  for (const b of aisleBar.querySelectorAll<HTMLElement>("button")) {
-    const on = b.textContent === current?.dataset.aisle;
+  const jumps = aisleBar.querySelector<HTMLElement>(".jumps");
+  for (const b of aisleBar.querySelectorAll<HTMLElement>(".jumps button")) {
+    const on = b.textContent === current?.dataset.jump;
     if (on === (b.ariaCurrent === "true")) continue;
     b.ariaCurrent = on ? "true" : null;
-    if (on) aisleBar.scrollTo({ left: b.offsetLeft - 20, behavior: still.matches ? "auto" : "smooth" });
+    if (on && jumps) jumps.scrollTo({ left: b.offsetLeft - jumps.offsetLeft - 12, behavior: still.matches ? "auto" : "smooth" });
   }
 }
 addEventListener("scroll", spy, { passive: true });
@@ -395,10 +420,10 @@ export function render(): void {
     return;
   }
   const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, hinted, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, hinted, online, queue.length, note?.text, state.find]);
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, hinted, online, queue.length, note?.text, state.find, state.pantrySort]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
-  const here = `${place} ${list} ${pantryOnly} ${lists.length}`;
+  const here = `${place} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort}`;
   if (here === scope && state.find !== foundFor) {
     // Typing in the find box: show the matches at once, from the top, no motion.
     foundFor = state.find;

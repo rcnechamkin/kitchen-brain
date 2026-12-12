@@ -34,6 +34,8 @@ export const state = {
   seenAt: load<Record<string, number>>("seenAt", {}),
   /** "Not now" in the review: item id -> the last trip it was put off until after. */
   snoozed: load<Record<string, string>>("snoozed", {}),
+  /** The Pantry in A to Z order (nothing to remember) or by aisle. */
+  pantrySort: load<"az" | "aisle">("pantrySort", "az"),
   /** The one-time hint about swiping and holding rows has been seen. */
   hinted: load<boolean>("hinted", false),
   online: true,
@@ -49,7 +51,7 @@ export const state = {
 
 const SAVED = [
   "lists", "aisles", "view", "list", "entries", "pantry", "stats", "rhythm", "sets", "shopping",
-  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "hinted",
+  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "hinted", "pantrySort",
 ] as const;
 
 export function save(): void {

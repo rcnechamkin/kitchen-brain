@@ -316,6 +316,13 @@ export function dismissHint(): void {
   redraw();
 }
 
+export function sortPantry(by: "az" | "aisle"): void {
+  state.pantrySort = by;
+  save();
+  scrollTo(0, 0);
+  redraw();
+}
+
 export function find(words: string): void {
   state.find = words;
   redraw();

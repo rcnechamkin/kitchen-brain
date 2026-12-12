@@ -506,23 +506,72 @@ const STAPLE: &str = "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_
         i.is_staple AS staple, i.usual_quantity
  FROM items i JOIN aisles a ON a.id = i.aisle_id";
 
-/// A brand-new item goes in the aisle of the catalog items that share its words
-/// ("chicken thighs" goes where "Chicken Breast" is). The last word counts double,
-/// since that is usually what the thing is. None if nothing matches.
+/// Two words that settle it before any single word does.
+const AISLE_PAIRS: &[(&str, &str, &str)] = &[
+    ("cat", "food", "Pets"), ("dog", "food", "Pets"), ("cat", "treat", "Pets"), ("dog", "treat", "Pets"),
+    ("dish", "soap", "Cleaning"), ("hand", "soap", "Personal care"), ("trash", "bag", "Cleaning"),
+    ("paper", "towel", "Paper goods"), ("paper", "plate", "Paper goods"), ("hot", "dog", "Deli"),
+];
+
+/// Words that say which aisle a thing belongs in, whatever else its name says.
+/// Checked from the last word back, since the last word is usually what the thing is
+/// ("dish soap" is soap; "frozen" and "canned" up front win outright).
+const AISLE_WORDS: &[(&str, &str)] = &[
+    ("frozen", "Frozen"), ("canned", "Cans & jars"),
+    ("bleach", "Cleaning"), ("cleaner", "Cleaning"), ("disinfectant", "Cleaning"), ("wipe", "Cleaning"),
+    ("sponge", "Cleaning"), ("scrubber", "Cleaning"), ("trash", "Cleaning"), ("garbage", "Cleaning"),
+    ("dish", "Cleaning"), ("dishwasher", "Cleaning"), ("swiffer", "Cleaning"), ("mop", "Cleaning"),
+    ("detergent", "Laundry"), ("softener", "Laundry"), ("laundry", "Laundry"), ("dryer", "Laundry"),
+    ("stain", "Laundry"),
+    ("tissue", "Paper goods"), ("napkin", "Paper goods"), ("towel", "Paper goods"), ("toilet", "Paper goods"),
+    ("foil", "Paper goods"), ("plastic", "Paper goods"), ("ziploc", "Paper goods"), ("parchment", "Paper goods"),
+    ("shampoo", "Personal care"), ("conditioner", "Personal care"), ("soap", "Personal care"),
+    ("deodorant", "Personal care"), ("lotion", "Personal care"), ("toothpaste", "Personal care"),
+    ("toothbrush", "Personal care"), ("floss", "Personal care"), ("mouthwash", "Personal care"),
+    ("razor", "Personal care"), ("sunscreen", "Personal care"), ("tampon", "Personal care"),
+    ("medicine", "Pharmacy"), ("vitamin", "Pharmacy"), ("ibuprofen", "Pharmacy"), ("tylenol", "Pharmacy"),
+    ("advil", "Pharmacy"), ("bandage", "Pharmacy"), ("allergy", "Pharmacy"), ("cough", "Pharmacy"),
+    ("litter", "Pets"), ("kibble", "Pets"),
+    ("dressing", "Condiments"), ("relish", "Condiments"), ("pickle", "Condiments"),
+    ("cereal", "Breakfast & spreads"), ("oatmeal", "Breakfast & spreads"), ("syrup", "Breakfast & spreads"),
+    ("jelly", "Breakfast & spreads"), ("pancake", "Breakfast & spreads"),
+    ("chip", "Snacks"), ("cracker", "Snacks"), ("juice", "Drinks"), ("soda", "Drinks"),
+    ("seltzer", "Drinks"), ("coffee", "Drinks"), ("tea", "Drinks"),
+    ("cheese", "Dairy"), ("yogurt", "Dairy"), ("milk", "Dairy"), ("creamer", "Dairy"),
+    ("sauce", "Sauces"), ("seasoning", "Spices"), ("spice", "Spices"),
+];
+
+/// A brand-new item's aisle: a telling word in its name (see `AISLE_WORDS`), else the
+/// aisle of catalog items that share its words ("chicken thighs" goes where "Chicken
+/// Breast" is; whole words only, so "cat" is not "catfish"), the last word counting
+/// double. None (so Other) if nothing matches.
 async fn guess_aisle(tx: &mut PgConnection, raw: &str) -> AppResult<Option<Uuid>> {
     const SKIP: [&str; 8] = ["the", "and", "for", "with", "big", "small", "large", "some"];
     let words: Vec<String> = names::key(raw)
         .split(' ')
         .map(|w| w.chars().filter(char::is_ascii_alphanumeric).collect::<String>())
-        .map(|w| w.trim_end_matches('s').to_string())
+        .map(|w| if w.len() > 3 { w.trim_end_matches('s').to_string() } else { w })
         .filter(|w| w.len() >= 3 && !SKIP.contains(&w.as_str()))
         .collect();
+    let told = |w: &String| AISLE_WORDS.iter().find(|(k, _)| k == w).map(|(_, a)| *a);
+    let pair = words.windows(2).rev().find_map(|p| AISLE_PAIRS.iter().find(|(a, b, _)| p[0] == *a && p[1] == *b).map(|(_, _, aisle)| *aisle));
+    let by_word = words
+        .first()
+        .and_then(|w| told(w).filter(|a| *a == "Frozen" || *a == "Cans & jars"))
+        .or(pair)
+        .or_else(|| words.iter().rev().find_map(told));
+    if let Some(aisle) = by_word {
+        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM aisles WHERE name = $1").bind(aisle).fetch_optional(&mut *tx).await?;
+        if id.is_some() {
+            return Ok(id);
+        }
+    }
     if words.is_empty() {
         return Ok(None);
     }
     Ok(sqlx::query_scalar(
         "SELECT i.aisle_id FROM items i JOIN aisles a ON a.id = i.aisle_id, unnest($1::text[]) WITH ORDINALITY w(word, n)
-         WHERE a.name <> 'Other' AND i.name_key ~ ('\\m' || w.word)
+         WHERE a.name <> 'Other' AND i.name_key ~ ('\\m' || w.word || '(e?s)?\\M')
          GROUP BY i.aisle_id ORDER BY sum(CASE WHEN w.n = $2 THEN 2 ELSE 1 END) DESC, count(*) DESC LIMIT 1",
     )
     .bind(&words)

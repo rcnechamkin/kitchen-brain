@@ -47,10 +47,14 @@ h1, [role="tab"] { margin: 0; font-size: 24px; font-weight: 700; letter-spacing:
 #clear[hidden] { display: none; }
 #clear svg { width: 18px; height: 18px; }
 /* Aisles to jump to: text, like a receipt's headings. */
-#aisles { display: flex; gap: 18px; margin: 4px calc(-1 * var(--gutter)) 0; padding: 0 var(--gutter); overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
-#aisles::-webkit-scrollbar { display: none; }
+#aisles { display: flex; align-items: stretch; margin: 4px calc(-1 * var(--gutter)) 0 0; }
+#aisles .jumps { position: relative; display: flex; gap: 18px; flex: 1; min-width: 0; padding: 0 var(--gutter) 0 14px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+#aisles .jumps::-webkit-scrollbar { display: none; }
 #aisles button { flex: none; min-height: 40px; font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--soft); white-space: nowrap; border-bottom: 2px solid transparent; }
 #aisles button[aria-current="true"] { color: var(--ink); border-color: var(--accent); }
+#aisles .sort { padding-right: 14px; color: var(--accent); border-right: 1px solid var(--line); border-bottom-color: transparent; }
+#aisles.letters .jumps { gap: 0; padding-left: 6px; }
+#aisles.letters .jumps button { min-width: 30px; text-align: center; letter-spacing: 0; font-size: 14px; }
 .found { margin-top: 6px; }
 .keep { margin-top: 20px; }
 .keep p { margin: 0 0 14px; font-size: 17px; color: var(--soft); }

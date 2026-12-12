@@ -26,12 +26,44 @@ function near(typed: string, word: string): boolean {
   return Math.min(...row.slice(Math.max(1, typed.length - allowed))) <= allowed;
 }
 
+/** Short ways of saying a thing. */
+const SHORT: Record<string, string> = {
+  pb: "peanut butter", tp: "toilet paper", evoo: "olive oil", oj: "orange juice", mayo: "mayonnaise",
+  ap: "all purpose", parm: "parmesan", nutella: "chocolate hazelnut spread", pods: "dishwasher pods",
+  "dish soap": "dishwashing soap", detergent: "laundry detergent", tissues: "tissue", soda: "club soda",
+  "bbq": "bbq sauce", ketchup: "ketchup", catsup: "ketchup", ziplock: "ziploc", bandaids: "bandage",
+};
+
+/** Other words people use for an aisle, so "fridge" or "bathroom" finds things. */
+const PLACE: Record<string, string> = {
+  Produce: "fruit veg vegetable fresh",
+  Dairy: "fridge refrigerator cold",
+  Frozen: "freezer",
+  Condiments: "condiment dressing fridge door",
+  "Breakfast & spreads": "breakfast spread cereal",
+  Spices: "seasoning spice herb",
+  "Pasta, rice & beans": "grain dried dry goods",
+  "Cans & jars": "canned can jar",
+  Cleaning: "cleaner cleaning supplies chores kitchen bathroom",
+  Laundry: "wash clothes",
+  "Paper goods": "paper bathroom",
+  "Personal care": "bathroom toiletries hygiene body",
+  Pharmacy: "medicine meds first aid",
+  Household: "home",
+  Pets: "pet",
+};
+
 /** Lower is better; undefined is no match. Every typed word has to land somewhere. */
 export function score(query: string, name: string, aisle: string): number | undefined {
+  const short = SHORT[fold(query)];
+  if (short && fold(short) !== fold(query)) {
+    const full = score(short, name, aisle);
+    if (full !== undefined) return full;
+  }
   const typed = words(query);
   if (!typed.length) return undefined;
   const own = words(name);
-  const place = words(aisle);
+  const place = words(aisle + " " + (PLACE[aisle] ?? ""));
   const whole = fold(name);
   if (whole.startsWith(fold(query))) return 0;
   let worst = 0;

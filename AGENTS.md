@@ -113,11 +113,19 @@ consumption, scans barcodes or types quantities.
 - Loading: saved data shows at once. The skeleton appears only on the very
   first load and only after 250 ms; "Saving" appears only if it takes over a
   second. `render()` skips the redraw when nothing on screen would change.
-- The Pantry has a find box and a bar of aisle names under it. Typing shows
-  matches at once, best first, each with its aisle; typos, plurals and aisle
-  names count (`web/src/find.ts`). A miss offers "Keep it in the Pantry" and
-  "We're out of it" (POST /api/v1/stock). Tapping an aisle jumps to it; the bar
-  underlines the aisle on screen. Tapping Pantry again clears the search.
+- The Pantry is built for "I don't remember what I filed it under". It is A to Z
+  by default, each row showing its aisle, with a letter bar to jump; the first
+  button in the bar switches to by-aisle (remembered per phone). The find box
+  matches names, plurals, a typo or two, short forms ("pb", "tp") and words for
+  places ("fridge", "bathroom"), each result with its aisle (`web/src/find.ts`).
+  A miss offers "Keep it in the Pantry" and "We're out of it" (POST
+  /api/v1/stock). Tapping Pantry again clears the search.
+- Aisles are ones people can guess: no catch-alls (Household was split into
+  Cleaning, Laundry, Paper goods and Personal care; Condiments and Breakfast &
+  spreads came out of Sauces). A new item's aisle comes from `guess_aisle`:
+  "frozen"/"canned" up front, then telling word pairs and words
+  (`AISLE_PAIRS`, `AISLE_WORDS`, last word first), then whole-word overlap with
+  catalog names, else Other.
 - All drawing goes through `row()` and `section()` in `web/src/render.ts`;
   swipe and long press live in `web/src/swipe.ts`.
 - History shows where it is used, in sentences: "N usual things due · Review"
