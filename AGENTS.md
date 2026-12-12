@@ -17,7 +17,7 @@ consumption, scans barcodes or types quantities.
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
-- `ha/`            Home Assistant voice files (they call POST /api/v1/voice/{add,have,remove,list}
+- `ha/`            Home Assistant voice files (they call POST /api/v1/voice/{add,have,low,remove,list}
                    and speak the `speech` field of the reply) and the phrase-sync script
 - `fixtures/`      private household data for future receipt work; never leaves this machine
 
@@ -25,9 +25,14 @@ consumption, scans barcodes or types quantities.
 - The three inventory rules live in `store.rs` and nowhere else:
   listing an item marks it OUT, checking it off marks it STOCKED, "have it"
   removes it from the lists.
-- Stock is coarse on purpose: UNKNOWN, STOCKED, OUT. Never show quantities
-  nobody measured.
-- Every real stock change writes one row to `item_events` (OUT, BOUGHT, HAVE).
+- Stock is coarse on purpose: UNKNOWN, STOCKED, LOW, OUT. Never show quantities
+  nobody measured. LOW means some is left: it takes the item off the lists and
+  the list shows it under "If you're there" (on its usual store's list, or on
+  every list if it has none). Pantry taps go Have, Low, Out, Have.
+- Going back from OUT within 10 minutes (to Have or Low) is a correction: the
+  OUT row is deleted, as with any other undo.
+- Every real stock change writes one row to `item_events` (OUT, BOUGHT, HAVE, LOW).
+  Run-out maths (how long it lasts, days without) only looks at OUT and BOUGHT.
   It is append-only history; all frequency and run-out numbers are computed
   from it. Repeated taps and replayed offline changes must not add rows, and
   un-checking an item removes its BOUGHT row (an undo, not a new run-out).
@@ -58,6 +63,9 @@ consumption, scans barcodes or types quantities.
 ## Phone app design
 - Three places in the bottom bar: List, Pantry, Trends. Stores are text tabs
   inside List. The add box sits at the top so the keyboard never covers it.
+- A tap does the row's main thing (tick it, change its stock). Swiping left
+  shows Edit and the row's second action; a long swipe runs the last one
+  (Remove, with undo). A long press opens the details. No "···" buttons.
 - Rows on hairlines, never cards or boxes in boxes. No pills, shadows,
   gradients, shimmer, emoji or decorative icons. The only floating message is
   the undo bar after a removal; nothing asks "are you sure". Icons are the inline
@@ -77,7 +85,13 @@ consumption, scans barcodes or types quantities.
 - Loading: saved data shows at once. The skeleton appears only on the very
   first load and only after 250 ms; "Saving" appears only if it takes over a
   second. `render()` skips the redraw when nothing on screen would change.
-- All drawing goes through `row()` and `section()` in `web/src/render.ts`.
+- All drawing goes through `row()` and `section()` in `web/src/render.ts`;
+  swipe and long press live in `web/src/swipe.ts`.
+- Trends is sentences, not charts: due soon (from the median of the last five
+  gaps between purchases), what keeps running out, and how often things get
+  bought. Anything without enough history is left out rather than guessed.
+- Aisles are named the way people say them and ordered as a Fred Meyer walk,
+  cold things last. The order is a guess until the store's real order is learned.
 
 ## Commands (on the host, in this folder)
 - Tests: `docker compose -f docker-compose.dev.yml run --rm test`
@@ -89,4 +103,5 @@ consumption, scans barcodes or types quantities.
 HTTPS and access away from home, sign-in, database backup, receipts and price
 history, learning the store's aisle order from check-off order, managing
 aisles and lists from the app, a spoken "we bought X" that logs a purchase
-(today it is treated as "we have X").
+(today it is treated as "we have X"), who did what ("Sam added eggs") until
+there is sign-in.

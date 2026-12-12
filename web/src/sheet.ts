@@ -1,5 +1,5 @@
 // The bottom sheet behind the "more" button on a row: one list line and the item itself.
-import { boughtStaple, editEntry, editItem, removeEntry } from "./actions";
+import { bought, editEntry, editItem, removeEntry } from "./actions";
 import { button, el } from "./dom";
 import { isTemp, state } from "./state";
 import type { Entry, ItemPatch, Staple } from "./types";
@@ -88,7 +88,7 @@ function itemFields(item: ItemFacts): HTMLElement[] {
     (aisleId) => patch({ aisleId }),
   );
   const store = select(
-    [["", "Whichever list I'm on"], ...state.lists.map((l): [string, string] => [l.id, l.name])],
+    [["", "Any store"], ...state.lists.map((l): [string, string] => [l.id, l.name])],
     item.usualListId ?? "",
     (id) => patch({ usualListId: id || null }),
   );
@@ -122,7 +122,7 @@ export function openEntrySheet(entry: Entry): void {
   const item =
     entry.itemId && !isTemp(entry.id)
       ? itemFields({ ...entry, itemId: entry.itemId, staple: entry.staple ?? false, usualListId: entry.usualListId ?? null })
-      : [el("p", { className: "lead" }, "More options once this has synced.")];
+      : [el("p", { className: "lead" }, "More once it's saved.")];
 
   open(
     entry.name,
@@ -137,7 +137,7 @@ export function openEntrySheet(entry: Entry): void {
 export function openStapleSheet(staple: Staple): void {
   open(
     staple.name,
-    ...itemFields({ ...staple, itemId: staple.id, staple: true, usualListId: staple.usualListId ?? null }),
-    closing("Bought it", () => boughtStaple(staple)),
+    ...itemFields({ ...staple, itemId: staple.id, staple: staple.staple ?? true, usualListId: staple.usualListId ?? null }),
+    closing("Bought it", () => bought(staple.id)),
   );
 }

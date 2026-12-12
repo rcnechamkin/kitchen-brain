@@ -61,11 +61,12 @@ export async function sync(): Promise<void> {
       save();
     }
     const lists = await api.lists();
-    const [details, pantry, stats, aisles] = await Promise.all([
+    const [details, pantry, stats, aisles, rhythm] = await Promise.all([
       Promise.all(lists.map((l) => api.list(l.id))),
       api.pantry(),
       api.stats(),
       api.aisles(),
+      api.rhythm(),
     ]);
     if (state.queue.length === 0) {
       state.lists = lists;
@@ -73,6 +74,7 @@ export async function sync(): Promise<void> {
       state.pantry = pantry;
       state.stats = stats;
       state.aisles = aisles;
+      state.rhythm = rhythm;
       if (!lists.some((l) => l.id === state.list)) state.list = lists[0]?.id ?? null;
     }
     state.online = true;

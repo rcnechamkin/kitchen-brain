@@ -1,4 +1,4 @@
-import type { Added, Aisle, Entry, EntryPatch, ItemPatch, ItemStats, ListSummary, Staple } from "./types";
+import type { Added, Aisle, Entry, EntryPatch, ItemPatch, ItemStats, ListSummary, Rhythm, Staple, StockChange } from "./types";
 
 export class HttpError extends Error {
   constructor(public status: number) {
@@ -28,6 +28,7 @@ export const api = {
   itemNames: () => call<string[]>("GET", "/items"),
   pantry: () => call<Staple[]>("GET", "/stock"),
   stats: () => call<ItemStats[]>("GET", "/stats"),
-  setStock: (itemId: string, state: "STOCKED" | "OUT" | "BOUGHT") => call<unknown>("POST", `/stock/${itemId}`, { state }),
+  rhythm: () => call<Rhythm>("GET", "/rhythm"),
+  setStock: (itemId: string, state: StockChange) => call<unknown>("POST", `/stock/${itemId}`, { state }),
   baseline: () => call<unknown>("POST", "/stock/baseline"),
 };

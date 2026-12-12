@@ -19,7 +19,6 @@ const ICONS = {
   list: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
   pantry: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16"/>',
   trends: '<path d="M4 20h16"/><path d="M5 15l4-5 4 3 6-8"/>',
-  more: '<path stroke-width="2.6" d="M5 12h.01M12 12h.01M19 12h.01"/>',
 };
 
 export function icon(name: keyof typeof ICONS): HTMLSpanElement {

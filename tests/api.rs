@@ -124,7 +124,7 @@ async fn plurals_match_and_unknown_items_are_created(pool: PgPool) {
 
     let (_, eggs) = call(&app, "POST", &format!("/api/v1/lists/{costco}/items"), Some(json!({ "item": "egg" }))).await;
     assert_eq!(eggs["item"]["name"], "Eggs");
-    assert_eq!(eggs["item"]["aisle"], "Dairy Products");
+    assert_eq!(eggs["item"]["aisle"], "Dairy");
     assert_eq!(eggs["list"], "Costco");
 
     let (_, new) = call(&app, "POST", &format!("/api/v1/lists/{costco}/items"), Some(json!({ "item": "birthday  candles" }))).await;
@@ -189,9 +189,17 @@ async fn events_follow_real_changes_only(pool: PgPool) {
     // Pantry correction is logged as HAVE, not as a purchase.
     let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
     let soap = stock.as_array().unwrap().iter().find(|s| s["name"] == "Hand Soap").unwrap()["id"].as_str().unwrap().to_string();
-    call(&app, "POST", &format!("/api/v1/stock/{soap}"), Some(json!({ "state": "OUT" }))).await;
-    call(&app, "POST", &format!("/api/v1/stock/{soap}"), Some(json!({ "state": "STOCKED" }))).await;
+    let soap_url = format!("/api/v1/stock/{soap}");
+    call(&app, "POST", &soap_url, Some(json!({ "state": "OUT" }))).await;
+    sqlx::query("UPDATE item_events SET at = at - interval '1 day'").execute(&pool).await.unwrap();
+    call(&app, "POST", &soap_url, Some(json!({ "state": "STOCKED" }))).await;
     assert_eq!(kinds(&app, "Hand Soap").await, vec!["OUT", "HAVE"]);
+
+    // Tapped Out by mistake and straight back: no run-out on record.
+    call(&app, "POST", &soap_url, Some(json!({ "state": "OUT" }))).await;
+    call(&app, "POST", &soap_url, Some(json!({ "state": "STOCKED" }))).await;
+    assert_eq!(kinds(&app, "Hand Soap").await, vec!["OUT", "HAVE"]);
+    assert_eq!(state_of(&app, "Hand Soap").await, "STOCKED");
 }
 
 #[sqlx::test]
@@ -222,7 +230,7 @@ async fn stats_measure_frequency_and_run_outs(pool: PgPool) {
     assert_eq!(eggs["daysItLasts"], 7.5);      // 7 and 8
     assert_eq!(eggs["daysWithout"], 2.5);      // 3 and 2
     assert_eq!(eggs["lastBought"], "2026-01-21T12:00:00Z");
-    assert_eq!(eggs["due"], false); // two run-outs are not enough to predict from
+    assert_eq!(eggs["due"], false); // not bought in months: no longer on a rhythm
 }
 
 #[sqlx::test]
@@ -386,4 +394,62 @@ async fn baseline_marks_untouched_staples_as_stocked(pool: PgPool) {
     assert_eq!(state_of(&app, "Hand Soap").await, "STOCKED");
     let (_, again) = call(&app, "POST", "/api/v1/stock/baseline", None).await;
     assert_eq!(again["marked"], 0);
+}
+
+#[sqlx::test]
+async fn low_is_optional_and_never_a_run_out(pool: PgPool) {
+    let app = app(pool);
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    let paper = stock.as_array().unwrap().iter().find(|s| s["name"] == "Paper Towels").unwrap()["id"].as_str().unwrap().to_string();
+    let stock_url = format!("/api/v1/stock/{paper}");
+
+    // Low: some left, so it stays off the lists.
+    let (status, _) = call(&app, "POST", &stock_url, Some(json!({ "state": "LOW" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state_of(&app, "Paper Towels").await, "LOW");
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+    call(&app, "POST", &stock_url, Some(json!({ "state": "LOW" }))).await; // repeat tap
+    assert_eq!(kinds(&app, "Paper Towels").await, ["LOW"]);
+
+    // Then out: on the list. Straight back to low is a correction, not a run-out.
+    call(&app, "POST", &stock_url, Some(json!({ "state": "OUT" }))).await;
+    assert_eq!(open_names(&app, "Fred Meyer").await, ["Paper Towels"]);
+    call(&app, "POST", &stock_url, Some(json!({ "state": "LOW" }))).await;
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+    assert_eq!(kinds(&app, "Paper Towels").await, ["LOW"]);
+
+    // Picked up while at the store.
+    call(&app, "POST", &stock_url, Some(json!({ "state": "BOUGHT" }))).await;
+    assert_eq!(state_of(&app, "Paper Towels").await, "STOCKED");
+    assert_eq!(kinds(&app, "Paper Towels").await, ["LOW", "BOUGHT"]);
+
+    // By voice, and a low item that isn't a staple still shows up.
+    let (_, said) = call(&app, "POST", "/api/v1/voice/low", Some(json!({ "item": "limes" }))).await;
+    assert_eq!(said["speech"], "Okay, marked lime as running low.");
+    assert_eq!(state_of(&app, "Lime").await, "LOW");
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    assert_eq!(stock.as_array().unwrap().iter().find(|s| s["name"] == "Lime").unwrap()["staple"], false);
+}
+
+#[sqlx::test]
+async fn items_come_due_from_their_buying_rhythm(pool: PgPool) {
+    // Eggs bought every 7 days, last time 7 days ago.
+    for days_ago in [28, 21, 14, 7] {
+        sqlx::query(
+            "INSERT INTO item_events (item_id, kind, source, at)
+             SELECT id, 'BOUGHT', 'app', now() - make_interval(days => $1) FROM items WHERE name = 'Eggs'",
+        )
+        .bind(days_ago)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let app = app(pool);
+    let (_, stats) = call(&app, "GET", "/api/v1/stats", None).await;
+    assert_eq!(stats[0]["usualGap"].as_f64().unwrap().round(), 7.0);
+    assert_eq!(stats[0]["daysSinceBought"].as_f64().unwrap().round(), 7.0);
+    assert_eq!(stats[0]["due"], true);
+    let (_, rhythm) = call(&app, "GET", "/api/v1/rhythm", None).await;
+    assert_eq!(rhythm["trips4w"], 3); // the fourth was exactly four weeks ago
+    assert!(rhythm["usualDay"].is_i64());
 }

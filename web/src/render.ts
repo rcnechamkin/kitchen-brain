@@ -1,9 +1,10 @@
 // Draws the three places (List, Pantry, Trends) from the saved state.
-import { addItem, clearCart, haveTheRest, show, showOut, tapStaple, toggle } from "./actions";
+import { addItem, bought, clearCart, haveTheRest, removeEntry, show, showOnly, tapStaple, toggle } from "./actions";
 import { button, el, icon } from "./dom";
 import { openEntrySheet, openStapleSheet } from "./sheet";
 import { currentEntries, isTemp, state } from "./state";
-import type { Entry, ItemStats, Staple, View } from "./types";
+import { busy, swipeable, type SwipeAction } from "./swipe";
+import type { Entry, ItemStats, Staple, StockState, View } from "./types";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const head = $("head");
@@ -24,11 +25,15 @@ interface Row {
   trail?: string;
   cls?: string;
   lead?: Node;
-  /** Makes the whole row a button. */
+  /** What a tap on the row does. */
   tap?: () => void;
   label?: string;
+  /** A text button at the end of the row. */
   action?: Node;
-  more?: () => void;
+  /** Behind the row, shown by swiping left. The last one also runs on a long swipe. */
+  swipe?: SwipeAction[];
+  /** Long press, or the screen reader's Details button. */
+  details?: () => void;
 }
 
 function row(r: Row): HTMLLIElement {
@@ -40,12 +45,13 @@ function row(r: Row): HTMLLIElement {
   const li = el("li", { className: r.cls ?? "" }, body);
   li.dataset.key = r.key;
   if (r.action) li.append(r.action);
-  if (r.more) li.append(button("more", r.more, icon("more"), "More about " + r.title));
+  if (r.details) li.append(button("sr", r.details, "Details", "Details for " + r.title));
+  if (r.swipe || r.details) swipeable(li, body, r.swipe ?? [], r.details);
   return li;
 }
 
-function section(title: string, rows: Node[], action?: Node): Node[] {
-  return [el("h2", {}, title, ...(action ? [action] : [])), el("ul", {}, ...rows)];
+function section(title: string, rows: Node[], action?: Node, cls = ""): Node[] {
+  return [el("h2", { className: cls }, title, ...(action ? [action] : [])), el("ul", { className: cls }, ...rows)];
 }
 
 function byAisle<T extends { aisle: string; aislePos: number; name: string }>(rows: T[], draw: (row: T) => Node): Node[] {
@@ -61,36 +67,51 @@ const empty = (words: string): HTMLElement => el("p", { className: "empty" }, wo
 let quietUntil = 0;
 let later = 0;
 
+/** Tick the row now; the list catches up once the tapping stops. */
+function tick(li: HTMLLIElement, on: boolean): void {
+  quietUntil = Date.now() + 600;
+  li.classList.toggle("done", on);
+  li.querySelector(".body")?.setAttribute("aria-pressed", String(on));
+}
+
 function entryRow(entry: Entry): HTMLLIElement {
   const li: HTMLLIElement = row({
     key: entry.name.toLowerCase(),
     title: entry.name,
     sub: entry.note,
-    trail: entry.quantity > 1 ? "×" + entry.quantity : "",
+    trail: entry.quantity > 1 ? String(entry.quantity) : "",
     cls: (entry.checked ? "done " : "") + (isTemp(entry.id) ? "pending" : ""),
     lead: el("span", { className: "box" }),
     tap: () => {
-      quietUntil = Date.now() + 600;
       toggle(entry);
-      li.classList.toggle("done", entry.checked);
-      li.firstElementChild?.setAttribute("aria-pressed", String(entry.checked));
+      tick(li, entry.checked);
     },
-    more: () => openEntrySheet(entry),
+    swipe: [
+      { label: "Edit", act: () => openEntrySheet(entry) },
+      { label: "Remove", act: () => removeEntry(entry), cls: "danger" },
+    ],
+    details: () => openEntrySheet(entry),
   });
-  li.firstElementChild?.setAttribute("aria-pressed", String(entry.checked));
+  li.querySelector(".body")?.setAttribute("aria-pressed", String(entry.checked));
   return li;
 }
 
+const WORD: Record<StockState, string> = { UNKNOWN: "", STOCKED: "Have", LOW: "Low", OUT: "Out" };
+
 function stapleRow(staple: Staple): HTMLLIElement {
-  const out = staple.state === "OUT";
+  const word = WORD[staple.state];
   return row({
     key: staple.id,
     title: staple.name,
-    trail: out ? "Out" : staple.state === "STOCKED" ? "Have" : "",
-    cls: out ? "out" : "",
+    trail: staple.state === "STOCKED" ? "" : word, // "Have" on every row is noise; Low and Out stand out
+    cls: staple.state.toLowerCase(),
     tap: () => tapStaple(staple),
-    label: staple.name + (out ? ", out. Tap if you have it." : ". Tap if you're out."),
-    more: () => openStapleSheet(staple),
+    label: staple.name + (word ? ", " + word.toLowerCase() : ""),
+    swipe: [
+      { label: "Edit", act: () => openStapleSheet(staple) },
+      { label: "Bought", act: () => bought(staple.id) },
+    ],
+    details: () => openStapleSheet(staple),
   });
 }
 
@@ -99,28 +120,49 @@ function days(n: number): string {
   return n < 1 ? "under a day" : whole === 1 ? "a day" : whole + " days";
 }
 
-const times = (n: number): string => (n === 1 ? "once" : n + " times");
-
-function trendRow(s: ItemStats): HTMLLIElement {
-  const facts: string[] = [];
-  if (s.bought) facts.push("bought " + times(s.bought));
-  if (s.daysBetweenBuys !== null) facts.push("every " + days(s.daysBetweenBuys));
-  if (s.daysItLasts !== null) facts.push("lasts " + days(s.daysItLasts));
-  if (s.ranOut) facts.push("ran out " + times(s.ranOut));
-  if (s.daysWithout !== null) facts.push(days(s.daysWithout) + " without");
-  const line = facts.join(" · ");
-  return row({ key: s.id, title: s.name, sub: line.charAt(0).toUpperCase() + line.slice(1) });
-}
+const times = (n: number): string => (n === 1 ? "once" : n === 2 ? "twice" : n + " times");
+const DAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
 
 /** Item ids that are waiting on any list. */
 const listed = (): Set<string | undefined> => new Set(Object.values(state.entries).flat().filter((e) => !e.checked).map((e) => e.itemId));
+
+/** Worth grabbing at this store: marked low, or due going by how often it gets bought. */
+function pickups(): { id: string; name: string; why?: string }[] {
+  const waiting = listed();
+  const here = (usual?: string | null): boolean => !usual || usual === state.list;
+  const low = state.pantry.filter((s) => s.state === "LOW" && here(s.usualListId) && !waiting.has(s.id));
+  const lowIds = new Set(low.map((s) => s.id));
+  const usual = new Map(state.pantry.map((s) => [s.id, s.usualListId]));
+  const due = state.stats.filter((s) => s.due && !lowIds.has(s.id) && !waiting.has(s.id) && here(usual.get(s.id)));
+  return [
+    ...low.map((s) => ({ id: s.id, name: s.name, why: "Low" })),
+    ...due.map((s) => ({ id: s.id, name: s.name, why: s.usualGap ? "Every " + days(s.usualGap) + " or so" : undefined })),
+  ];
+}
+
+function pickupRow(p: { id: string; name: string; why?: string }): HTMLLIElement {
+  const staple = state.pantry.find((s) => s.id === p.id);
+  const li: HTMLLIElement = row({
+    key: "pick" + p.id,
+    title: p.name,
+    sub: p.why,
+    lead: el("span", { className: "box" }),
+    tap: () => {
+      tick(li, true);
+      bought(p.id);
+    },
+    label: p.name + ", optional. Tap when it's in the cart.",
+    swipe: [{ label: "Need it", act: () => addItem(p.name) }],
+    details: staple ? () => openStapleSheet(staple) : undefined,
+  });
+  return li;
+}
 
 function listView(): Node[] {
   const entries = currentEntries();
   const open = entries.filter((e) => !e.checked);
   const done = entries.filter((e) => e.checked);
-  const waiting = listed();
-  const low = state.stats.filter((s) => s.due && !waiting.has(s.id));
+  const extra = pickups();
   const out: Node[] = [];
   if (done.length) {
     const meter = el("progress", { max: entries.length, value: done.length });
@@ -128,29 +170,78 @@ function listView(): Node[] {
   }
   out.push(...byAisle(open, entryRow));
   if (!open.length) out.push(empty(entries.length ? "That's everything." : "Nothing to buy."));
-  const lowRow = (s: ItemStats): Node =>
-    row({ key: "low" + s.id, title: s.name, sub: "About every " + days(s.runsOutEvery ?? 0), action: button("link", () => addItem(s.name), "Add") });
-  if (low.length) out.push(...section("Probably running low", low.map(lowRow)));
+  if (extra.length) out.push(...section("If you're there", extra.map(pickupRow), undefined, "optional"));
   if (done.length) out.push(...section("In the cart", done.map(entryRow), button("link", clearCart, "Clear")));
   return out;
 }
 
 function pantryView(): Node[] {
-  if (!state.pantry.length) return [empty("Nothing is kept in the Pantry yet.")];
-  if (state.outOnly) return byAisle(state.pantry.filter((s) => s.state === "OUT"), stapleRow);
-  const unmarked = state.pantry.filter((s) => s.state === "UNKNOWN").length;
-  const all = unmarked === state.pantry.length;
+  if (!state.pantry.length) return [empty("Nothing in the Pantry yet.")];
+  if (state.pantryOnly) return byAisle(state.pantry.filter((s) => s.state === state.pantryOnly), stapleRow);
+  const kept = state.pantry.filter((s) => s.staple !== false);
+  const unmarked = kept.filter((s) => s.state === "UNKNOWN").length;
   const setup = unmarked
-    ? [
-        el("p", { className: "lead" }, "Tap anything you're out of. Then:"),
-        button("accent", haveTheRest, all ? "We have all of it" : `We have the other ${unmarked}`),
-      ]
+    ? [el("p", { className: "lead" }, `${unmarked} not marked yet`, button("link", haveTheRest, "We have them"))]
     : [];
   return [...setup, ...byAisle(state.pantry, stapleRow)];
 }
 
+/** Sentences, not a dashboard: what's due, what keeps running out, how often things get bought. */
 function trendsView(): Node[] {
-  return state.stats.length ? [el("ul", {}, ...state.stats.map(trendRow))] : [empty("Nothing yet. This fills in as you shop.")];
+  const out: Node[] = [];
+  const r = state.rhythm;
+  if (r?.lastTrip) {
+    const ago = (Date.now() - Date.parse(r.lastTrip)) / 86_400_000;
+    const last = ago < 1 ? "Last trip today." : ago < 2 ? "Last trip yesterday." : `Last trip ${days(ago)} ago.`;
+    const weekly = r.trips4w / 4;
+    const often = r.trips4w < 2 ? "" : `About ${weekly >= 1.5 ? Math.round(weekly) + " trips a week" : weekly >= 0.75 ? "one trip a week" : "a trip every other week"}`;
+    const day = r.usualDay === null ? "" : (often ? ", mostly " : "Mostly ") + DAYS[r.usualDay];
+    out.push(el("p", { className: "lead" }, [often + day, last].filter(Boolean).join(often || day ? ". " : "")));
+  }
+  const waiting = listed();
+  const due = state.stats.filter((s) => s.due);
+  const addLink = (s: ItemStats): Node | undefined => (waiting.has(s.id) ? undefined : button("link", () => addItem(s.name), "Add"));
+  if (due.length)
+    out.push(
+      ...section(
+        "Due soon",
+        due.map((s) =>
+          row({
+            key: "due" + s.id,
+            title: s.name,
+            sub: s.usualGap && s.daysSinceBought !== null && s.daysSinceBought !== undefined
+              ? `Every ${days(s.usualGap)} or so. It's been ${days(s.daysSinceBought)}.`
+              : undefined,
+            action: addLink(s),
+          }),
+        ),
+      ),
+    );
+  const runsOut = state.stats.filter((s) => s.ranOut >= 2).sort((a, b) => b.ranOut - a.ranOut).slice(0, 6);
+  if (runsOut.length)
+    out.push(
+      ...section(
+        "Keeps running out",
+        runsOut.map((s) =>
+          row({
+            key: "out" + s.id,
+            title: s.name,
+            sub: `Out ${times(s.ranOut)}` + (s.daysWithout !== null && s.daysWithout >= 1 ? `, about ${days(s.daysWithout)} without each time` : ""),
+          }),
+        ),
+      ),
+    );
+  const regular = state.stats.filter((s) => s.bought >= 2 && s.daysBetweenBuys !== null).sort((a, b) => (a.usualGap ?? a.daysBetweenBuys!) - (b.usualGap ?? b.daysBetweenBuys!));
+  if (regular.length)
+    out.push(
+      ...section(
+        "How often",
+        regular.map((s) =>
+          row({ key: "often" + s.id, title: s.name, trail: "every " + days(s.usualGap ?? s.daysBetweenBuys!) }),
+        ),
+      ),
+    );
+  return out.length ? out : [empty("Check back after a few more trips.")];
 }
 
 /** The screen's title, as text tabs when there is more than one thing to show. */
@@ -169,11 +260,12 @@ function title(): Node {
     const open = (id: string): number => (state.entries[id] ?? []).filter((e) => !e.checked).length;
     return tabs("Stores", state.lists.map((l) => ({ name: l.name, count: open(l.id), on: l.id === state.list, pick: () => show("list", l.id) })));
   }
-  const out = state.pantry.filter((s) => s.state === "OUT").length;
-  if (state.view === "trends" || !out) return el("h1", {}, state.view === "trends" ? "Trends" : "Pantry");
+  const count = (s: StockState): number => state.pantry.filter((p) => p.state === s).length;
+  const filters = (["LOW", "OUT"] as const).filter((s) => count(s));
+  if (state.view === "trends" || !filters.length) return el("h1", {}, state.view === "trends" ? "Trends" : "Pantry");
   return tabs("Pantry", [
-    { name: "Pantry", on: !state.outOnly, pick: () => showOut(false) },
-    { name: "Out", count: out, on: state.outOnly, pick: () => showOut(true) },
+    { name: "Pantry", on: !state.pantryOnly, pick: () => showOnly(null) },
+    ...filters.map((s) => ({ name: WORD[s], count: count(s), on: state.pantryOnly === s, pick: () => showOnly(s) })),
   ]);
 }
 
@@ -194,7 +286,7 @@ const skeleton = (): Node[] =>
   });
 
 function draw(): void {
-  if (state.outOnly && !state.pantry.some((s) => s.state === "OUT")) state.outOnly = false;
+  if (state.pantryOnly && !state.pantry.some((s) => s.state === state.pantryOnly)) state.pantryOnly = null;
   head.replaceChildren(title());
   form.hidden = state.view !== "list" || !state.list;
   if (form.hidden) suggestBox.replaceChildren();
@@ -228,16 +320,16 @@ let scope = "";
 
 export function render(): void {
   clearTimeout(later);
-  const wait = quietUntil - Date.now();
+  const wait = busy() ? 300 : quietUntil - Date.now();
   if (wait > 0) {
     later = window.setTimeout(render, wait);
     return;
   }
-  const { view: place, list, outOnly, lists, entries, pantry, stats, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, outOnly, lists, entries, pantry, stats, online, queue.length, note?.text]);
+  const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, online, queue, notice: note } = state;
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, online, queue.length, note?.text]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
-  const here = `${place} ${list} ${outOnly} ${lists.length}`;
+  const here = `${place} ${list} ${pantryOnly} ${lists.length}`;
   if (here === scope) return glide();
   scope = here;
   draw();

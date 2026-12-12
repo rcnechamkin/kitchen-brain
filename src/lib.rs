@@ -71,6 +71,7 @@ struct ItemBody {
 #[serde(rename_all = "UPPERCASE")]
 enum StockBody {
     Stocked,
+    Low,
     Out,
     Bought,
 }
@@ -94,6 +95,7 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/lists/{id}/items", post(add_to_list))
         .route("/api/v1/voice/add", post(voice_add))
         .route("/api/v1/voice/have", post(voice_have))
+        .route("/api/v1/voice/low", post(voice_low))
         .route("/api/v1/voice/remove", post(voice_remove))
         .route("/api/v1/voice/list", post(voice_list))
         .route("/api/v1/voice/sentences.yaml", get(voice_sentences))
@@ -106,6 +108,7 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/stock", get(pantry))
         .route("/api/v1/stock/{id}", post(set_stock))
         .route("/api/v1/stats", get(stats))
+        .route("/api/v1/rhythm", get(rhythm))
         .route("/api/v1/events", get(events))
         .fallback_service(web)
         .with_state(App { db, cfg: Arc::new(cfg) })
@@ -162,8 +165,16 @@ async fn voice_add(State(app): State<App>, headers: HeaderMap, Json(body): Json<
 async fn voice_have(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
     let asked = clean(&body.item)?;
-    let name = store::have_by_name(&app.db, asked, &default_list(&app).await?).await?;
+    let name = store::stock_by_name(&app.db, asked, Stock::Stocked, &default_list(&app).await?).await?;
     Ok(Json(json!({ "found": name.is_some(), "speech": voice::have(name.as_deref(), asked) })))
+}
+
+/// Voice: "we're running low on X".
+async fn voice_low(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let asked = clean(&body.item)?;
+    let name = store::stock_by_name(&app.db, asked, Stock::Low, &default_list(&app).await?).await?;
+    Ok(Json(json!({ "found": name.is_some(), "speech": voice::low(name.as_deref(), asked) })))
 }
 
 /// Voice: "take X off the list".
@@ -247,6 +258,7 @@ async fn pantry(State(app): State<App>) -> AppResult<Json<Vec<store::Staple>>> {
 async fn set_stock(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<StockReq>) -> AppResult<Json<Value>> {
     let state = match body.state {
         StockBody::Stocked => Stock::Stocked,
+        StockBody::Low => Stock::Low,
         StockBody::Out => Stock::Out,
         StockBody::Bought => {
             store::bought(&app.db, id, Source::Pantry).await?;
@@ -259,6 +271,10 @@ async fn set_stock(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Jso
 
 async fn stats(State(app): State<App>) -> AppResult<Json<Vec<store::ItemStats>>> {
     Ok(Json(store::stats(&app.db).await?))
+}
+
+async fn rhythm(State(app): State<App>) -> AppResult<Json<store::Rhythm>> {
+    Ok(Json(store::rhythm(&app.db).await?))
 }
 
 async fn events(State(app): State<App>, Query(q): Query<EventsQuery>) -> AppResult<Json<Vec<store::Event>>> {

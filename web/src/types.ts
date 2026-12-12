@@ -23,7 +23,7 @@ export interface Entry {
   usualListId?: string | null;
 }
 
-export type StockState = "UNKNOWN" | "STOCKED" | "OUT";
+export type StockState = "UNKNOWN" | "STOCKED" | "LOW" | "OUT";
 
 export interface Staple {
   id: string;
@@ -32,6 +32,16 @@ export interface Staple {
   aislePos: number;
   state: StockState;
   usualListId?: string | null;
+  /** Kept in the Pantry; a low item that isn't is still listed. */
+  staple?: boolean;
+}
+
+/** How the household shops. */
+export interface Rhythm {
+  trips4w: number;
+  /** 0 = Sunday; null until a day stands out. */
+  usualDay: number | null;
+  lastTrip: string | null;
 }
 
 export interface Added {
@@ -55,6 +65,9 @@ export interface ItemStats {
   daysItLasts: number | null;
   daysWithout: number | null;
   runsOutEvery?: number | null;
+  /** Typical gap between recent purchases. */
+  usualGap?: number | null;
+  daysSinceBought?: number | null;
   due?: boolean;
 }
 
@@ -79,8 +92,10 @@ export type Op =
   | { op: "del"; id: string }
   | { op: "entry"; id: string; patch: EntryPatch }
   | { op: "item"; id: string; patch: ItemPatch }
-  | { op: "stock"; id: string; state: "STOCKED" | "OUT" | "BOUGHT" }
+  | { op: "stock"; id: string; state: StockChange }
   | { op: "baseline" };
+
+export type StockChange = "STOCKED" | "LOW" | "OUT" | "BOUGHT";
 
 /** The three places in the bottom bar. */
 export type View = "list" | "pantry" | "trends";

@@ -17,6 +17,11 @@ intents:
     data:
       - sentences:
           - "(I|we) (have|got|bought) [more] {shop_item}"
+  KitchenLowItem:
+    data:
+      - sentences:
+          - "(I'm|I am|we're|we are) (running|getting) low on {shop_item}"
+          - "(I'm|I am|we're|we are) almost out of {shop_item}"
   KitchenRemoveItem:
     data:
       - sentences:

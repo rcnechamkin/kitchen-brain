@@ -3,6 +3,9 @@ import { currentEntries, save, state } from "./state";
 import { sync } from "./sync";
 import type { Entry, EntryPatch, ItemPatch, Op, Staple, StockState, View } from "./types";
 
+/** Pantry taps go Have, Low, Out, Have, the way things run down. */
+const NEXT: Record<StockState, "STOCKED" | "LOW" | "OUT"> = { UNKNOWN: "LOW", STOCKED: "LOW", LOW: "OUT", OUT: "STOCKED" };
+
 let redraw: () => void = () => {};
 export function onAction(fn: () => void): void {
   redraw = fn;
@@ -132,16 +135,21 @@ export function editItem(itemId: string, current: { name: string; aisle: string;
 }
 
 export function tapStaple(staple: Staple): void {
-  const next = staple.state === "OUT" ? "STOCKED" : "OUT";
+  const next = NEXT[staple.state];
   staple.state = next;
+  if (next !== "OUT") drop((e) => !e.checked && e.itemId === staple.id);
   commit({ op: "stock", id: staple.id, state: next });
 }
 
-/** Bought without it ever being on a list (or without checking it off). */
-export function boughtStaple(staple: Staple): void {
-  staple.state = "STOCKED";
-  drop((e) => !e.checked && e.itemId === staple.id);
-  commit({ op: "stock", id: staple.id, state: "BOUGHT" });
+/** Bought without it being on a list (or without checking it off). */
+export function bought(itemId: string): void {
+  const staple = state.pantry.find((s) => s.id === itemId);
+  if (staple) staple.state = "STOCKED";
+  if (staple?.staple === false) state.pantry = state.pantry.filter((s) => s !== staple); // was only listed for being low
+  const stat = state.stats.find((s) => s.id === itemId);
+  if (stat) Object.assign(stat, { due: false, daysSinceBought: 0 });
+  drop((e) => !e.checked && e.itemId === itemId);
+  commit({ op: "stock", id: itemId, state: "BOUGHT" });
 }
 
 /** First-time setup: everything not marked yet is in the house. */
@@ -150,8 +158,8 @@ export function haveTheRest(): void {
   commit({ op: "baseline" });
 }
 
-export function showOut(only: boolean): void {
-  state.outOnly = only;
+export function showOnly(only: StockState | null): void {
+  state.pantryOnly = only;
   scrollTo(0, 0);
   redraw();
 }

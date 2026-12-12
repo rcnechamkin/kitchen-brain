@@ -2,6 +2,7 @@
 //!   * putting an item on a list means we are OUT of it
 //!   * checking it off in the store means it is STOCKED
 //!   * saying we have it takes it off the lists
+//!   * LOW means some is left: it comes off the lists and shows as optional
 //!   * taking something straight back off a list is an undo, not a purchase
 //!   * listing something and buying it within minutes is a purchase, not a run-out
 //! Every real change of state is also written to `item_events`, which is
@@ -73,6 +74,8 @@ pub struct Staple {
     pub aisle_pos: i32,
     pub state: String,
     pub usual_list_id: Option<Uuid>,
+    /// Kept in the Pantry (a low item that is not a staple is listed too).
+    pub staple: bool,
 }
 
 #[derive(Serialize)]
@@ -106,8 +109,22 @@ pub struct ItemStats {
     pub days_without: Option<f64>,
     /// Typical (median) time from one run-out to the next; needs three gaps.
     pub runs_out_every: Option<f64>,
+    /// Typical (median) gap between the last few purchases; needs three purchases.
+    pub usual_gap: Option<f64>,
+    pub days_since_bought: Option<f64>,
     /// Not on a list, but going by its history it is about to run out.
     pub due: bool,
+}
+
+/// How the household shops, from the days anything was bought.
+#[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Rhythm {
+    /// Days in the last four weeks with at least one purchase.
+    pub trips_4w: i64,
+    /// 0 = Sunday. None until a day stands out (at least three trips on it).
+    pub usual_day: Option<i32>,
+    pub last_trip: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -140,6 +157,7 @@ impl Source {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Stock {
     Stocked,
+    Low,
     Out,
 }
 
@@ -147,6 +165,7 @@ impl Stock {
     fn as_str(self) -> &'static str {
         match self {
             Stock::Stocked => "STOCKED",
+            Stock::Low => "LOW",
             Stock::Out => "OUT",
         }
     }
@@ -209,7 +228,7 @@ async fn find_item(tx: &mut PgConnection, raw: &str) -> AppResult<Option<(Uuid, 
 async fn state_from_log(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()> {
     sqlx::query(
         "UPDATE items SET state_changed_at = now(),
-            stock_state = COALESCE((SELECT CASE kind WHEN 'OUT' THEN 'OUT' ELSE 'STOCKED' END
+            stock_state = COALESCE((SELECT CASE kind WHEN 'OUT' THEN 'OUT' WHEN 'LOW' THEN 'LOW' ELSE 'STOCKED' END
                                     FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1), 'UNKNOWN'),
             last_bought_at = (SELECT max(at) FROM item_events WHERE item_id = $1 AND kind = 'BOUGHT')
          WHERE id = $1",
@@ -512,15 +531,17 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
 
 pub async fn pantry(db: &PgPool) -> AppResult<Vec<Staple>> {
     Ok(sqlx::query_as(
-        "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_pos, i.stock_state AS state, i.usual_list_id
+        "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_pos, i.stock_state AS state, i.usual_list_id,
+                i.is_staple AS staple
          FROM items i JOIN aisles a ON a.id = i.aisle_id
-         WHERE i.is_staple ORDER BY a.position, i.name",
+         WHERE i.is_staple OR i.stock_state = 'LOW' ORDER BY a.position, i.name",
     )
     .fetch_all(db)
     .await?)
 }
 
-/// Pantry tap. OUT also puts it on its usual list (else `default_list`); STOCKED takes it off every list.
+/// Pantry tap. OUT also puts it on its usual list (else `default_list`); STOCKED and LOW take it
+/// off every list. Going back from OUT within minutes is a correction, not a run-out.
 pub async fn set_stock(db: &PgPool, item_id: Uuid, state: Stock, default_list: &ListSummary) -> AppResult<()> {
     let mut tx = db.begin().await?;
     let found: Option<(Option<Uuid>,)> =
@@ -532,13 +553,17 @@ pub async fn set_stock(db: &PgPool, item_id: Uuid, state: Stock, default_list: &
         Stock::Out => {
             put_on_list(&mut tx, usual.unwrap_or(default_list.id), item_id, Source::Pantry).await?;
         }
-        Stock::Stocked => {
+        Stock::Stocked | Stock::Low => {
             sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked")
                 .bind(item_id)
                 .execute(&mut *tx)
                 .await?;
-            if set_state(&mut tx, item_id, Stock::Stocked).await? {
-                record(&mut tx, item_id, "HAVE", Source::Pantry, None).await?;
+            if forget_fresh_out(&mut tx, item_id).await? {
+                state_from_log(&mut tx, item_id).await?;
+            }
+            if set_state(&mut tx, item_id, state).await? {
+                let kind = if state == Stock::Low { "LOW" } else { "HAVE" };
+                record(&mut tx, item_id, kind, Source::Pantry, None).await?;
             }
         }
     }
@@ -583,14 +608,14 @@ pub async fn baseline(db: &PgPool) -> AppResult<u64> {
     .rows_affected())
 }
 
-/// Voice "we have X". Returns the item's name, or None if it is not in the catalog.
-pub async fn have_by_name(db: &PgPool, raw: &str, default_list: &ListSummary) -> AppResult<Option<String>> {
+/// Voice "we have X" or "we're low on X". Returns the item's name, or None if it is not in the catalog.
+pub async fn stock_by_name(db: &PgPool, raw: &str, state: Stock, default_list: &ListSummary) -> AppResult<Option<String>> {
     let mut conn = db.acquire().await?;
     let Some((id, name, _)) = find_item(&mut conn, raw).await? else {
         return Ok(None);
     };
     drop(conn);
-    set_stock(db, id, Stock::Stocked, default_list).await?;
+    set_stock(db, id, state, default_list).await?;
     Ok(Some(name))
 }
 
@@ -618,7 +643,7 @@ pub async fn stats(db: &PgPool) -> AppResult<Vec<ItemStats>> {
         "WITH ev AS (
             SELECT item_id, kind, at,
                    lead(kind) OVER w AS next_kind, lead(at) OVER w AS next_at
-            FROM item_events WINDOW w AS (PARTITION BY item_id ORDER BY at, id)
+            FROM item_events WHERE kind IN ('OUT', 'BOUGHT') WINDOW w AS (PARTITION BY item_id ORDER BY at, id)
          ), per_item AS (
             SELECT item_id,
                    count(*) FILTER (WHERE kind = 'BOUGHT') AS bought,
@@ -629,11 +654,17 @@ pub async fn stats(db: &PgPool) -> AppResult<Vec<ItemStats>> {
                    (EXTRACT(EPOCH FROM avg(next_at - at) FILTER (WHERE kind = 'OUT' AND next_kind = 'BOUGHT')) / 86400)::float8 AS days_without
             FROM ev GROUP BY item_id
          ), buys AS (
-            SELECT item_id, at - lag(at) OVER (PARTITION BY item_id ORDER BY at, id) AS gap
+            SELECT item_id, at, at - lag(at) OVER (PARTITION BY item_id ORDER BY at, id) AS gap
             FROM item_events WHERE kind = 'BOUGHT'
          ), gaps AS (
             SELECT item_id, (EXTRACT(EPOCH FROM avg(gap)) / 86400)::float8 AS days_between_buys
             FROM buys WHERE gap IS NOT NULL GROUP BY item_id
+         ), recent AS (
+            SELECT item_id, gap, row_number() OVER (PARTITION BY item_id ORDER BY at DESC) AS n
+            FROM buys WHERE gap IS NOT NULL
+         ), usual AS (
+            SELECT item_id, (EXTRACT(EPOCH FROM percentile_cont(0.5) WITHIN GROUP (ORDER BY gap)) / 86400)::float8 AS usual_gap
+            FROM recent WHERE n <= 5 GROUP BY item_id HAVING count(*) >= 2
          ), outs AS (
             SELECT item_id, at - lag(at) OVER (PARTITION BY item_id ORDER BY at, id) AS gap
             FROM item_events WHERE kind = 'OUT'
@@ -643,17 +674,33 @@ pub async fn stats(db: &PgPool) -> AppResult<Vec<ItemStats>> {
          )
          SELECT i.id, i.name, a.name AS aisle, i.stock_state AS state,
                 p.bought, p.ran_out, p.last_bought, p.last_out,
-                g.days_between_buys, p.days_it_lasts, p.days_without, c.runs_out_every,
-                COALESCE(i.stock_state <> 'OUT'
-                         AND EXTRACT(EPOCH FROM now() - p.last_out) / 86400 >= 0.8 * c.runs_out_every, FALSE) AS due
+                g.days_between_buys, p.days_it_lasts, p.days_without, c.runs_out_every, u.usual_gap,
+                (EXTRACT(EPOCH FROM now() - p.last_bought) / 86400)::float8 AS days_since_bought,
+                i.stock_state <> 'OUT' AND COALESCE(
+                    -- Bought on a rhythm and it's about time (but not something we stopped buying).
+                    EXTRACT(EPOCH FROM now() - p.last_bought) / 86400 BETWEEN 0.9 * u.usual_gap AND 3 * u.usual_gap
+                    OR EXTRACT(EPOCH FROM now() - p.last_out) / 86400 >= 0.8 * c.runs_out_every, FALSE) AS due
          FROM per_item p
          JOIN items i ON i.id = p.item_id
          JOIN aisles a ON a.id = i.aisle_id
          LEFT JOIN gaps g ON g.item_id = p.item_id
          LEFT JOIN cycle c ON c.item_id = p.item_id
+         LEFT JOIN usual u ON u.item_id = p.item_id
          ORDER BY p.bought DESC, p.ran_out DESC, i.name",
     )
     .fetch_all(db)
+    .await?)
+}
+
+pub async fn rhythm(db: &PgPool) -> AppResult<Rhythm> {
+    Ok(sqlx::query_as(
+        "WITH trips AS (SELECT DISTINCT (at AT TIME ZONE 'America/Los_Angeles')::date AS day FROM item_events WHERE kind = 'BOUGHT')
+         SELECT (SELECT count(*) FROM trips WHERE day > (now() AT TIME ZONE 'America/Los_Angeles')::date - 28) AS trips_4w,
+                (SELECT EXTRACT(DOW FROM day)::int FROM trips GROUP BY 1 HAVING count(*) >= 3
+                 ORDER BY count(*) DESC, 1 LIMIT 1) AS usual_day,
+                (SELECT max(at) FROM item_events WHERE kind = 'BOUGHT') AS last_trip",
+    )
+    .fetch_one(db)
     .await?)
 }
 
