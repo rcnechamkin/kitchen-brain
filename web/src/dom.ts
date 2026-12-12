@@ -16,9 +16,9 @@ export function button(className: string, onclick: () => void, kid: Child, ariaL
 }
 
 const ICONS = {
-  list: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
-  pantry: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16"/>',
-  trends: '<path d="M4 20h16"/><path d="M5 15l4-5 4 3 6-8"/>',
+  list: '<path d="M6 3h12v17.5l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5z"/><path d="M9 8h6M9 11.5h6M9 15h3"/>',
+  pantry: '<path d="M3 10h18M3 21h18"/><path d="M6 4.5h4V10H6zM12.5 6h3.5v4h-3.5zM6 15h3v6H6zM11.5 16h6v5h-6z"/>',
+  trends: '<path d="M3 21h18"/><path d="M7 21v-6M12 21V8M17 21v-9"/>',
 };
 
 export function icon(name: keyof typeof ICONS): HTMLSpanElement {

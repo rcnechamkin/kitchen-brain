@@ -5,7 +5,7 @@ declare const BUILD_ID: string;
 export {};
 
 const CACHE = "kitchen-shell-" + BUILD_ID;
-const SHELL = ["/", "/app.js", "/style.css", "/manifest.webmanifest", "/icon-192.png", "/icon-180.png", "/font.woff2"];
+const SHELL = ["/", "/app.js", "/style.css", "/manifest.webmanifest", "/icon-192.png", "/icon-180.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

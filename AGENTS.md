@@ -70,11 +70,15 @@ consumption, scans barcodes or types quantities.
   gradients, shimmer, emoji or decorative icons. The only floating message is
   the undo bar after a removal; nothing asks "are you sure". Icons are the inline
   SVGs in `web/src/dom.ts`.
-- One accent (green): the checked box, the chosen store's rule, text buttons,
-  and at most one solid button per screen. Status is always a word.
-- Corners: 8px for things you tap, 12px for the add box, 20px for the sheet.
-- Two weights (500, 700), sizes 24 / 20 / 17 / 15 / 13. Copy is short and
-  plain; no helper sentence where the layout already says it.
+- The look is a till roll: the list is the receipt before you shop. Names in
+  the system sans (SF Pro on iPhone); headings, counts, quantities, notes and
+  status words in the system mono (SF Mono). Headings are uppercase with a
+  dashed rule and a count. The add box is dashed. No web fonts.
+- One accent, ballpoint blue: the checked box and the strike-through, the
+  chosen tab's rule, text buttons. Low is amber, Out is red with a dash. Have
+  shows no word. Status is otherwise always a word.
+- Corners: 2px for things you tap, 4px for the add box, 12px for the sheet.
+- Copy is short and plain; no helper sentence where the layout already says it.
 - Motion answers something the person did and is over within 300 ms: a press
   tints the row, the tick and strike-through draw in, rows glide to their new
   place (`glide()` in `render.ts`), the sheet rises and can be pulled down.

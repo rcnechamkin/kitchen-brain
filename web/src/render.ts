@@ -50,8 +50,10 @@ function row(r: Row): HTMLLIElement {
   return li;
 }
 
+/** A heading like a receipt's: name, a dashed rule, then how many (or an action). */
 function section(title: string, rows: Node[], action?: Node, cls = ""): Node[] {
-  return [el("h2", { className: cls }, title, ...(action ? [action] : [])), el("ul", { className: cls }, ...rows)];
+  const end = action ?? el("span", { className: "n" }, String(rows.length));
+  return [el("h2", { className: cls }, el("span", {}, title), el("i", { className: "rule" }), end), el("ul", { className: cls }, ...rows)];
 }
 
 function byAisle<T extends { aisle: string; aislePos: number; name: string }>(rows: T[], draw: (row: T) => Node): Node[] {
@@ -237,7 +239,7 @@ function trendsView(): Node[] {
       ...section(
         "How often",
         regular.map((s) =>
-          row({ key: "often" + s.id, title: s.name, trail: "every " + days(s.usualGap ?? s.daysBetweenBuys!) }),
+          row({ key: "often" + s.id, title: s.name, cls: "freq", trail: "every " + days(s.usualGap ?? s.daysBetweenBuys!) }),
         ),
       ),
     );
