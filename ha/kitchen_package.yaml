@@ -1,4 +1,4 @@
-# Home Assistant package: voice "add X to the shopping list" -> Kitchen Brain -> Mealie.
+# Home Assistant package: voice "I'm out of X" -> Kitchen Brain (item goes on the list and is marked out).
 # Install: put this file in <HA config>/packages/ and make sure configuration.yaml has
 #   homeassistant:
 #     packages: !include_dir_named packages
