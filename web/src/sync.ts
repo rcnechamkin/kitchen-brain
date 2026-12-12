@@ -61,10 +61,12 @@ export async function sync(): Promise<void> {
       save();
     }
     const lists = await api.lists();
-    const details = await Promise.all(lists.map((l) => api.list(l.id)));
-    const pantry = await api.pantry();
-    const stats = await api.stats();
-    const aisles = await api.aisles();
+    const [details, pantry, stats, aisles] = await Promise.all([
+      Promise.all(lists.map((l) => api.list(l.id))),
+      api.pantry(),
+      api.stats(),
+      api.aisles(),
+    ]);
     if (state.queue.length === 0) {
       state.lists = lists;
       state.entries = Object.fromEntries(details.map((d) => [d.id, d.items]));

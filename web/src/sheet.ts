@@ -7,8 +7,46 @@ import type { Entry, ItemPatch, Staple } from "./types";
 const dialog = el("dialog", { id: "sheet" });
 document.body.append(dialog);
 dialog.onclick = (event) => {
-  if (event.target === dialog) dialog.close(); // tap outside
+  if (event.target === dialog) close(); // tap outside
 };
+dialog.oncancel = (event) => (event.preventDefault(), close()); // Escape
+
+/** Slide away, then close. */
+function close(): void {
+  if (dialog.classList.contains("closing")) return;
+  dialog.classList.add("closing");
+  dialog.style.transform = "translateY(100%)";
+  setTimeout(() => {
+    dialog.close();
+    dialog.classList.remove("closing");
+    dialog.style.transform = "";
+  }, 200);
+}
+
+/** Pull the sheet down by its head to dismiss it. */
+function draggable(handle: HTMLElement): HTMLElement {
+  handle.onpointerdown = (down) => {
+    if ((down.target as Element).closest("button")) return;
+    handle.setPointerCapture(down.pointerId);
+    let pulled = 0;
+    let speed = 0;
+    let at = down.timeStamp;
+    dialog.style.transition = "none";
+    handle.onpointermove = (move) => {
+      const next = Math.max(0, move.clientY - down.clientY);
+      speed = (next - pulled) / Math.max(1, move.timeStamp - at);
+      [pulled, at] = [next, move.timeStamp];
+      dialog.style.transform = `translateY(${pulled}px)`;
+    };
+    handle.onpointerup = handle.onpointercancel = () => {
+      handle.onpointermove = null;
+      dialog.style.transition = "";
+      if (pulled > dialog.offsetHeight / 3 || speed > 0.5) close();
+      else dialog.style.transform = "";
+    };
+  };
+  return handle;
+}
 
 const field = (label: string, control: HTMLElement, cls = ""): HTMLLabelElement =>
   el("label", { className: "field " + cls }, el("span", {}, label), control);
@@ -21,7 +59,7 @@ function select(options: [value: string, label: string][], value: string, onPick
 
 /** Closes the sheet after doing something that takes the row away. */
 const closing = (label: string, act: () => void, cls = ""): HTMLButtonElement =>
-  button("wide " + cls, () => (act(), dialog.close()), label);
+  button("wide " + cls, () => (act(), close()), label);
 
 interface ItemFacts {
   itemId: string;
@@ -61,7 +99,8 @@ function itemFields(item: ItemFacts): HTMLElement[] {
 }
 
 function open(title: string, ...body: Node[]): void {
-  dialog.replaceChildren(el("div", { className: "sheethead" }, el("h3", {}, title), button("link", () => dialog.close(), "Done")), ...body);
+  const headRow = draggable(el("div", { className: "sheethead" }, el("h3", {}, title), button("link", close, "Done")));
+  dialog.replaceChildren(headRow, ...body);
   if (!dialog.open) dialog.showModal();
 }
 

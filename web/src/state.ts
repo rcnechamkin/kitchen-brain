@@ -24,6 +24,10 @@ export const state = {
   queue: load<Op[]>("queue", []),
   syncedAt: load<number>("syncedAt", 0),
   online: true,
+  /** Pantry is showing only what we are out of. */
+  outOnly: false,
+  /** The undo bar, while it is up. */
+  notice: null as { text: string; undo: () => void } | null,
 };
 
 const SAVED = ["lists", "aisles", "view", "list", "entries", "pantry", "stats", "names", "queue", "syncedAt"] as const;

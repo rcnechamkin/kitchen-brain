@@ -34,6 +34,11 @@ setInterval(() => {
   if (document.visibilityState === "visible") void sync();
 }, 20_000);
 
+// A hairline under the header once the page has scrolled beneath it.
+addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 4), { passive: true });
+// iOS only shows :active styles when something listens for touches.
+addEventListener("touchstart", () => {}, { passive: true });
+
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
 // Ask the phone not to throw the saved list away when it is short on space.

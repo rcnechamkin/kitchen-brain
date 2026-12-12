@@ -59,15 +59,24 @@ consumption, scans barcodes or types quantities.
 - Three places in the bottom bar: List, Pantry, Trends. Stores are text tabs
   inside List. The add box sits at the top so the keyboard never covers it.
 - Rows on hairlines, never cards or boxes in boxes. No pills, shadows,
-  gradients, shimmer, toasts, emoji or decorative icons. Icons are the inline
+  gradients, shimmer, emoji or decorative icons. The only floating message is
+  the undo bar after a removal; nothing asks "are you sure". Icons are the inline
   SVGs in `web/src/dom.ts`.
 - One accent (green): the checked box, the chosen store's rule, text buttons,
   and at most one solid button per screen. Status is always a word.
 - Corners: 8px for things you tap, 12px for the add box, 20px for the sheet.
 - Two weights (500, 700), sizes 24 / 20 / 17 / 15 / 13. Copy is short and
   plain; no helper sentence where the layout already says it.
-- Motion only answers a tap (150 ms) or opens the sheet (250 ms), and stops
-  under Reduce Motion. A checked row stays put for a moment before moving.
+- Motion answers something the person did and is over within 300 ms: a press
+  tints the row, the tick and strike-through draw in, rows glide to their new
+  place (`glide()` in `render.ts`), the sheet rises and can be pulled down.
+  One ease-out curve (`--out`), never ease-in. Animate with transitions or the
+  Web Animations API, not keyframes on rows, because rows are redrawn. All of
+  it stops under Reduce Motion. A checked row stays put for a moment before
+  moving so several can be ticked in a row.
+- Loading: saved data shows at once. The skeleton appears only on the very
+  first load and only after 250 ms; "Saving" appears only if it takes over a
+  second. `render()` skips the redraw when nothing on screen would change.
 - All drawing goes through `row()` and `section()` in `web/src/render.ts`.
 
 ## Commands (on the host, in this folder)

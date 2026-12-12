@@ -68,8 +68,29 @@ export function addItem(raw: string): void {
   if (state.list) addTo(state.list, raw);
 }
 
+let noticeTimer = 0;
+
+/** Say what just happened and offer to take it back for a few seconds. */
+function notify(text: string, undo: () => void): void {
+  const clear = (): void => {
+    clearTimeout(noticeTimer);
+    state.notice = null;
+  };
+  clear();
+  state.notice = { text, undo: () => (clear(), undo()) };
+  noticeTimer = window.setTimeout(() => (clear(), redraw()), 6000);
+}
+
 /** Take a line off the list. Straight after adding it, this is an undo. */
 export function removeEntry(entry: Entry): void {
+  const listId = Object.keys(state.entries).find((id) => state.entries[id]?.includes(entry));
+  if (listId && !entry.checked) {
+    notify("Removed " + entry.name, () => {
+      addTo(listId, entry.name);
+      const back = state.entries[listId]?.find((e) => same(e.name, entry.name));
+      if (back && (entry.quantity > 1 || entry.note)) editEntry(back, { quantity: entry.quantity, note: entry.note ?? "" });
+    });
+  }
   drop((e) => e === entry);
   if (!entry.checked && !allEntries().some((e) => !e.checked && same(e.name, entry.name))) mirror(entry.name, "UNKNOWN");
   commit({ op: "del", id: entry.id });
@@ -127,6 +148,12 @@ export function boughtStaple(staple: Staple): void {
 export function haveTheRest(): void {
   for (const staple of state.pantry) if (staple.state === "UNKNOWN") staple.state = "STOCKED";
   commit({ op: "baseline" });
+}
+
+export function showOut(only: boolean): void {
+  state.outOnly = only;
+  scrollTo(0, 0);
+  redraw();
 }
 
 export function show(view: View, list = state.list): void {
