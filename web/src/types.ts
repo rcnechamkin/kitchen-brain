@@ -38,4 +38,21 @@ export type Op =
   | { op: "del"; id: string }
   | { op: "stock"; id: string; state: "STOCKED" | "OUT" };
 
+/** Buying history for one item. Averages are in days; null until there is enough history. */
+export interface ItemStats {
+  id: string;
+  name: string;
+  aisle: string;
+  state: StockState;
+  bought: number;
+  ranOut: number;
+  lastBought: string | null;
+  lastOut: string | null;
+  daysBetweenBuys: number | null;
+  daysItLasts: number | null;
+  daysWithout: number | null;
+}
+
 export const PANTRY = "pantry";
+export const TRENDS = "trends";
+export const isListTab = (tab: string | null): tab is string => tab !== null && tab !== PANTRY && tab !== TRENDS;

@@ -2,7 +2,7 @@
 // Offline or server down: the queue simply waits.
 import { api, HttpError } from "./api";
 import { isTemp, save, state } from "./state";
-import { PANTRY } from "./types";
+import { isListTab } from "./types";
 import type { Op } from "./types";
 
 let running = false;
@@ -55,11 +55,13 @@ export async function sync(): Promise<void> {
     const lists = await api.lists();
     const details = await Promise.all(lists.map((l) => api.list(l.id)));
     const pantry = await api.pantry();
+    const stats = await api.stats();
     if (state.queue.length === 0) {
       state.lists = lists;
       state.entries = Object.fromEntries(details.map((d) => [d.id, d.items]));
       state.pantry = pantry;
-      if (state.tab !== PANTRY && !lists.some((l) => l.id === state.tab)) state.tab = lists[0]?.id ?? null;
+      state.stats = stats;
+      if (state.tab === null || (isListTab(state.tab) && !lists.some((l) => l.id === state.tab))) state.tab = lists[0]?.id ?? null;
     }
     state.online = true;
     state.syncedAt = Date.now();

@@ -1,6 +1,7 @@
 // Everything on screen comes from here, and all of it is saved on the phone,
 // so the app opens instantly and works with no signal.
-import type { Entry, ListSummary, Op, Staple } from "./types";
+import { isListTab } from "./types";
+import type { Entry, ItemStats, ListSummary, Op, Staple } from "./types";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -13,24 +14,25 @@ function load<T>(key: string, fallback: T): T {
 
 export const state = {
   lists: load<ListSummary[]>("lists", []),
-  /** A list id, or PANTRY. */
+  /** A list id, PANTRY or TRENDS. */
   tab: load<string | null>("tab", null),
   entries: load<Record<string, Entry[]>>("entries", {}),
   pantry: load<Staple[]>("pantry", []),
+  stats: load<ItemStats[]>("stats", []),
   names: load<string[]>("names", []),
   queue: load<Op[]>("queue", []),
   syncedAt: load<number>("syncedAt", 0),
   online: true,
 };
 
-const SAVED = ["lists", "tab", "entries", "pantry", "names", "queue", "syncedAt"] as const;
+const SAVED = ["lists", "tab", "entries", "pantry", "stats", "names", "queue", "syncedAt"] as const;
 
 export function save(): void {
   for (const key of SAVED) localStorage.setItem("k2:" + key, JSON.stringify(state[key]));
 }
 
 export function currentEntries(): Entry[] {
-  return state.tab ? (state.entries[state.tab] ??= []) : [];
+  return isListTab(state.tab) ? (state.entries[state.tab] ??= []) : [];
 }
 
 export const isTemp = (id: string): boolean => id.startsWith("tmp");

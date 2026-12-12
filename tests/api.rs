@@ -10,6 +10,19 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+async fn kinds(app: &Router, name: &str) -> Vec<String> {
+    let (_, events) = call(app, "GET", "/api/v1/events", None).await;
+    let mut out: Vec<String> = events.as_array().unwrap().iter().filter(|e| e["name"] == name)
+        .map(|e| e["kind"].as_str().unwrap().to_string()).collect();
+    out.reverse(); // oldest first
+    out
+}
+
+async fn set_checked(app: &Router, entry: &str, on: bool) {
+    let (status, _) = call(app, "PATCH", &format!("/api/v1/entries/{entry}"), Some(json!({ "checked": on }))).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
 fn app(pool: PgPool) -> Router {
     router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None })
 }
@@ -148,4 +161,64 @@ async fn voice_add_honours_the_api_key(pool: PgPool) {
     let app = router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("s3cret".into()) });
     let (status, _) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "milk" }))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
+async fn events_follow_real_changes_only(pool: PgPool) {
+    let app = app(pool);
+    let (_, added) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "paper towels" }))).await;
+    call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "paper towels" }))).await; // said twice
+    assert_eq!(kinds(&app, "Paper Towels").await, vec!["OUT"]);
+
+    let entry = added["item"]["id"].as_str().unwrap();
+    set_checked(&app, entry, true).await;
+    set_checked(&app, entry, true).await; // replayed tap
+    assert_eq!(kinds(&app, "Paper Towels").await, vec!["OUT", "BOUGHT"]);
+
+    set_checked(&app, entry, false).await; // oops, wrong item: the purchase is taken back
+    assert_eq!(kinds(&app, "Paper Towels").await, vec!["OUT"]);
+    assert_eq!(state_of(&app, "Paper Towels").await, "OUT");
+    set_checked(&app, entry, true).await;
+    assert_eq!(kinds(&app, "Paper Towels").await, vec!["OUT", "BOUGHT"]);
+
+    let (_, events) = call(&app, "GET", "/api/v1/events?limit=1", None).await;
+    assert_eq!(events[0]["source"], "app");
+    assert_eq!(events[0]["list"], "Fred Meyer");
+
+    // Pantry correction is logged as HAVE, not as a purchase.
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    let soap = stock.as_array().unwrap().iter().find(|s| s["name"] == "Hand Soap").unwrap()["id"].as_str().unwrap().to_string();
+    call(&app, "POST", &format!("/api/v1/stock/{soap}"), Some(json!({ "state": "OUT" }))).await;
+    call(&app, "POST", &format!("/api/v1/stock/{soap}"), Some(json!({ "state": "STOCKED" }))).await;
+    assert_eq!(kinds(&app, "Hand Soap").await, vec!["OUT", "HAVE"]);
+}
+
+#[sqlx::test]
+async fn stats_measure_frequency_and_run_outs(pool: PgPool) {
+    // Eggs: bought day 0, out day 7, bought day 10, out day 18, bought day 20.
+    for (kind, day) in [("BOUGHT", 0), ("OUT", 7), ("BOUGHT", 10), ("OUT", 18), ("BOUGHT", 20)] {
+        sqlx::query(
+            "INSERT INTO item_events (item_id, kind, source, at)
+             SELECT id, $1, 'app', TIMESTAMPTZ '2026-01-01 12:00+00' + make_interval(days => $2)
+             FROM items WHERE name = 'Eggs'",
+        )
+        .bind(kind)
+        .bind(day)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let app = app(pool);
+    let (status, stats) = call(&app, "GET", "/api/v1/stats", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = stats.as_array().unwrap();
+    assert_eq!(rows.len(), 1); // only items with history
+    let eggs = &rows[0];
+    assert_eq!(eggs["name"], "Eggs");
+    assert_eq!(eggs["bought"], 3);
+    assert_eq!(eggs["ranOut"], 2);
+    assert_eq!(eggs["daysBetweenBuys"], 10.0); // 10 and 10
+    assert_eq!(eggs["daysItLasts"], 7.5);      // 7 and 8
+    assert_eq!(eggs["daysWithout"], 2.5);      // 3 and 2
+    assert_eq!(eggs["lastBought"], "2026-01-21T12:00:00Z");
 }

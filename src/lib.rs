@@ -5,7 +5,7 @@ pub mod store;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
@@ -16,7 +16,7 @@ use tower_http::services::ServeDir;
 use uuid::Uuid;
 
 use error::{AppError, AppResult};
-use store::Stock;
+use store::{Source, Stock};
 
 #[derive(Clone)]
 pub struct Config {
@@ -53,6 +53,11 @@ enum StockBody {
 }
 
 #[derive(Deserialize)]
+struct EventsQuery {
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
 struct StockReq {
     state: StockBody,
 }
@@ -70,6 +75,8 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/items", get(item_names))
         .route("/api/v1/stock", get(pantry))
         .route("/api/v1/stock/{id}", post(set_stock))
+        .route("/api/v1/stats", get(stats))
+        .route("/api/v1/events", get(events))
         .fallback_service(web)
         .with_state(App { db, cfg: Arc::new(cfg) })
 }
@@ -97,7 +104,7 @@ async fn voice_add(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     }
     let name = body.list.as_deref().unwrap_or(&app.cfg.default_list);
     let target = store::list_by_name(&app.db, name).await?;
-    Ok(Json(store::add(&app.db, &target, clean(&body.item)?).await?))
+    Ok(Json(store::add(&app.db, &target, clean(&body.item)?, Source::Voice).await?))
 }
 
 async fn lists(State(app): State<App>) -> AppResult<Json<Vec<store::ListSummary>>> {
@@ -111,7 +118,7 @@ async fn list(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<st
 async fn add_to_list(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<AddBody>) -> AppResult<Json<store::Added>> {
     let detail = store::list(&app.db, id).await?;
     let target = store::ListSummary { id: detail.id, name: detail.name };
-    Ok(Json(store::add(&app.db, &target, clean(&body.item)?).await?))
+    Ok(Json(store::add(&app.db, &target, clean(&body.item)?, Source::App).await?))
 }
 
 async fn check_entry(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<CheckBody>) -> AppResult<Json<Value>> {
@@ -140,4 +147,12 @@ async fn set_stock(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Jso
     let default_list = store::list_by_name(&app.db, &app.cfg.default_list).await?;
     store::set_stock(&app.db, id, state, &default_list).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+async fn stats(State(app): State<App>) -> AppResult<Json<Vec<store::ItemStats>>> {
+    Ok(Json(store::stats(&app.db).await?))
+}
+
+async fn events(State(app): State<App>, Query(q): Query<EventsQuery>) -> AppResult<Json<Vec<store::Event>>> {
+    Ok(Json(store::events(&app.db, q.limit.unwrap_or(200).clamp(1, 5000)).await?))
 }

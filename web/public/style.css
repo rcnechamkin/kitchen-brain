@@ -55,3 +55,7 @@ li.out .qty { color: var(--warn); }
 #suggest button { font: inherit; font-size: 15px; font-weight: 600; white-space: nowrap; min-height: 40px; padding: 0 14px;
   border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ul.trends { margin-top: 14px; }
+li .static { display: flex; align-items: center; min-height: 64px; padding: 10px 16px; }
+.two { display: flex; flex-direction: column; gap: 2px; font-weight: 600; }
+.two small { font-size: 14px; font-weight: 500; color: var(--soft); }

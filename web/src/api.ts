@@ -1,4 +1,4 @@
-import type { Added, Entry, ListSummary, Staple } from "./types";
+import type { Added, Entry, ItemStats, ListSummary, Staple } from "./types";
 
 export class HttpError extends Error {
   constructor(public status: number) {
@@ -24,5 +24,6 @@ export const api = {
   remove: (entryId: string) => call<unknown>("DELETE", `/entries/${entryId}`),
   itemNames: () => call<string[]>("GET", "/items"),
   pantry: () => call<Staple[]>("GET", "/stock"),
+  stats: () => call<ItemStats[]>("GET", "/stats"),
   setStock: (itemId: string, state: "STOCKED" | "OUT") => call<unknown>("POST", `/stock/${itemId}`, { state }),
 };

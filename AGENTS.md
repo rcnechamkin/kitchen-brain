@@ -25,6 +25,10 @@ consumption, scans barcodes or types quantities.
   removes it from the lists.
 - Stock is coarse on purpose: UNKNOWN, STOCKED, OUT. Never show quantities
   nobody measured.
+- Every real stock change writes one row to `item_events` (OUT, BOUGHT, HAVE).
+  It is append-only history; all frequency and run-out numbers are computed
+  from it. Repeated taps and replayed offline changes must not add rows, and
+  un-checking an item removes its BOUGHT row (an undo, not a new run-out).
 - One row per real thing in `items`; lists and the pantry both point at it.
 - Schema changes are new numbered files in `migrations/`. Never edit an applied one.
 - Use runtime `sqlx::query*` functions, not the compile-time `query!` macros,
@@ -42,5 +46,6 @@ consumption, scans barcodes or types quantities.
 - Web typecheck and build locally: `cd web && npm run build`
 
 ## Not built yet
-Receipts and price history, "running low" prediction, managing staples and
+Receipts and price history, "running low" prediction (the event log is the
+input for it), managing staples and
 aisles from the app, sign-in, HTTPS.

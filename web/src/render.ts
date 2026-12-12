@@ -1,7 +1,7 @@
 import { addItem, clearCart, openTab, tapStaple, toggle } from "./actions";
 import { currentEntries, isTemp, state } from "./state";
-import { PANTRY } from "./types";
-import type { Entry, Staple } from "./types";
+import { isListTab, PANTRY, TRENDS } from "./types";
+import type { Entry, ItemStats, Staple } from "./types";
 
 type Child = Node | string;
 
@@ -93,14 +93,39 @@ function renderPantry(): Node[] {
   return out;
 }
 
+function days(n: number): string {
+  if (n < 1) return "under a day";
+  const whole = Math.round(n);
+  return whole === 1 ? "a day" : whole + " days";
+}
+
+function trendRow(s: ItemStats): HTMLLIElement {
+  const facts: string[] = [];
+  if (s.bought) facts.push(s.bought === 1 ? "Bought once" : `Bought ${s.bought} times`);
+  if (s.daysBetweenBuys !== null) facts.push("every " + days(s.daysBetweenBuys));
+  if (s.daysItLasts !== null) facts.push("lasts " + days(s.daysItLasts));
+  if (s.ranOut) facts.push(s.ranOut === 1 ? "ran out once" : `ran out ${s.ranOut} times`);
+  if (s.daysWithout !== null) facts.push(days(s.daysWithout) + " without");
+  const text = el("span", { className: "two" }, el("span", {}, s.name), el("small", {}, facts.join(" · ")));
+  return el("li", {}, el("div", { className: "static" }, text));
+}
+
+function renderTrends(): Node[] {
+  if (!state.stats.length) return [el("p", { className: "empty" }, "Nothing yet. This fills in as you shop.")];
+  return [el("ul", { className: "trends" }, ...state.stats.map(trendRow))];
+}
+
 export function render(): void {
   const listTabs = state.lists.map((l) => tab(l.name, l.id, (state.entries[l.id] ?? []).filter((e) => !e.checked).length));
   const pantryTab = state.lists.length ? [tab("Pantry", PANTRY, state.pantry.filter((s) => s.state === "OUT").length)] : [];
-  tabs.replaceChildren(...listTabs, ...pantryTab);
-  form.hidden = state.tab === PANTRY;
+  const trendsTab = state.lists.length ? [tab("Trends", TRENDS, 0)] : [];
+  tabs.replaceChildren(...listTabs, ...pantryTab, ...trendsTab);
+  form.hidden = !isListTab(state.tab);
 
   if (!state.lists.length) main.replaceChildren(...[0, 1, 2, 3].map(() => el("div", { className: "skel" })));
-  else main.replaceChildren(...(state.tab === PANTRY ? renderPantry() : renderList()));
+  else if (state.tab === PANTRY) main.replaceChildren(...renderPantry());
+  else if (state.tab === TRENDS) main.replaceChildren(...renderTrends());
+  else main.replaceChildren(...renderList());
 
   const waiting = state.queue.length;
   status.className = waiting || !state.online ? "waiting" : "";

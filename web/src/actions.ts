@@ -1,7 +1,7 @@
 // What a tap does: change the saved state straight away, queue it for the server.
 import { currentEntries, save, state } from "./state";
 import { sync } from "./sync";
-import { PANTRY } from "./types";
+import { isListTab } from "./types";
 import type { Entry, Op, Staple, StockState } from "./types";
 
 let redraw: () => void = () => {};
@@ -29,7 +29,7 @@ export function toggle(entry: Entry): void {
 }
 
 export function clearCart(): void {
-  if (!state.tab || state.tab === PANTRY) return;
+  if (!isListTab(state.tab)) return;
   const done = currentEntries().filter((e) => e.checked);
   state.entries[state.tab] = currentEntries().filter((e) => !e.checked);
   commit(...done.map((e): Op => ({ op: "del", id: e.id })));
@@ -37,7 +37,7 @@ export function clearCart(): void {
 
 export function addItem(raw: string): void {
   const name = raw.trim().replace(/\s+/g, " ");
-  if (!name || !state.tab || state.tab === PANTRY) return;
+  if (!name || !isListTab(state.tab)) return;
   const same = currentEntries().find((e) => e.name.toLowerCase() === name.toLowerCase());
   if (same) {
     if (same.checked) toggle(same);
