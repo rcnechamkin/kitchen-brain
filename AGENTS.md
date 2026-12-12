@@ -44,6 +44,12 @@ consumption, scans barcodes or types quantities.
 - A new line uses the item's usual quantity (`usual_quantity`, 1-99).
 - Sets are saved groups of items (`sets`, `set_items`), added all at once.
 - New items get an aisle guessed from the words of known items (`guess_aisle`).
+  Moving an item to another aisle by hand teaches it (`aisle_lessons`: the
+  name's last two words and last word, newest wins), and lessons come first.
+- Aisles are the household's own: add (just before Other), rename, move
+  earlier/later, delete (its items go to Other; Undo puts them back). Other
+  can't be renamed or deleted. POST /api/v1/aisles, PATCH/DELETE
+  /api/v1/aisles/{id}.
 - The list's aisle order is learned (`aisle_walk` view): each trip's first-tick
   order, normalized and medianed, blended with the hand-set order as if it
   were two trips. The Pantry keeps the hand-set order.
@@ -123,9 +129,13 @@ consumption, scans barcodes or types quantities.
 - Aisles are ones people can guess: no catch-alls (Household was split into
   Cleaning, Laundry, Paper goods and Personal care; Condiments and Breakfast &
   spreads came out of Sauces). A new item's aisle comes from `guess_aisle`:
-  "frozen"/"canned" up front, then telling word pairs and words
+  lessons from hand moves first, then "frozen"/"canned" up front, then telling word pairs and words
   (`AISLE_PAIRS`, `AISLE_WORDS`, last word first), then whole-word overlap with
-  catalog names, else Other.
+  catalog names, else Other. A new thing's notice says where it went
+  ("Cat litter went in Pets · Change"); Change opens the aisle picker, which
+  can make a new aisle too. The item sheet's Aisle row opens the same picker;
+  the Kitchen sheet and the foot of the Pantry open the Aisles editor. An open
+  sheet hosts the notice so its Undo stays tappable.
 - All drawing goes through `row()` and `section()` in `web/src/render.ts`;
   swipe and long press live in `web/src/swipe.ts`.
 - History shows where it is used, in sentences: "N usual things due · Review"
@@ -146,6 +156,6 @@ consumption, scans barcodes or types quantities.
 ## Not built yet
 HTTPS and access away from home (and with it Web Push and Siri Shortcuts from
 outside the house), sign-in, database backup, receipts and price history,
-managing aisles and lists from the app, a Kroger product lookup, a Mealie
+managing lists from the app, a Kroger product lookup, a Mealie
 bridge, and the Home Assistant to-do entity. See
 `docs/research/2026-12-11-next.md`.
