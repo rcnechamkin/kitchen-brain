@@ -148,6 +148,18 @@ svg.dots { flex: none; width: 96px; height: 10px; stroke-width: 1; }
 .review small { font: 400 14px var(--mono); color: var(--soft); }
 .count { margin: 0; font: 500 12px var(--mono); color: var(--soft); text-transform: uppercase; letter-spacing: .08em; }
 a.wide { display: grid; place-items: center; margin-top: 24px; color: inherit; text-decoration: none; }
+/* Picking or managing aisles in the sheet: plain rows, the chosen one ticked. */
+.choices li { min-height: 48px; }
+.choices li::after { inset: auto 0 0; }
+.choices .choice { flex: 1; min-height: 48px; text-align: left; }
+.choices .choice[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
+.choices .choice[aria-pressed="true"]::after { content: ""; float: right; width: 6px; height: 12px; margin: 2px 6px 0 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.choices .n { margin-left: 8px; }
+.newaisle { display: flex; gap: 8px; margin-top: 14px; border: 1px dashed var(--control); border-radius: 4px; background: var(--raised); }
+.newaisle input { flex: 1; min-width: 0; height: 46px; padding: 0 0 0 14px; border: 0; background: none; outline: 0; font: 400 16px var(--mono); }
+.newaisle .link { padding: 0 14px; }
+.link.back { display: block; margin: 18px auto 0; }
+.wide:disabled { opacity: .4; }
 #suggest .trail { font-size: 14px; color: var(--soft); }
 
 /* First load. */
@@ -161,6 +173,7 @@ a.wide { display: grid; place-items: center; margin-top: 24px; color: inherit; t
 #notice { position: fixed; z-index: 6; inset: auto var(--gutter) calc(var(--bar) + env(safe-area-inset-bottom) + 12px); display: flex; align-items: center;
   justify-content: space-between; margin: 0; padding: 2px 16px; border-radius: 2px; background: var(--ink); color: var(--bg); font-size: 15px; animation: lift .22s var(--out); }
 #notice[hidden] { display: none; }
+#sheet #notice { position: sticky; inset: auto 0 0; margin: 16px 0 0; }
 #notice .link { color: inherit; }
 @keyframes lift { from { opacity: 0; transform: translateY(8px); } }
 

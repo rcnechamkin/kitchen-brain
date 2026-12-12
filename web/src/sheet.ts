@@ -1,10 +1,13 @@
 // The bottom sheet: one list line and the item itself, the pre-shop review,
 // and the Kitchen sheet (rhythm, sets, this phone, a copy of everything).
-import { addTo, bought, deleteSet, editEntry, editItem, haveIt, moveEntry, removeEntry, saveSet, setMe, snooze } from "./actions";
+import {
+  addTo, bought, current, deleteAisle, deleteSet, editEntry, editItem, haveIt, moveEntry, newAisle, removeEntry, renameAisle, saveSet, setMe,
+  shiftAisle, snooze,
+} from "./actions";
 import { button, el } from "./dom";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
 import { isTemp, state } from "./state";
-import type { Entry, ItemPatch, ItemStats, Staple } from "./types";
+import type { Aisle, Entry, ItemPatch, ItemStats, Staple } from "./types";
 
 const dialog = el("dialog", { id: "sheet" });
 document.body.append(dialog);
@@ -86,8 +89,77 @@ function stepper(value: number, onChange: (next: number) => void, label: string)
   return el("div", { className: "stepper" }, button("", step(-1), "−", "One fewer " + label), count, button("", step(1), "+", "One more " + label));
 }
 
+/** A text box and a button, for a new aisle's name. */
+function newAisleForm(done: (aisle: Aisle) => void): HTMLFormElement {
+  const name = el("input", { type: "text", maxLength: 40, placeholder: "New aisle", enterKeyHint: "done", autocapitalize: "sentences" });
+  const form = el("form", { className: "newaisle" }, name, el("button", { className: "link" }, "Add"));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const aisle = newAisle(name.value);
+    if (aisle) done(aisle);
+  };
+  return form;
+}
+
+/** Pick the aisle for one thing; a new one can be made here too. `back` returns to where it came from. */
+export function openAislePicker(item: { itemId: string; name: string; aisle: string; aislePos: number }, back: () => void = close): void {
+  const pick = (aisle: Aisle): void => {
+    if (aisle.name !== item.aisle) editItem(item.itemId, item, { aisleId: aisle.id });
+    item.aisle = aisle.name;
+    back();
+  };
+  const rows = state.aisles.map((a) =>
+    el("li", {}, Object.assign(button("choice", () => pick(a), a.name), { ariaPressed: String(a.name === item.aisle) })),
+  );
+  open(`Aisle for ${item.name}`, el("ul", { className: "choices" }, ...rows), newAisleForm(pick));
+  dialog.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: "center" });
+}
+
+const inAisle = (aisle: Aisle): number => state.pantry.filter((s) => s.aisle === aisle.name).length;
+
+/** Every aisle in store order; tap one to rename, move or delete it. */
+export function openAisles(): void {
+  const rows = state.aisles.map((a) => {
+    const n = inAisle(a);
+    return el("li", {}, button("choice", () => openAisle(a), a.name, `${a.name}, ${n} in the Pantry`), el("span", { className: "n" }, n ? String(n) : ""));
+  });
+  open("Aisles", el("p", { className: "count" }, "In the order you walk the store"), el("ul", { className: "choices" }, ...rows), newAisleForm(() => openAisles()));
+}
+
+function openAisle(stale: Aisle): void {
+  const aisle = current(stale);
+  if (!aisle) return openAisles();
+  const other = aisle.name === "Other";
+  const name = el("input", { type: "text", value: aisle.name, maxLength: 40, enterKeyHint: "done", disabled: other });
+  name.onchange = () => {
+    const ok = renameAisle(aisle, name.value);
+    const now = current({ ...aisle, name: ok ? name.value.trim().replace(/\s+/g, " ") : aisle.name });
+    if (ok && now) {
+      dialog.querySelector("h3")!.textContent = now.name;
+      stale = now;
+    } else name.value = aisle.name;
+  };
+  const at = state.aisles.indexOf(aisle);
+  const n = inAisle(aisle);
+  const step = (by: -1 | 1) => () => (shiftAisle(stale, by), openAisle(stale));
+  open(
+    aisle.name,
+    field("Name", name),
+    el("p", { className: "count" }, `${at + 1} of ${state.aisles.length} in the store walk`),
+    Object.assign(button("wide", step(-1), "Earlier in the store"), { disabled: at === 0 }),
+    Object.assign(button("wide", step(1), "Later in the store"), { disabled: at === state.aisles.length - 1 }),
+    ...(other
+      ? []
+      : [
+          button("wide danger", () => (deleteAisle(stale), openAisles()), "Delete aisle"),
+          el("p", { className: "count" }, n ? `${n === 1 ? "Its one thing goes" : `Its ${n} things go`} to Other.` : "Nothing in it."),
+        ]),
+    button("link back", openAisles, "All aisles"),
+  );
+}
+
 /** Controls for the item itself; shared by list lines and pantry rows. */
-function itemFields(item: ItemFacts): HTMLElement[] {
+function itemFields(item: ItemFacts, reopen: () => void = close): HTMLElement[] {
   const patch = (change: ItemPatch): void => editItem(item.itemId, item, change);
 
   const name = el("input", { type: "text", value: item.name, maxLength: 120, enterKeyHint: "done" });
@@ -98,11 +170,7 @@ function itemFields(item: ItemFacts): HTMLElement[] {
     item.name = next;
     dialog.querySelector("h3")!.textContent = next;
   };
-  const aisle = select(
-    state.aisles.map((a) => [a.id, a.name]),
-    state.aisles.find((a) => a.name === item.aisle)?.id ?? "",
-    (aisleId) => patch({ aisleId }),
-  );
+  const aisle = el("div", { className: "field" }, el("span", {}, "Aisle"), button("link", () => openAislePicker(item, reopen), item.aisle, `Aisle: ${item.aisle}. Change`));
   const store = select(
     [["", "Any store"], ...state.lists.map((l): [string, string] => [l.id, l.name])],
     item.usualListId ?? "",
@@ -114,7 +182,7 @@ function itemFields(item: ItemFacts): HTMLElement[] {
 
   return [
     field("Name", name),
-    field("Aisle", aisle),
+    aisle,
     field("Usually from", store),
     el("div", { className: "field" }, el("span", {}, "Usually get"), usual),
     field("Keep in Pantry", keep),
@@ -140,7 +208,10 @@ export function openEntrySheet(entry: Entry): void {
 
   const item =
     entry.itemId && !isTemp(entry.id)
-      ? itemFields({ ...entry, itemId: entry.itemId, staple: entry.staple ?? false, usualListId: entry.usualListId ?? null, usualQuantity: usualOf(entry.itemId) })
+      ? itemFields(
+          { ...entry, itemId: entry.itemId, staple: entry.staple ?? false, usualListId: entry.usualListId ?? null, usualQuantity: usualOf(entry.itemId) },
+          () => openEntrySheet(entry),
+        )
       : [el("p", { className: "lead" }, "More once it's saved.")];
 
   open(
@@ -156,7 +227,10 @@ export function openEntrySheet(entry: Entry): void {
 export function openStapleSheet(staple: Staple): void {
   open(
     staple.name,
-    ...itemFields({ ...staple, itemId: staple.id, staple: staple.staple ?? true, usualListId: staple.usualListId ?? null, usualQuantity: staple.usualQuantity ?? 1 }),
+    ...itemFields(
+      { ...staple, itemId: staple.id, staple: staple.staple ?? true, usualListId: staple.usualListId ?? null, usualQuantity: staple.usualQuantity ?? 1 },
+      () => openStapleSheet(staple),
+    ),
     closing("Bought", () => bought(staple.id)),
   );
 }
@@ -221,6 +295,7 @@ export function openKitchen(): void {
 
   const me = el("input", { type: "text", value: state.me ?? "", maxLength: 30, placeholder: "Your name", enterKeyHint: "done" });
   me.onchange = () => setMe(me.value);
+  body.push(el("h4", {}, "Aisles"), button("link", openAisles, "Add, rename or reorder aisles"));
   body.push(el("h4", {}, "This phone"), field("Name", me));
   body.push(el("a", { className: "wide", href: "/api/v1/export", download: "kitchen-export.json" }, "Download a copy of everything"));
   open("Kitchen", ...body);

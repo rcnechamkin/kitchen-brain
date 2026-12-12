@@ -6,7 +6,7 @@ import {
 import { button, el, icon } from "./dom";
 import { exact, score } from "./find";
 import { dueHere, keepsRunningOut, listed } from "./insight";
-import { askSetName, openEntrySheet, openKitchen, openReview, openStapleSheet } from "./sheet";
+import { askSetName, openAisles, openEntrySheet, openKitchen, openReview, openStapleSheet } from "./sheet";
 import { currentEntries, isTemp, other, state } from "./state";
 import { busy, swipeable, type SwipeAction } from "./swipe";
 import type { Entry, Staple, StockState, View } from "./types";
@@ -243,7 +243,7 @@ function pantryView(): Node[] {
   const kept = state.pantry.filter((s) => s.staple !== false);
   const unmarked = kept.filter((s) => s.state === "UNKNOWN").length;
   const setup = unmarked ? [lead(`${unmarked} not marked yet`, button("link", haveTheRest, "We have them"))] : [];
-  return [...setup, ...group(state.pantry)];
+  return [...setup, ...group(state.pantry), lead("", button("link", openAisles, "Edit aisles"), "foot")];
 }
 
 /** What the find box turned up, best first, with each row's aisle; and a way to add what isn't there. */
@@ -381,10 +381,19 @@ function draw(): void {
   const waiting = state.queue.length;
   status.textContent = !state.online ? (waiting ? `Offline · ${waiting} to send` : "Offline") : waiting ? "Saving" : "";
   status.className = state.online ? "late" : ""; // "Saving" only shows if it takes a while
+  placeNotice();
   notice.hidden = !state.notice;
-  if (state.notice) notice.replaceChildren(state.notice.text, ...(state.notice.undo ? [button("link", state.notice.undo, "Undo")] : []));
+  if (state.notice) notice.replaceChildren(state.notice.text, ...(state.notice.undo ? [button("link", state.notice.undo, state.notice.label ?? "Undo")] : []));
   badge();
 }
+
+/** An open sheet makes the page behind it untouchable, so the notice (and its Undo) goes inside it. */
+function placeNotice(): void {
+  const host = document.querySelector("dialog[open]:not(.closing)") ?? document.body;
+  if (notice.parentElement !== host) host.append(notice);
+}
+const sheet = document.getElementById("sheet");
+if (sheet) new MutationObserver(placeNotice).observe(sheet, { attributes: true, attributeFilter: ["open", "class"] });
 
 /** The app icon shows how many things are left to buy. */
 function badge(): void {

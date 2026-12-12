@@ -22,11 +22,12 @@ export function settle(): void {
  * Show `text` for a few seconds. `undo` takes the change back; `then` runs once the
  * message goes without being undone (for changes that wait until then to be sent).
  */
-export function notify(text: string, undo?: () => void, then?: () => void): void {
+export function notify(text: string, undo?: () => void, then?: () => void, label = "Undo"): void {
   settle();
   pending = then;
   state.notice = {
     text,
+    label,
     undo: undo
       ? () => {
           clearTimeout(timer);

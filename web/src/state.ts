@@ -46,7 +46,7 @@ export const state = {
   /** What's typed in the Pantry's find box. */
   find: "",
   /** The message bar, while it is up. */
-  notice: null as { text: string; undo?: () => void } | null,
+  notice: null as { text: string; undo?: () => void; label?: string } | null,
 };
 
 const SAVED = [

@@ -658,3 +658,74 @@ async fn new_things_land_in_aisles_people_would_guess(pool: PgPool) {
     assert_eq!(aisle_of("Red Wine Vinegar").as_deref(), Some("Oil & vinegar"));
     assert_eq!(aisle_of("Toilet Paper").as_deref(), Some("Paper goods"));
 }
+
+#[sqlx::test]
+async fn moving_an_item_teaches_the_guess(pool: PgPool) {
+    let app = app(pool);
+    let costco = list_id(&app, "Costco").await;
+    let url = format!("/api/v1/lists/{costco}/items");
+    let (_, aisles) = call(&app, "GET", "/api/v1/aisles", None).await;
+    let aisle = |n: &str| aisles.as_array().unwrap().iter().find(|a| a["name"] == n).unwrap()["id"].as_str().unwrap().to_string();
+    // Nobody told it about "zoodles"; it lands in Other. Moving it there teaches it.
+    let (_, added) = call(&app, "POST", &url, Some(json!({ "item": "spiralized zoodles" }))).await;
+    assert_eq!(added["item"]["aisle"], "Other");
+    let id = added["item"]["itemId"].as_str().unwrap().to_string();
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/items/{id}"), Some(json!({ "aisleId": aisle("Produce") }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, next) = call(&app, "POST", &url, Some(json!({ "item": "garlic zoodles" }))).await;
+    assert_eq!(next["item"]["aisle"], "Produce", "last word learned");
+    // A lesson beats the built-in words, and the newest lesson wins.
+    let (_, soap) = call(&app, "POST", &url, Some(json!({ "item": "castile soap" }))).await;
+    assert_eq!(soap["item"]["aisle"], "Personal care");
+    let soap_id = soap["item"]["itemId"].as_str().unwrap().to_string();
+    call(&app, "PATCH", &format!("/api/v1/items/{soap_id}"), Some(json!({ "aisleId": aisle("Cleaning") }))).await;
+    let (_, more) = call(&app, "POST", &url, Some(json!({ "item": "peppermint castile soap" }))).await;
+    assert_eq!(more["item"]["aisle"], "Cleaning", "last two words learned");
+}
+
+#[sqlx::test]
+async fn aisles_can_be_made_renamed_moved_and_deleted(pool: PgPool) {
+    let app = app(pool);
+    let names = |a: &Value| a.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (status, made) = call(&app, "POST", "/api/v1/aisles", Some(json!({ "name": "  Garage  " }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(made["name"], "Garage");
+    let (_, all) = call(&app, "GET", "/api/v1/aisles", None).await;
+    let order = names(&all);
+    assert_eq!(&order[order.len() - 2..], ["Garage", "Other"], "new aisles go just before Other");
+    let (status, _) = call(&app, "POST", "/api/v1/aisles", Some(json!({ "name": "garage" }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "names are unique, any case");
+    let id = made["id"].as_str().unwrap();
+
+    // Rename, then one step earlier.
+    let (_, renamed) = call(&app, "PATCH", &format!("/api/v1/aisles/{id}"), Some(json!({ "name": "Garage shelf", "shift": -1 }))).await;
+    assert_eq!(renamed["name"], "Garage shelf");
+    let (_, all) = call(&app, "GET", "/api/v1/aisles", None).await;
+    let order = names(&all);
+    let at = order.iter().position(|n| n == "Garage shelf").unwrap();
+    assert_eq!(order[at + 1], "Frozen");
+
+    // Put something in it, delete it (it goes to Other), then put it back.
+    let costco = list_id(&app, "Costco").await;
+    let (_, added) = call(&app, "POST", &format!("/api/v1/lists/{costco}/items"), Some(json!({ "item": "lawn seed" }))).await;
+    let item = added["item"]["itemId"].as_str().unwrap().to_string();
+    call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "aisleId": id }))).await;
+    let (status, gone) = call(&app, "DELETE", &format!("/api/v1/aisles/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(gone["moved"], json!([item]));
+    let aisle_of = |list: &Value| list["items"].as_array().unwrap().iter().find(|e| e["name"] == "Lawn seed").unwrap()["aisle"].clone();
+    let (_, detail) = call(&app, "GET", &format!("/api/v1/lists/{costco}"), None).await;
+    assert_eq!(aisle_of(&detail), "Other");
+    let (_, back) = call(&app, "POST", "/api/v1/aisles", Some(json!({ "name": gone["name"], "position": gone["position"], "items": gone["moved"] }))).await;
+    assert_eq!(back["name"], "Garage shelf");
+    let (_, detail) = call(&app, "GET", &format!("/api/v1/lists/{costco}"), None).await;
+    assert_eq!(aisle_of(&detail), "Garage shelf");
+
+    // Other stays.
+    let (_, all) = call(&app, "GET", "/api/v1/aisles", None).await;
+    let other = all.as_array().unwrap().iter().find(|a| a["name"] == "Other").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, _) = call(&app, "DELETE", &format!("/api/v1/aisles/{other}"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/aisles/{other}"), Some(json!({ "name": "Misc" }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}

@@ -2,9 +2,10 @@
 import { markSeen, onAction } from "./actions";
 import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
-import { askWho } from "./sheet";
+import { askWho, openAislePicker } from "./sheet";
 import { state } from "./state";
-import { loadNames, onSyncChange, sync } from "./sync";
+import { notify } from "./notice";
+import { loadNames, onGuessed, onSyncChange, sync } from "./sync";
 
 onAction(render);
 onNotice(render);
@@ -14,6 +15,10 @@ onSyncChange(() => {
   if (state.me === null && state.lists.length && !document.querySelector("dialog[open]")) askWho();
 });
 wireAddBox();
+// A new thing's aisle was a guess: say where it went, and let it be changed in a tap.
+onGuessed((itemId, name, aisle) =>
+  notify(`${name} went in ${aisle}`, () => openAislePicker({ itemId, name, aisle, aislePos: 0 }), undefined, "Change"),
+);
 
 // Keep the screen on while the list is open in the store.
 let lock: WakeLockSentinel | null = null;

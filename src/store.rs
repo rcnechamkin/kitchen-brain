@@ -262,6 +262,117 @@ pub async fn aisles(db: &PgPool) -> AppResult<Vec<Aisle>> {
     Ok(sqlx::query_as("SELECT id, name, position FROM aisles ORDER BY position").fetch_all(db).await?)
 }
 
+/// The aisle everything falls back to. It can't be renamed or deleted.
+const OTHER: &str = "Other";
+
+fn aisle_name(raw: &str) -> AppResult<&str> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err(AppError::Invalid("aisle name must be 1-40 characters"));
+    }
+    Ok(name)
+}
+
+async fn aisle_name_free(tx: &mut PgConnection, name: &str, except: Option<Uuid>) -> AppResult<()> {
+    let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM aisles WHERE lower(name) = lower($1) AND id IS DISTINCT FROM $2)")
+        .bind(name)
+        .bind(except)
+        .fetch_one(&mut *tx)
+        .await?;
+    if taken { Err(AppError::Invalid("there is already an aisle with that name")) } else { Ok(()) }
+}
+
+/// A new aisle, just before Other (or at `position`, to put a deleted one back), with
+/// `items` moved into it.
+pub async fn create_aisle(db: &PgPool, raw: &str, position: Option<i32>, items: &[Uuid]) -> AppResult<Aisle> {
+    let name = aisle_name(raw)?;
+    let mut tx = db.begin().await?;
+    aisle_name_free(&mut tx, name, None).await?;
+    let at: i32 = match position {
+        Some(p) => p,
+        None => sqlx::query_scalar("SELECT COALESCE((SELECT position FROM aisles WHERE name = $1), (SELECT COALESCE(max(position), -1) + 1 FROM aisles))")
+            .bind(OTHER)
+            .fetch_one(&mut *tx)
+            .await?,
+    };
+    sqlx::query("UPDATE aisles SET position = position + 1 WHERE position >= $1").bind(at).execute(&mut *tx).await?;
+    let aisle: Aisle = sqlx::query_as("INSERT INTO aisles (name, position) VALUES ($1, $2) RETURNING id, name, position")
+        .bind(name)
+        .bind(at)
+        .fetch_one(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE items SET aisle_id = $1 WHERE id = ANY($2)").bind(aisle.id).bind(items).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(aisle)
+}
+
+/// Rename an aisle, or move it one step earlier (-1) or later (+1) in the store walk.
+pub async fn update_aisle(db: &PgPool, id: Uuid, name: Option<&str>, shift: Option<i32>) -> AppResult<Aisle> {
+    let mut tx = db.begin().await?;
+    let current: Aisle = sqlx::query_as("SELECT id, name, position FROM aisles WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound("no such aisle"))?;
+    if let Some(raw) = name {
+        let name = aisle_name(raw)?;
+        if current.name == OTHER && name != OTHER {
+            return Err(AppError::Invalid("Other can't be renamed"));
+        }
+        aisle_name_free(&mut tx, name, Some(id)).await?;
+        sqlx::query("UPDATE aisles SET name = $2 WHERE id = $1").bind(id).bind(name).execute(&mut *tx).await?;
+    }
+    if let Some(step) = shift.filter(|s| *s != 0) {
+        let order = if step < 0 { "DESC" } else { "ASC" };
+        let cmp = if step < 0 { "<" } else { ">" };
+        let neighbour: Option<Aisle> = sqlx::query_as(&format!(
+            "SELECT id, name, position FROM aisles WHERE position {cmp} $1 ORDER BY position {order} LIMIT 1"
+        ))
+        .bind(current.position)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(n) = neighbour {
+            sqlx::query("UPDATE aisles SET position = $2 WHERE id = $1").bind(n.id).bind(current.position).execute(&mut *tx).await?;
+            sqlx::query("UPDATE aisles SET position = $2 WHERE id = $1").bind(id).bind(n.position).execute(&mut *tx).await?;
+        }
+    }
+    let aisle = sqlx::query_as("SELECT id, name, position FROM aisles WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(aisle)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Deleted {
+    pub name: String,
+    pub position: i32,
+    /// The items that went to Other, so the delete can be undone.
+    pub moved: Vec<Uuid>,
+}
+
+/// Delete an aisle; its items go to Other.
+pub async fn delete_aisle(db: &PgPool, id: Uuid) -> AppResult<Deleted> {
+    let mut tx = db.begin().await?;
+    let gone: Aisle = sqlx::query_as("SELECT id, name, position FROM aisles WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound("no such aisle"))?;
+    if gone.name == OTHER {
+        return Err(AppError::Invalid("Other can't be deleted"));
+    }
+    let moved: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE items SET aisle_id = (SELECT id FROM aisles WHERE name = $2) WHERE aisle_id = $1 RETURNING id",
+    )
+    .bind(id)
+    .bind(OTHER)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM aisles WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Deleted { name: gone.name, position: gone.position, moved })
+}
+
 /// Catalog lookup by spoken or typed name: (id, name, usual list).
 async fn find_item(tx: &mut PgConnection, raw: &str) -> AppResult<Option<(Uuid, String, Option<Uuid>)>> {
     Ok(sqlx::query_as(
@@ -506,6 +617,44 @@ const STAPLE: &str = "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_
         i.is_staple AS staple, i.usual_quantity
  FROM items i JOIN aisles a ON a.id = i.aisle_id";
 
+/// The words of a name as the guess sees them: lower case, plural "s" off, filler dropped.
+fn guess_words(raw: &str) -> Vec<String> {
+    const SKIP: [&str; 8] = ["the", "and", "for", "with", "big", "small", "large", "some"];
+    names::key(raw)
+        .split(' ')
+        .map(|w| w.chars().filter(char::is_ascii_alphanumeric).collect::<String>())
+        .map(|w| if w.len() > 3 { w.trim_end_matches('s').to_string() } else { w })
+        .filter(|w| w.len() >= 3 && !SKIP.contains(&w.as_str()))
+        .collect()
+}
+
+/// The phrases a name teaches or is looked up by: its last two words, then its last word.
+fn lesson_phrases(words: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if words.len() >= 2 {
+        out.push(words[words.len() - 2..].join(" "));
+    }
+    if let Some(last) = words.last() {
+        out.push(last.clone());
+    }
+    out
+}
+
+/// Someone moved an item to an aisle by hand: things named like it go there from now on.
+async fn teach(tx: &mut PgConnection, name: &str, aisle_id: Uuid) -> AppResult<()> {
+    for phrase in lesson_phrases(&guess_words(name)) {
+        sqlx::query(
+            "INSERT INTO aisle_lessons (phrase, aisle_id) VALUES ($1, $2)
+             ON CONFLICT (phrase) DO UPDATE SET aisle_id = EXCLUDED.aisle_id, taught_at = now()",
+        )
+        .bind(&phrase)
+        .bind(aisle_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Two words that settle it before any single word does.
 const AISLE_PAIRS: &[(&str, &str, &str)] = &[
     ("cat", "food", "Pets"), ("dog", "food", "Pets"), ("cat", "treat", "Pets"), ("dog", "treat", "Pets"),
@@ -541,18 +690,25 @@ const AISLE_WORDS: &[(&str, &str)] = &[
     ("sauce", "Sauces"), ("seasoning", "Spices"), ("spice", "Spices"),
 ];
 
-/// A brand-new item's aisle: a telling word in its name (see `AISLE_WORDS`), else the
+/// A brand-new item's aisle: what moving things by hand has taught it (`teach`), else a telling word in its name (see `AISLE_WORDS`), else the
 /// aisle of catalog items that share its words ("chicken thighs" goes where "Chicken
 /// Breast" is; whole words only, so "cat" is not "catfish"), the last word counting
 /// double. None (so Other) if nothing matches.
 async fn guess_aisle(tx: &mut PgConnection, raw: &str) -> AppResult<Option<Uuid>> {
-    const SKIP: [&str; 8] = ["the", "and", "for", "with", "big", "small", "large", "some"];
-    let words: Vec<String> = names::key(raw)
-        .split(' ')
-        .map(|w| w.chars().filter(char::is_ascii_alphanumeric).collect::<String>())
-        .map(|w| if w.len() > 3 { w.trim_end_matches('s').to_string() } else { w })
-        .filter(|w| w.len() >= 3 && !SKIP.contains(&w.as_str()))
-        .collect();
+    let words = guess_words(raw);
+    // What this household taught it comes first.
+    let phrases = lesson_phrases(&words);
+    if !phrases.is_empty() {
+        let taught: Option<Uuid> = sqlx::query_scalar(
+            "SELECT aisle_id FROM aisle_lessons WHERE phrase = ANY($1) ORDER BY array_position($1, phrase) LIMIT 1",
+        )
+        .bind(&phrases)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if taught.is_some() {
+            return Ok(taught);
+        }
+    }
     let told = |w: &String| AISLE_WORDS.iter().find(|(k, _)| k == w).map(|(_, a)| *a);
     let pair = words.windows(2).rev().find_map(|p| AISLE_PAIRS.iter().find(|(a, b, _)| p[0] == *a && p[1] == *b).map(|(_, _, aisle)| *aisle));
     let by_word = words
@@ -730,6 +886,8 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
         if moved == 0 {
             return Err(AppError::NotFound("no such aisle"));
         }
+        let name: String = sqlx::query_scalar("SELECT name FROM items WHERE id = $1").bind(item_id).fetch_one(&mut *tx).await?;
+        teach(&mut tx, &name, aisle_id).await?;
     }
     if let Some(staple) = patch.staple {
         sqlx::query("UPDATE items SET is_staple = $2 WHERE id = $1").bind(item_id).bind(staple).execute(&mut *tx).await?;

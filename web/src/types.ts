@@ -125,7 +125,10 @@ export type Op =
   | { op: "set"; name: string; items: string[] }
   | { op: "unset"; id: string }
   | { op: "done" }
-  | { op: "keep"; tmp: string; item: string };
+  | { op: "keep"; tmp: string; item: string }
+  | { op: "aisleNew"; tmp: string; name: string; position?: number; items?: string[] }
+  | { op: "aisleEdit"; id: string; name?: string; shift?: number }
+  | { op: "aisleDel"; id: string };
 
 /** UNKNOWN only undoes a tap; HAVE is "we have it" said on purpose. */
 export type StockChange = "UNKNOWN" | "STOCKED" | "LOW" | "OUT" | "BOUGHT" | "HAVE";

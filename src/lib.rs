@@ -111,7 +111,8 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/voice/remove", post(voice_remove))
         .route("/api/v1/voice/list", post(voice_list))
         .route("/api/v1/voice/sentences.yaml", get(voice_sentences))
-        .route("/api/v1/aisles", get(aisles))
+        .route("/api/v1/aisles", get(aisles).post(create_aisle))
+        .route("/api/v1/aisles/{id}", patch(update_aisle).delete(delete_aisle))
         .route("/api/v1/items/{id}", patch(update_item))
         .route("/api/v1/stock/baseline", post(baseline))
         .route("/api/v1/entries/{id}", patch(update_entry))
@@ -297,6 +298,31 @@ async fn update_item(State(app): State<App>, Path(id): Path<Uuid>, Json(body): J
 
 async fn aisles(State(app): State<App>) -> AppResult<Json<Vec<store::Aisle>>> {
     Ok(Json(store::aisles(&app.db).await?))
+}
+
+#[derive(Deserialize)]
+struct AisleBody {
+    name: Option<String>,
+    /// Where to put it (only to put a deleted aisle back); else just before Other.
+    position: Option<i32>,
+    /// Items to move into it (to undo a delete).
+    #[serde(default)]
+    items: Vec<Uuid>,
+    /// -1 earlier in the store, +1 later.
+    shift: Option<i32>,
+}
+
+async fn create_aisle(State(app): State<App>, Json(body): Json<AisleBody>) -> AppResult<Json<store::Aisle>> {
+    let name = body.name.as_deref().ok_or(AppError::Invalid("aisle name must be 1-40 characters"))?;
+    Ok(Json(store::create_aisle(&app.db, name, body.position, &body.items).await?))
+}
+
+async fn update_aisle(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<AisleBody>) -> AppResult<Json<store::Aisle>> {
+    Ok(Json(store::update_aisle(&app.db, id, body.name.as_deref(), body.shift).await?))
+}
+
+async fn delete_aisle(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<store::Deleted>> {
+    Ok(Json(store::delete_aisle(&app.db, id).await?))
 }
 
 async fn baseline(State(app): State<App>) -> AppResult<Json<Value>> {

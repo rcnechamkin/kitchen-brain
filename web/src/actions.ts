@@ -2,7 +2,7 @@
 import { notify } from "./notice";
 import { currentEntries, save, state } from "./state";
 import { sync } from "./sync";
-import type { Entry, EntryPatch, ItemPatch, ItemSet, Op, Staple, StockChange, StockState, View } from "./types";
+import type { Aisle, Entry, EntryPatch, ItemPatch, ItemSet, Op, Staple, StockChange, StockState, View } from "./types";
 
 let redraw: () => void = () => {};
 export function onAction(fn: () => void): void {
@@ -163,6 +163,87 @@ export function moveEntry(entry: Entry, to?: string): void {
 /** Where an aisle falls in the store walk, on the server's 0-1000 scale. */
 const walkPos = (position: number): number =>
   Math.round((1000 * position) / Math.max(1, ...state.aisles.map((a) => a.position)));
+
+/** Pantry rows sort by an aisle's place in the walk; list lines by the 0-1000 walk. */
+function placeRows(from: string, to: Aisle): void {
+  for (const s of state.pantry) if (s.aisle === from) Object.assign(s, { aisle: to.name, aislePos: to.position });
+  for (const e of allEntries()) if (e.aisle === from) Object.assign(e, { aisle: to.name, aislePos: walkPos(to.position) });
+}
+
+const sortAisles = (): void => void state.aisles.sort((a, b) => a.position - b.position);
+
+/** The aisle as it is now: a sync swaps in fresh copies (and a new one's real id). */
+export const current = (aisle: Aisle): Aisle | undefined =>
+  state.aisles.find((a) => a.id === aisle.id) ?? state.aisles.find((a) => a.name === aisle.name);
+
+/** "Garage shelf": a new aisle, just before Other. Returns the existing one if the name is taken. */
+export function newAisle(raw: string, at?: number, items: string[] = []): Aisle | undefined {
+  const name = raw.trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!name) return undefined;
+  const taken = state.aisles.find((a) => same(a.name, name));
+  if (taken) return taken;
+  const position = at ?? state.aisles.find((a) => a.name === "Other")?.position ?? state.aisles.length;
+  for (const a of state.aisles) if (a.position >= position) a.position++;
+  for (const s of state.pantry) if (s.aislePos >= position) s.aislePos++;
+  const aisle: Aisle = { id: "tmp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, position };
+  state.aisles.push(aisle);
+  sortAisles();
+  commit({ op: "aisleNew", tmp: aisle.id, name, ...(at === undefined ? {} : { position: at, items }) });
+  return aisle;
+}
+
+export function renameAisle(stale: Aisle, raw: string): boolean {
+  const aisle = current(stale);
+  if (!aisle) return false;
+  const name = raw.trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!name || name === aisle.name) return false;
+  if (aisle.name === "Other" || state.aisles.some((a) => a !== aisle && same(a.name, name))) {
+    notify(aisle.name === "Other" ? "Other can't be renamed." : `There's already an aisle called ${name}.`);
+    return false;
+  }
+  const was = aisle.name;
+  aisle.name = name;
+  placeRows(was, aisle);
+  commit({ op: "aisleEdit", id: aisle.id, name });
+  return true;
+}
+
+/** One step earlier (-1) or later (+1) in the store walk. */
+export function shiftAisle(stale: Aisle, step: -1 | 1): void {
+  const aisle = current(stale);
+  if (!aisle) return;
+  sortAisles();
+  const neighbour = state.aisles[state.aisles.indexOf(aisle) + step];
+  if (!neighbour) return;
+  [aisle.position, neighbour.position] = [neighbour.position, aisle.position];
+  placeRows(aisle.name, aisle);
+  placeRows(neighbour.name, neighbour);
+  sortAisles();
+  commit({ op: "aisleEdit", id: aisle.id, shift: step });
+}
+
+/** Its things go to Other; the notice can put it all back. */
+export function deleteAisle(stale: Aisle): void {
+  const aisle = current(stale);
+  if (!aisle) return;
+  const other = state.aisles.find((a) => a.name === "Other");
+  if (!other || aisle === other) return;
+  const ids = [
+    ...new Set([...state.pantry.filter((s) => s.aisle === aisle.name).map((s) => s.id), ...allEntries().filter((e) => e.aisle === aisle.name).flatMap((e) => (e.itemId ? [e.itemId] : []))]),
+  ];
+  const { name, position } = aisle;
+  placeRows(name, other);
+  state.aisles = state.aisles.filter((a) => a !== aisle);
+  commit({ op: "aisleDel", id: aisle.id });
+  notify(`Deleted ${name}.` + (ids.length ? ` ${ids.length === 1 ? "One thing" : ids.length + " things"} moved to Other.` : ""), () => {
+    const back = newAisle(name, position, ids);
+    if (back) for (const id of ids) for (const row of [...state.pantry, ...allEntries()]) if (row.id === id || ("itemId" in row && row.itemId === id)) {
+      Object.assign(row, { aisle: back.name, aislePos: "itemId" in row ? walkPos(back.position) : back.position });
+    }
+    save();
+    redraw();
+  });
+}
 
 /** Rename, re-aisle, keep in the Pantry, usual store or quantity: applies everywhere the item shows. */
 export function editItem(itemId: string, current: { name: string; aisle: string; aislePos: number }, patch: ItemPatch): void {
