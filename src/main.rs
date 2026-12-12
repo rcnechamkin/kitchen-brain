@@ -1,0 +1,29 @@
+use std::env;
+use std::net::SocketAddr;
+
+use kitchen_brain::{router, Config};
+use sqlx::postgres::PgPoolOptions;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let database_url = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set")?;
+    let port: u16 = env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8600);
+    let cfg = Config {
+        default_list: env::var("DEFAULT_LIST").unwrap_or_else(|_| "Fred Meyer".into()),
+        web_dir: env::var("WEB_DIR").unwrap_or_else(|_| "web/dist".into()).into(),
+        api_key: env::var("BRAIN_API_KEY").ok().filter(|k| !k.is_empty()),
+    };
+
+    let db = PgPoolOptions::new().max_connections(5).connect(&database_url).await?;
+    sqlx::migrate!("./migrations").run(&db).await?;
+
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    println!("kitchen-brain listening on {addr}");
+    axum::serve(listener, router(db, cfg))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}

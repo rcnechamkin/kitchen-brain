@@ -1,0 +1,8 @@
+.env
+target/
+web/node_modules/
+web/dist/
+fixtures/costco/*.json
+fixtures/receipts/*.jpg
+fixtures/receipts/*.png
+fixtures/receipts/*.pdf

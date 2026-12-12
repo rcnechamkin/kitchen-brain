@@ -1,0 +1,6 @@
+.env
+.git
+target
+web/node_modules
+web/dist
+fixtures

@@ -1,0 +1,46 @@
+# Kitchen Brain: rules for coding agents
+
+Kitchen Brain is the household grocery and non-perishables inventory. Someone
+says or taps "I'm out of X"; X goes on the shopping list and shows as Out in
+the Pantry; checking it off in the store marks it stocked. Nobody logs
+consumption, scans barcodes or types quantities.
+
+## Languages
+- Server: Rust (axum, sqlx, Postgres). No other server languages.
+- Phone app: TypeScript, no framework, bundled with esbuild. Offline-first PWA.
+- New code in anything else needs the owner's say-so first.
+
+## Layout
+- `src/store.rs`   all SQL and the inventory rules
+- `src/lib.rs`     HTTP routes; `src/names.rs` name matching; `src/main.rs` startup
+- `migrations/`    schema and starting catalog, embedded and run at startup
+- `tests/api.rs`   end-to-end tests through the router
+- `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
+- `ha/`            Home Assistant voice files (they only call POST /api/v1/list/add)
+- `fixtures/`      private household data for future receipt work; never leaves this machine
+
+## Rules
+- The three inventory rules live in `store.rs` and nowhere else:
+  listing an item marks it OUT, checking it off marks it STOCKED, "have it"
+  removes it from the lists.
+- Stock is coarse on purpose: UNKNOWN, STOCKED, OUT. Never show quantities
+  nobody measured.
+- One row per real thing in `items`; lists and the pantry both point at it.
+- Schema changes are new numbered files in `migrations/`. Never edit an applied one.
+- Use runtime `sqlx::query*` functions, not the compile-time `query!` macros,
+  so the build needs no database.
+- The app must keep working with no network: every user action changes local
+  state first and is queued for the server.
+- Money, when receipts arrive, is integer cents.
+- Never touch the other stacks on the host (`kitchen-prod`, `netbox-lab`,
+  `ng-rehearsal`, `ng-core`).
+
+## Commands (on the host, in this folder)
+- Tests: `docker compose -f docker-compose.dev.yml run --rm test`
+  (each test gets its own throwaway database)
+- Run:   `docker compose -f docker-compose.dev.yml up -d --build`
+- Web typecheck and build locally: `cd web && npm run build`
+
+## Not built yet
+Receipts and price history, "running low" prediction, managing staples and
+aisles from the app, sign-in, HTTPS.

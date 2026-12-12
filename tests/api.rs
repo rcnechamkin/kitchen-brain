@@ -1,0 +1,151 @@
+//! End-to-end tests through the HTTP router. Each test gets its own fresh
+//! database (created and dropped by sqlx), seeded by the real migrations.
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::Router;
+use http_body_util::BodyExt;
+use kitchen_brain::{router, Config};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+fn app(pool: PgPool) -> Router {
+    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None })
+}
+
+async fn call(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let req = Request::builder().method(method).uri(path).header("content-type", "application/json");
+    let req = req.body(body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty)).unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn state_of(app: &Router, name: &str) -> String {
+    let (_, stock) = call(app, "GET", "/api/v1/stock", None).await;
+    stock.as_array().unwrap().iter().find(|s| s["name"] == name).unwrap()["state"].as_str().unwrap().to_string()
+}
+
+async fn list_id(app: &Router, name: &str) -> String {
+    let (_, lists) = call(app, "GET", "/api/v1/lists", None).await;
+    lists.as_array().unwrap().iter().find(|l| l["name"] == name).unwrap()["id"].as_str().unwrap().to_string()
+}
+
+async fn open_names(app: &Router, list: &str) -> Vec<String> {
+    let id = list_id(app, list).await;
+    let (_, detail) = call(app, "GET", &format!("/api/v1/lists/{id}"), None).await;
+    detail["items"].as_array().unwrap().iter().filter(|i| i["checked"] == false)
+        .map(|i| i["name"].as_str().unwrap().to_string()).collect()
+}
+
+#[sqlx::test]
+async fn catalog_is_seeded(pool: PgPool) {
+    let app = app(pool);
+    let (status, health) = call(&app, "GET", "/healthz", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(health["items"].as_i64().unwrap() > 500);
+    let (_, lists) = call(&app, "GET", "/api/v1/lists", None).await;
+    assert_eq!(lists[0]["name"], "Fred Meyer");
+    assert_eq!(lists[1]["name"], "Costco");
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    assert_eq!(stock.as_array().unwrap().len(), 63);
+}
+
+#[sqlx::test]
+async fn out_of_it_then_bought(pool: PgPool) {
+    let app = app(pool);
+    assert_eq!(state_of(&app, "Dishwasher Pods").await, "UNKNOWN");
+
+    // "Computer, I'm out of dishwasher pods."
+    let (status, added) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "dishwasher pods" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(added["result"], "added");
+    assert_eq!(added["list"], "Fred Meyer");
+    assert_eq!(added["item"]["aisle"], "Household");
+    assert_eq!(added["known"], true);
+    assert_eq!(state_of(&app, "Dishwasher Pods").await, "OUT");
+
+    // Saying it twice does not duplicate it.
+    let (_, again) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "Dishwasher Pods" }))).await;
+    assert_eq!(again["result"], "already_on_list");
+    assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Dishwasher Pods"]);
+
+    // Checked off in the store: stocked. Un-checked: out again.
+    let entry = added["item"]["id"].as_str().unwrap();
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/entries/{entry}"), Some(json!({ "checked": true }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state_of(&app, "Dishwasher Pods").await, "STOCKED");
+    call(&app, "PATCH", &format!("/api/v1/entries/{entry}"), Some(json!({ "checked": false }))).await;
+    assert_eq!(state_of(&app, "Dishwasher Pods").await, "OUT");
+
+    // Adding something that is sitting checked in the cart puts it back on the list.
+    call(&app, "PATCH", &format!("/api/v1/entries/{entry}"), Some(json!({ "checked": true }))).await;
+    let (_, back) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "dishwasher pods" }))).await;
+    assert_eq!(back["result"], "added");
+    assert_eq!(back["item"]["id"], added["item"]["id"]);
+    assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Dishwasher Pods"]);
+}
+
+#[sqlx::test]
+async fn pantry_taps_drive_the_list(pool: PgPool) {
+    let app = app(pool);
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    let soap = stock.as_array().unwrap().iter().find(|s| s["name"] == "Hand Soap").unwrap()["id"].as_str().unwrap().to_string();
+
+    let (status, _) = call(&app, "POST", &format!("/api/v1/stock/{soap}"), Some(json!({ "state": "OUT" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state_of(&app, "Hand Soap").await, "OUT");
+    assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Hand Soap"]);
+
+    call(&app, "POST", &format!("/api/v1/stock/{soap}"), Some(json!({ "state": "STOCKED" }))).await;
+    assert_eq!(state_of(&app, "Hand Soap").await, "STOCKED");
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+}
+
+#[sqlx::test]
+async fn plurals_match_and_unknown_items_are_created(pool: PgPool) {
+    let app = app(pool);
+    let costco = list_id(&app, "Costco").await;
+
+    let (_, eggs) = call(&app, "POST", &format!("/api/v1/lists/{costco}/items"), Some(json!({ "item": "egg" }))).await;
+    assert_eq!(eggs["item"]["name"], "Eggs");
+    assert_eq!(eggs["item"]["aisle"], "Dairy Products");
+    assert_eq!(eggs["list"], "Costco");
+
+    let (_, new) = call(&app, "POST", &format!("/api/v1/lists/{costco}/items"), Some(json!({ "item": "birthday  candles" }))).await;
+    assert_eq!(new["known"], false);
+    assert_eq!(new["item"]["name"], "Birthday candles");
+    assert_eq!(new["item"]["aisle"], "Other");
+    let (_, names) = call(&app, "GET", "/api/v1/items", None).await;
+    assert!(names.as_array().unwrap().iter().any(|n| n == "Birthday candles"));
+
+    // Deleting is idempotent.
+    let entry = new["item"]["id"].as_str().unwrap();
+    for _ in 0..2 {
+        let (status, _) = call(&app, "DELETE", &format!("/api/v1/entries/{entry}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+}
+
+#[sqlx::test]
+async fn bad_requests_are_rejected(pool: PgPool) {
+    let app = app(pool);
+    let (status, _) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "milk", "list": "Nope" }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "   " }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let missing = "00000000-0000-0000-0000-000000000000";
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/entries/{missing}"), Some(json!({ "checked": true }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, "POST", &format!("/api/v1/stock/{missing}"), Some(json!({ "state": "OUT" }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn voice_add_honours_the_api_key(pool: PgPool) {
+    let app = router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("s3cret".into()) });
+    let (status, _) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "milk" }))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

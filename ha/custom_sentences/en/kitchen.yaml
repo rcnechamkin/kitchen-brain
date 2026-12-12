@@ -1,0 +1,20 @@
+# Copy to <HA config>/custom_sentences/en/kitchen.yaml
+# Every one of these marks the item as out at home AND puts it on a list.
+language: "en"
+intents:
+  KitchenAddItem:
+    data:
+      - sentences:
+          - "add {shop_item} to [the|my] costco list"
+        slots:
+          shop_list: "Costco"
+      - sentences:
+          - "(I'm|I am|we're|we are) [all] out of {shop_item}"
+          - "(I|we) ran out of {shop_item}"
+          - "(I|we) need [more] {shop_item}"
+          - "add {shop_item} to [the|my] [shopping|grocery] list"
+        slots:
+          shop_list: "Fred Meyer"
+lists:
+  shop_item:
+    wildcard: true

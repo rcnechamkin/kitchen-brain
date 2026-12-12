@@ -1,0 +1,23 @@
+# Home Assistant package: voice "add X to the shopping list" -> Kitchen Brain -> Mealie.
+# Install: put this file in <HA config>/packages/ and make sure configuration.yaml has
+#   homeassistant:
+#     packages: !include_dir_named packages
+# Also copy custom_sentences/en/kitchen.yaml. Then restart Home Assistant.
+# When Kitchen Brain moves, only the URL below changes.
+rest_command:
+  kitchen_list_add:
+    url: "http://10.0.0.144:8600/api/v1/list/add"
+    method: post
+    content_type: "application/json"
+    timeout: 10
+    payload: '{"item": {{ item | tojson }}, "list": {{ list | tojson }}}'
+
+intent_script:
+  KitchenAddItem:
+    action:
+      - action: rest_command.kitchen_list_add
+        data:
+          item: "{{ shop_item }}"
+          list: "{{ shop_list }}"
+    speech:
+      text: "Got it, {{ shop_item }} is on the list."

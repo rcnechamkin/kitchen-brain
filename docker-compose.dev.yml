@@ -1,0 +1,54 @@
+# Kitchen Brain development stack: Rust server + its own Postgres.
+name: kitchen-brain-dev
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: brain
+      POSTGRES_PASSWORD: ${BRAIN_DB_PASS:-brain-dev}
+      POSTGRES_DB: kitchen_brain
+    volumes:
+      - kb-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brain -d kitchen_brain"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://brain:${BRAIN_DB_PASS:-brain-dev}@db:5432/kitchen_brain
+      DEFAULT_LIST: ${DEFAULT_LIST:-Fred Meyer}
+      BRAIN_API_KEY: ${BRAIN_API_KEY:-}
+    ports:
+      - "8600:8600"
+
+  # docker compose -f docker-compose.dev.yml run --rm test
+  # Each test creates and drops its own database, so real data is never touched.
+  test:
+    profiles: ["test"]
+    image: rust:1-bookworm
+    working_dir: /src
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://brain:${BRAIN_DB_PASS:-brain-dev}@db:5432/kitchen_brain
+      CARGO_TARGET_DIR: /target
+    volumes:
+      - .:/src
+      - kb-cargo:/usr/local/cargo/registry
+      - kb-target:/target
+    command: cargo test
+
+volumes:
+  kb-pgdata:
+  kb-cargo:
+  kb-target:

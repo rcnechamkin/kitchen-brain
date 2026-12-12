@@ -1,0 +1,11 @@
+{
+  "_how_to": "One entry per receipt photo in this folder. Amounts in cents, read off the paper by a person.",
+  "example-fred-meyer-2026-12-01.jpg": {
+    "store_chain": "Fred Meyer",
+    "purchased_on": "2026-12-01",
+    "item_lines": 0,
+    "deposit_cents": 0,
+    "discount_cents": 0,
+    "total_cents": 0
+  }
+}
