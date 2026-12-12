@@ -1,8 +1,7 @@
 // What a tap does: change the saved state straight away, queue it for the server.
 import { currentEntries, save, state } from "./state";
 import { sync } from "./sync";
-import { isListTab } from "./types";
-import type { Entry, EntryPatch, ItemPatch, Op, Staple, StockState } from "./types";
+import type { Entry, EntryPatch, ItemPatch, Op, Staple, StockState, View } from "./types";
 
 let redraw: () => void = () => {};
 export function onAction(fn: () => void): void {
@@ -19,6 +18,11 @@ function commit(...ops: Op[]): void {
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const allEntries = (): Entry[] => Object.values(state.entries).flat();
 
+/** Take lines off every list on this phone. */
+function drop(gone: (entry: Entry) => boolean): void {
+  for (const id of Object.keys(state.entries)) state.entries[id] = (state.entries[id] ?? []).filter((e) => !gone(e));
+}
+
 /** Keep the Pantry in step with the list without waiting for the server. */
 function mirror(name: string, next: StockState): void {
   const staple = state.pantry.find((s) => same(s.name, name));
@@ -32,10 +36,10 @@ export function toggle(entry: Entry): void {
 }
 
 export function clearCart(): void {
-  if (!isListTab(state.tab)) return;
-  const done = currentEntries().filter((e) => e.checked);
-  state.entries[state.tab] = currentEntries().filter((e) => !e.checked);
-  commit(...done.map((e): Op => ({ op: "del", id: e.id })));
+  if (!state.list) return;
+  const all = currentEntries();
+  state.entries[state.list] = all.filter((e) => !e.checked);
+  commit(...all.filter((e) => e.checked).map((e): Op => ({ op: "del", id: e.id })));
 }
 
 export function addTo(listId: string, raw: string): void {
@@ -61,14 +65,12 @@ export function addTo(listId: string, raw: string): void {
 }
 
 export function addItem(raw: string): void {
-  if (isListTab(state.tab)) addTo(state.tab, raw);
+  if (state.list) addTo(state.list, raw);
 }
 
 /** Take a line off the list. Straight after adding it, this is an undo. */
 export function removeEntry(entry: Entry): void {
-  for (const [listId, entries] of Object.entries(state.entries)) {
-    state.entries[listId] = entries.filter((e) => e !== entry);
-  }
+  drop((e) => e === entry);
   if (!entry.checked && !allEntries().some((e) => !e.checked && same(e.name, entry.name))) mirror(entry.name, "UNKNOWN");
   commit({ op: "del", id: entry.id });
 }
@@ -77,9 +79,7 @@ export function editEntry(entry: Entry, patch: EntryPatch): void {
   if (patch.quantity !== undefined) entry.quantity = patch.quantity;
   if (patch.note !== undefined) entry.note = patch.note;
   if (patch.listId !== undefined) {
-    for (const [listId, entries] of Object.entries(state.entries)) {
-      state.entries[listId] = entries.filter((e) => e !== entry);
-    }
+    drop((e) => e === entry);
     const target = (state.entries[patch.listId] ??= []);
     if (!target.some((e) => same(e.name, entry.name))) target.push(entry);
   }
@@ -119,9 +119,7 @@ export function tapStaple(staple: Staple): void {
 /** Bought without it ever being on a list (or without checking it off). */
 export function boughtStaple(staple: Staple): void {
   staple.state = "STOCKED";
-  for (const [listId, entries] of Object.entries(state.entries)) {
-    state.entries[listId] = entries.filter((e) => e.checked || e.itemId !== staple.id);
-  }
+  drop((e) => !e.checked && e.itemId === staple.id);
   commit({ op: "stock", id: staple.id, state: "BOUGHT" });
 }
 
@@ -131,9 +129,11 @@ export function haveTheRest(): void {
   commit({ op: "baseline" });
 }
 
-export function openTab(tab: string): void {
-  state.tab = tab;
+export function show(view: View, list = state.list): void {
+  state.view = view;
+  state.list = list;
   save();
+  scrollTo(0, 0);
   redraw();
   void sync();
 }

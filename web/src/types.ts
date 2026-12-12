@@ -82,6 +82,5 @@ export type Op =
   | { op: "stock"; id: string; state: "STOCKED" | "OUT" | "BOUGHT" }
   | { op: "baseline" };
 
-export const PANTRY = "pantry";
-export const TRENDS = "trends";
-export const isListTab = (tab: string | null): tab is string => tab !== null && tab !== PANTRY && tab !== TRENDS;
+/** The three places in the bottom bar. */
+export type View = "list" | "pantry" | "trends";

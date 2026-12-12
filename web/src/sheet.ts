@@ -1,36 +1,27 @@
-// The bottom sheet behind the "more" button on a row: details of a list line
-// and of the item itself.
+// The bottom sheet behind the "more" button on a row: one list line and the item itself.
 import { boughtStaple, editEntry, editItem, removeEntry } from "./actions";
+import { button, el } from "./dom";
 import { isTemp, state } from "./state";
-import type { Entry, Staple } from "./types";
-
-type Child = Node | string;
-
-export function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> = {},
-  ...kids: Child[]
-): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...kids);
-  return node;
-}
+import type { Entry, ItemPatch, Staple } from "./types";
 
 const dialog = el("dialog", { id: "sheet" });
 document.body.append(dialog);
-dialog.addEventListener("click", (event) => {
+dialog.onclick = (event) => {
   if (event.target === dialog) dialog.close(); // tap outside
-});
+};
 
-function field(label: string, control: HTMLElement): HTMLLabelElement {
-  return el("label", { className: "field" }, el("span", {}, label), control);
-}
+const field = (label: string, control: HTMLElement, cls = ""): HTMLLabelElement =>
+  el("label", { className: "field " + cls }, el("span", {}, label), control);
 
 function select(options: [value: string, label: string][], value: string, onPick: (value: string) => void): HTMLSelectElement {
   const node = el("select", {}, ...options.map(([v, label]) => el("option", { value: v, selected: v === value }, label)));
   node.onchange = () => onPick(node.value);
   return node;
 }
+
+/** Closes the sheet after doing something that takes the row away. */
+const closing = (label: string, act: () => void, cls = ""): HTMLButtonElement =>
+  button("wide " + cls, () => (act(), dialog.close()), label);
 
 interface ItemFacts {
   itemId: string;
@@ -43,123 +34,71 @@ interface ItemFacts {
 
 /** Controls for the item itself; shared by list lines and pantry rows. */
 function itemFields(item: ItemFacts): HTMLElement[] {
-  const patch = (change: Parameters<typeof editItem>[2]): void => editItem(item.itemId, item, change);
+  const patch = (change: ItemPatch): void => editItem(item.itemId, item, change);
 
   const name = el("input", { type: "text", value: item.name, maxLength: 120, enterKeyHint: "done" });
   name.onchange = () => {
     const next = name.value.trim().replace(/\s+/g, " ");
-    if (next && next !== item.name) {
-      patch({ name: next });
-      item.name = next;
-      const title = dialog.querySelector("h3");
-      if (title) title.textContent = next;
-    } else name.value = item.name;
+    if (!next || next === item.name) return void (name.value = item.name);
+    patch({ name: next });
+    item.name = next;
+    dialog.querySelector("h3")!.textContent = next;
   };
-
-  const aisleId = state.aisles.find((a) => a.name === item.aisle)?.id ?? "";
   const aisle = select(
-    state.aisles.map((a): [string, string] => [a.id, a.name]),
-    aisleId,
-    (id) => patch({ aisleId: id }),
+    state.aisles.map((a) => [a.id, a.name]),
+    state.aisles.find((a) => a.name === item.aisle)?.id ?? "",
+    (aisleId) => patch({ aisleId }),
   );
-
   const store = select(
-    [["", "Wherever I add it"], ...state.lists.map((l): [string, string] => [l.id, l.name])],
+    [["", "Whichever list I'm on"], ...state.lists.map((l): [string, string] => [l.id, l.name])],
     item.usualListId ?? "",
     (id) => patch({ usualListId: id || null }),
   );
-
-  const keep = el("input", { type: "checkbox", checked: item.staple });
+  const keep = el("input", { type: "checkbox", checked: item.staple, role: "switch" });
   keep.onchange = () => patch({ staple: keep.checked });
 
-  return [
-    field("Name", name),
-    field("Aisle", aisle),
-    field("Usually from", store),
-    el("label", { className: "field check" }, el("span", {}, "Keep in Pantry"), keep),
-  ];
+  return [field("Name", name), field("Aisle", aisle), field("Usually from", store), field("Keep in Pantry", keep)];
 }
 
 function open(title: string, ...body: Node[]): void {
-  const done = el("button", { type: "button", className: "done" }, "Done");
-  done.onclick = () => dialog.close();
-  dialog.replaceChildren(el("div", { className: "sheethead" }, el("h3", {}, title), done), ...body);
+  dialog.replaceChildren(el("div", { className: "sheethead" }, el("h3", {}, title), button("link", () => dialog.close(), "Done")), ...body);
   if (!dialog.open) dialog.showModal();
 }
 
 export function openEntrySheet(entry: Entry): void {
   const count = el("output", {}, String(entry.quantity));
-  const step = (by: number): void => {
+  const step = (by: number) => () => {
     const next = Math.min(99, Math.max(1, entry.quantity + by));
-    if (next === entry.quantity) return;
-    editEntry(entry, { quantity: next });
+    if (next !== entry.quantity) editEntry(entry, { quantity: next });
     count.textContent = String(next);
   };
-  const less = el("button", { type: "button", ariaLabel: "One fewer" }, "−");
-  const more = el("button", { type: "button", ariaLabel: "One more" }, "+");
-  less.onclick = () => step(-1);
-  more.onclick = () => step(1);
+  const stepper = el("div", { className: "stepper" }, button("", step(-1), "−", "One fewer"), count, button("", step(1), "+", "One more"));
 
-  const note = el("input", { type: "text", value: entry.note ?? "", maxLength: 80, placeholder: "Brand, size, anything", enterKeyHint: "done" });
+  const note = el("input", { type: "text", value: entry.note ?? "", maxLength: 80, placeholder: "Brand, size", enterKeyHint: "done" });
   note.onchange = () => editEntry(entry, { note: note.value.trim() });
 
-  const here = Object.entries(state.entries).find(([, entries]) => entries.includes(entry))?.[0];
-  const moves = state.lists
-    .filter((l) => l.id !== here)
-    .map((l) => {
-      const b = el("button", { type: "button", className: "wide" }, "Move to " + l.name);
-      b.onclick = () => {
-        editEntry(entry, { listId: l.id });
-        dialog.close();
-      };
-      return b;
-    });
-
-  const remove = el("button", { type: "button", className: "wide danger" }, "Remove from list");
-  remove.onclick = () => {
-    removeEntry(entry);
-    dialog.close();
-  };
+  const here = Object.keys(state.entries).find((id) => state.entries[id]?.includes(entry));
+  const moves = state.lists.filter((l) => l.id !== here).map((l) => closing("Move to " + l.name, () => editEntry(entry, { listId: l.id })));
 
   const item =
     entry.itemId && !isTemp(entry.id)
-      ? itemFields({
-          itemId: entry.itemId,
-          name: entry.name,
-          aisle: entry.aisle,
-          aislePos: entry.aislePos,
-          staple: entry.staple ?? false,
-          usualListId: entry.usualListId ?? null,
-        })
-      : [el("p", { className: "hint" }, "More options once this has synced.")];
+      ? itemFields({ ...entry, itemId: entry.itemId, staple: entry.staple ?? false, usualListId: entry.usualListId ?? null })
+      : [el("p", { className: "lead" }, "More options once this has synced.")];
 
   open(
     entry.name,
-    el("div", { className: "field" }, el("span", {}, "How many"), el("div", { className: "stepper" }, less, count, more)),
+    el("div", { className: "field" }, el("span", {}, "How many"), stepper),
     field("Note", note),
-    ...moves,
-    remove,
-    el("h4", {}, "About this item"),
     ...item,
+    ...moves,
+    closing("Remove from list", () => removeEntry(entry), "danger"),
   );
 }
 
 export function openStapleSheet(staple: Staple): void {
-  const bought = el("button", { type: "button", className: "wide" }, "Bought it");
-  bought.onclick = () => {
-    boughtStaple(staple);
-    dialog.close();
-  };
   open(
     staple.name,
-    bought,
-    ...itemFields({
-      itemId: staple.id,
-      name: staple.name,
-      aisle: staple.aisle,
-      aislePos: staple.aislePos,
-      staple: true,
-      usualListId: staple.usualListId ?? null,
-    }),
+    ...itemFields({ ...staple, itemId: staple.id, staple: true, usualListId: staple.usualListId ?? null }),
+    closing("Bought it", () => boughtStaple(staple)),
   );
 }

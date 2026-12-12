@@ -72,7 +72,7 @@ async fn out_of_it_then_bought(pool: PgPool) {
     assert_eq!(state_of(&app, "Dishwasher Pods").await, "UNKNOWN");
 
     // "Computer, I'm out of dishwasher pods."
-    let (status, added) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "dishwasher pods" }))).await;
+    let (status, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "dishwasher pods" }))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(added["result"], "added");
     assert_eq!(added["list"], "Fred Meyer");
@@ -81,7 +81,7 @@ async fn out_of_it_then_bought(pool: PgPool) {
     assert_eq!(state_of(&app, "Dishwasher Pods").await, "OUT");
 
     // Saying it twice does not duplicate it.
-    let (_, again) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "Dishwasher Pods" }))).await;
+    let (_, again) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "Dishwasher Pods" }))).await;
     assert_eq!(again["result"], "already_on_list");
     assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Dishwasher Pods"]);
 
@@ -95,7 +95,7 @@ async fn out_of_it_then_bought(pool: PgPool) {
 
     // Adding something that is sitting checked in the cart puts it back on the list.
     call(&app, "PATCH", &format!("/api/v1/entries/{entry}"), Some(json!({ "checked": true }))).await;
-    let (_, back) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "dishwasher pods" }))).await;
+    let (_, back) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "dishwasher pods" }))).await;
     assert_eq!(back["result"], "added");
     assert_eq!(back["item"]["id"], added["item"]["id"]);
     assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Dishwasher Pods"]);
@@ -145,9 +145,9 @@ async fn plurals_match_and_unknown_items_are_created(pool: PgPool) {
 #[sqlx::test]
 async fn bad_requests_are_rejected(pool: PgPool) {
     let app = app(pool);
-    let (status, _) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "milk", "list": "Nope" }))).await;
+    let (status, _) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk", "list": "Nope" }))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "   " }))).await;
+    let (status, _) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "   " }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let missing = "00000000-0000-0000-0000-000000000000";
     let (status, _) = call(&app, "PATCH", &format!("/api/v1/entries/{missing}"), Some(json!({ "checked": true }))).await;
@@ -159,15 +159,15 @@ async fn bad_requests_are_rejected(pool: PgPool) {
 #[sqlx::test]
 async fn voice_add_honours_the_api_key(pool: PgPool) {
     let app = router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("s3cret".into()) });
-    let (status, _) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "milk" }))).await;
+    let (status, _) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[sqlx::test]
 async fn events_follow_real_changes_only(pool: PgPool) {
     let app = app(pool.clone());
-    let (_, added) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "paper towels" }))).await;
-    call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "paper towels" }))).await; // said twice
+    let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "paper towels" }))).await;
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "paper towels" }))).await; // said twice
     assert_eq!(kinds(&app, "Paper Towels").await, vec!["OUT"]);
     sqlx::query("UPDATE item_events SET at = at - interval '1 day'").execute(&pool).await.unwrap(); // shopping is the next day
 

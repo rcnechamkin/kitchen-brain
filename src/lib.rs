@@ -89,7 +89,6 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
     let web = ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true);
     Router::new()
         .route("/healthz", get(healthz))
-        .route("/api/v1/list/add", post(voice_add))
         .route("/api/v1/lists", get(lists))
         .route("/api/v1/lists/{id}", get(list))
         .route("/api/v1/lists/{id}/items", post(add_to_list))

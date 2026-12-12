@@ -55,6 +55,21 @@ consumption, scans barcodes or types quantities.
 - Never touch the other stacks on the host (`kitchen-prod`, `netbox-lab`,
   `ng-rehearsal`, `ng-core`).
 
+## Phone app design
+- Three places in the bottom bar: List, Pantry, Trends. Stores are text tabs
+  inside List. The add box sits at the top so the keyboard never covers it.
+- Rows on hairlines, never cards or boxes in boxes. No pills, shadows,
+  gradients, shimmer, toasts, emoji or decorative icons. Icons are the inline
+  SVGs in `web/src/dom.ts`.
+- One accent (green): the checked box, the chosen store's rule, text buttons,
+  and at most one solid button per screen. Status is always a word.
+- Corners: 8px for things you tap, 12px for the add box, 20px for the sheet.
+- Two weights (500, 700), sizes 24 / 20 / 17 / 15 / 13. Copy is short and
+  plain; no helper sentence where the layout already says it.
+- Motion only answers a tap (150 ms) or opens the sheet (250 ms), and stops
+  under Reduce Motion. A checked row stays put for a moment before moving.
+- All drawing goes through `row()` and `section()` in `web/src/render.ts`.
+
 ## Commands (on the host, in this folder)
 - Tests: `docker compose -f docker-compose.dev.yml run --rm test`
   (each test gets its own throwaway database)

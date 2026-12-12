@@ -152,9 +152,18 @@ impl Stock {
     }
 }
 
+/// The newest event of the item bound as $1.
+const LATEST: &str = "(SELECT id FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1)";
+
 const ENTRY: &str = "SELECT e.id, e.item_id, i.name, e.quantity, e.note, e.checked, a.name AS aisle, a.position AS aisle_pos,
             i.is_staple AS staple, i.usual_list_id
      FROM list_entries e JOIN items i ON i.id = e.item_id JOIN aisles a ON a.id = i.aisle_id";
+
+/// 404 unless the row exists.
+async fn require(tx: &mut PgConnection, table: &str, id: Uuid, missing: &'static str) -> AppResult<()> {
+    let found: bool = sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)")).bind(id).fetch_one(tx).await?;
+    if found { Ok(()) } else { Err(AppError::NotFound(missing)) }
+}
 
 pub async fn lists(db: &PgPool) -> AppResult<Vec<ListSummary>> {
     Ok(sqlx::query_as("SELECT id, name FROM lists ORDER BY position, name").fetch_all(db).await?)
@@ -231,8 +240,7 @@ async fn forget_if_mistake(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()
 /// Drop the item's newest event if it is an OUT from the last few minutes.
 async fn forget_fresh_out(tx: &mut PgConnection, item_id: Uuid) -> AppResult<bool> {
     let forgotten = sqlx::query(&format!(
-        "DELETE FROM item_events WHERE kind = 'OUT' AND at > now() - interval '{UNDO_WINDOW}' AND id =
-            (SELECT id FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1)"
+        "DELETE FROM item_events WHERE kind = 'OUT' AND at > now() - interval '{UNDO_WINDOW}' AND id = {LATEST}"
     ))
     .bind(item_id)
     .execute(tx)
@@ -363,9 +371,7 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool) -> AppResul
     .await?;
     let Some((item_id, list_id)) = changed else {
         // Either already in that state (a repeated tap or a replayed change) or gone.
-        let exists: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM list_entries WHERE id = $1").bind(entry_id).fetch_optional(&mut *tx).await?;
-        return exists.map(|_| ()).ok_or(AppError::NotFound("no such entry"));
+        return require(&mut tx, "list_entries", entry_id, "no such entry").await;
     };
     if checked {
         // Typed in at the store and put straight in the cart: we never ran out of it.
@@ -374,24 +380,15 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool) -> AppResul
         record(&mut tx, item_id, "BOUGHT", Source::App, Some(list_id)).await?;
     } else {
         // An un-check is an undo, not a new run-out: take the purchase back out of the log.
-        sqlx::query(
-            "DELETE FROM item_events WHERE kind = 'BOUGHT' AND id =
-                (SELECT id FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1)",
-        )
-        .bind(item_id)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE items SET stock_state = 'OUT', state_changed_at = now(), last_bought_at =
-                (SELECT max(at) FROM item_events WHERE item_id = $1 AND kind = 'BOUGHT') WHERE id = $1",
-        )
-        .bind(item_id)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query(&format!("DELETE FROM item_events WHERE kind = 'BOUGHT' AND id = {LATEST}"))
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
         // Back on the list with no run-out on record (it was bought on the spot): it is one now.
         if latest_kind(&mut tx, item_id).await?.as_deref() != Some("OUT") {
             record(&mut tx, item_id, "OUT", Source::App, Some(list_id)).await?;
         }
+        state_from_log(&mut tx, item_id).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -436,11 +433,7 @@ pub async fn update_entry(db: &PgPool, entry_id: Uuid, quantity: Option<i32>, no
         return Err(AppError::NotFound("no such entry"));
     }
     if let Some(list_id) = list_id {
-        let exists: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM lists WHERE id = $1").bind(list_id).fetch_optional(&mut *tx).await?;
-        if exists.is_none() {
-            return Err(AppError::NotFound("no such list"));
-        }
+        require(&mut tx, "lists", list_id, "no such list").await?;
         let moved = sqlx::query(
             "UPDATE list_entries e SET list_id = $2 WHERE e.id = $1 AND NOT EXISTS
                 (SELECT 1 FROM list_entries o WHERE o.list_id = $2 AND o.item_id = e.item_id)",
@@ -465,11 +458,7 @@ pub async fn update_entry(db: &PgPool, entry_id: Uuid, quantity: Option<i32>, no
 /// Rename, re-aisle, add to or drop from the Pantry, set the usual store.
 pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppResult<()> {
     let mut tx = db.begin().await?;
-    let exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM items WHERE id = $1").bind(item_id).fetch_optional(&mut *tx).await?;
-    if exists.is_none() {
-        return Err(AppError::NotFound("no such item"));
-    }
+    require(&mut tx, "items", item_id, "no such item").await?;
     if let Some(name) = patch.name.as_deref().map(str::trim) {
         if name.is_empty() || name.chars().count() > 120 {
             return Err(AppError::Invalid("item must be 1-120 characters"));
@@ -561,11 +550,7 @@ pub async fn set_stock(db: &PgPool, item_id: Uuid, state: Stock, default_list: &
 /// Counts as a purchase even when it was already in the house.
 pub async fn bought(db: &PgPool, item_id: Uuid, source: Source) -> AppResult<()> {
     let mut tx = db.begin().await?;
-    let exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM items WHERE id = $1").bind(item_id).fetch_optional(&mut *tx).await?;
-    if exists.is_none() {
-        return Err(AppError::NotFound("no such item"));
-    }
+    require(&mut tx, "items", item_id, "no such item").await?;
     sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
     // A second tap or a replayed change is the same purchase.
     let just_bought: bool = sqlx::query_scalar(&format!(
