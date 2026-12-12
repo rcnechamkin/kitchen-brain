@@ -117,7 +117,7 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/entries/{id}", patch(update_entry))
         .route("/api/v1/entries/{id}", delete(delete_entry))
         .route("/api/v1/items", get(item_names))
-        .route("/api/v1/stock", get(pantry))
+        .route("/api/v1/stock", get(pantry).post(keep))
         .route("/api/v1/stock/{id}", post(set_stock))
         .route("/api/v1/stats", get(stats))
         .route("/api/v1/rhythm", get(rhythm))
@@ -314,6 +314,10 @@ async fn item_names(State(app): State<App>) -> AppResult<Json<Vec<String>>> {
 
 async fn pantry(State(app): State<App>) -> AppResult<Json<Vec<store::Staple>>> {
     Ok(Json(store::pantry(&app.db).await?))
+}
+
+async fn keep(State(app): State<App>, Json(body): Json<AddBody>) -> AppResult<Json<store::Staple>> {
+    Ok(Json(store::keep(&app.db, clean(&body.item)?).await?))
 }
 
 async fn set_stock(

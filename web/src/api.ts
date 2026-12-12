@@ -32,6 +32,7 @@ export const api = {
   updateItem: (itemId: string, patch: ItemPatch) => call<unknown>("PATCH", `/items/${itemId}`, patch),
   itemNames: () => call<string[]>("GET", "/items"),
   pantry: () => call<Staple[]>("GET", "/stock"),
+  keep: (item: string) => call<Staple>("POST", "/stock", { item }),
   stats: () => call<ItemStats[]>("GET", "/stats"),
   rhythm: () => call<Rhythm>("GET", "/rhythm"),
   setStock: (itemId: string, state: StockChange) => call<unknown>("POST", `/stock/${itemId}`, { state }),

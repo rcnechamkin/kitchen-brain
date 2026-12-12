@@ -30,6 +30,7 @@ async function send(op: Op): Promise<void> {
       if (!isTemp(op.id)) await api.updateEntry(op.id, op.patch);
       return;
     case "item":
+      if (isTemp(op.id)) return;
       await api.updateItem(op.id, op.patch);
       return;
     case "baseline":
@@ -42,6 +43,7 @@ async function send(op: Op): Promise<void> {
       if (!isTemp(op.id)) await api.remove(op.id);
       return;
     case "stock":
+      if (isTemp(op.id)) return;
       await api.setStock(op.id, op.state);
       return;
     case "set":
@@ -53,6 +55,14 @@ async function send(op: Op): Promise<void> {
     case "done":
       await api.doneShopping();
       return;
+    case "keep": {
+      const real = await api.keep(op.item);
+      const local = state.pantry.find((s) => s.id === op.tmp);
+      state.pantry = state.pantry.filter((s) => s.id !== op.tmp && s.id !== real.id);
+      state.pantry.push(local ? { ...real, state: local.state === "UNKNOWN" ? real.state : local.state } : real);
+      for (const later of state.queue) if ((later.op === "stock" || later.op === "item") && later.id === op.tmp) later.id = real.id;
+      return;
+    }
   }
 }
 

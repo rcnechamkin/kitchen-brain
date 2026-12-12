@@ -609,3 +609,22 @@ async fn the_walk_is_learned_from_tick_order(pool: PgPool) {
     }
     assert!(pos("Dairy").await < pos("Produce").await);
 }
+
+#[sqlx::test]
+async fn things_can_be_kept_in_the_pantry_from_a_search(pool: PgPool) {
+    let app = app(pool);
+    // A catalog item that wasn't a staple, then one nobody has heard of.
+    let (status, kept) = call(&app, "POST", "/api/v1/stock", Some(json!({"item": "limes"}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(kept["name"], "Lime");
+    assert_eq!(kept["staple"], true);
+    let (_, again) = call(&app, "POST", "/api/v1/stock", Some(json!({"item": "Lime"}))).await;
+    assert_eq!(again["id"], kept["id"], "keeping twice is the same item");
+    let (_, new) = call(&app, "POST", "/api/v1/stock", Some(json!({"item": "gochujang paste"}))).await;
+    assert_eq!(new["state"], "UNKNOWN");
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    let names: Vec<&str> = stock.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"Lime") && names.iter().any(|n| n.eq_ignore_ascii_case("gochujang paste")));
+    let (status, _) = call(&app, "POST", "/api/v1/stock", Some(json!({"item": "  "}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}

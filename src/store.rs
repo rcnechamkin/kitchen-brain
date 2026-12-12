@@ -467,24 +467,44 @@ pub async fn add(
     let list = named.or(usual.as_ref()).unwrap_or(fallback);
     let item_id = match found {
         Some((id, _, _)) => id,
-        None => {
-            let aisle = guess_aisle(&mut tx, raw).await?;
-            sqlx::query_scalar(
-                "INSERT INTO items (name, name_key, aisle_id)
-                 VALUES ($1, $2, COALESCE($3, (SELECT id FROM aisles WHERE name = 'Other'))) RETURNING id",
-            )
-            .bind(names::display(raw))
-            .bind(&variants[0])
-            .bind(aisle)
-            .fetch_one(&mut *tx)
-            .await?
-        }
+        None => new_item(&mut tx, raw, &variants[0]).await?,
     };
     let (result, entry_id) = put_on_list(&mut tx, list.id, item_id, source, who, quantity).await?;
     let item: Entry = sqlx::query_as(&format!("{ENTRY} WHERE e.id = $1")).bind(entry_id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Added { result, list: list.name.clone(), item, known })
 }
+
+async fn new_item(tx: &mut PgConnection, raw: &str, key: &str) -> AppResult<Uuid> {
+    let aisle = guess_aisle(tx, raw).await?;
+    Ok(sqlx::query_scalar(
+        "INSERT INTO items (name, name_key, aisle_id)
+         VALUES ($1, $2, COALESCE($3, (SELECT id FROM aisles WHERE name = 'Other'))) RETURNING id",
+    )
+    .bind(names::display(raw))
+    .bind(key)
+    .bind(aisle)
+    .fetch_one(&mut *tx)
+    .await?)
+}
+
+/// "Keep it in the Pantry": the catalog item by that name (or a new one) becomes a staple.
+/// Its stock is left as it is (Unknown for a new one) until someone says.
+pub async fn keep(db: &PgPool, raw: &str) -> AppResult<Staple> {
+    let mut tx = db.begin().await?;
+    let item_id = match find_item(&mut tx, raw).await? {
+        Some((id, _, _)) => id,
+        None => new_item(&mut tx, raw, &names::variants(raw)[0]).await?,
+    };
+    sqlx::query("UPDATE items SET is_staple = true WHERE id = $1").bind(item_id).execute(&mut *tx).await?;
+    let staple = sqlx::query_as(&format!("{STAPLE} WHERE i.id = $1")).bind(item_id).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(staple)
+}
+
+const STAPLE: &str = "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_pos, i.stock_state AS state, i.usual_list_id,
+        i.is_staple AS staple, i.usual_quantity
+ FROM items i JOIN aisles a ON a.id = i.aisle_id";
 
 /// A brand-new item goes in the aisle of the catalog items that share its words
 /// ("chicken thighs" goes where "Chicken Breast" is). The last word counts double,
@@ -695,14 +715,9 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
 }
 
 pub async fn pantry(db: &PgPool) -> AppResult<Vec<Staple>> {
-    Ok(sqlx::query_as(
-        "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_pos, i.stock_state AS state, i.usual_list_id,
-                i.is_staple AS staple, i.usual_quantity
-         FROM items i JOIN aisles a ON a.id = i.aisle_id
-         WHERE i.is_staple OR i.stock_state = 'LOW' ORDER BY a.position, i.name",
-    )
-    .fetch_all(db)
-    .await?)
+    Ok(sqlx::query_as(&format!("{STAPLE} WHERE i.is_staple OR i.stock_state = 'LOW' ORDER BY a.position, i.name"))
+        .fetch_all(db)
+        .await?)
 }
 
 /// Pantry tap. OUT also puts it on its usual list (else `default_list`); the others take it

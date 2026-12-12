@@ -25,6 +25,12 @@
     <button aria-label="Add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </form>
   <ul id="suggest" role="listbox" aria-label="Suggestions"></ul>
+  <form id="find" role="search" autocomplete="off" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>
+    <input id="q" type="search" enterkeyhint="search" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Find in the Pantry" aria-label="Find in the Pantry" maxlength="60">
+    <button id="clear" type="button" aria-label="Clear" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+  </form>
+  <nav id="aisles" aria-label="Aisles" hidden></nav>
 </header>
 <main id="view"></main>
 <p id="notice" role="status" aria-live="polite" hidden></p>

@@ -113,6 +113,11 @@ consumption, scans barcodes or types quantities.
 - Loading: saved data shows at once. The skeleton appears only on the very
   first load and only after 250 ms; "Saving" appears only if it takes over a
   second. `render()` skips the redraw when nothing on screen would change.
+- The Pantry has a find box and a bar of aisle names under it. Typing shows
+  matches at once, best first, each with its aisle; typos, plurals and aisle
+  names count (`web/src/find.ts`). A miss offers "Keep it in the Pantry" and
+  "We're out of it" (POST /api/v1/stock). Tapping an aisle jumps to it; the bar
+  underlines the aisle on screen. Tapping Pantry again clears the search.
 - All drawing goes through `row()` and `section()` in `web/src/render.ts`;
   swipe and long press live in `web/src/swipe.ts`.
 - History shows where it is used, in sentences: "N usual things due · Review"

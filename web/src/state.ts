@@ -41,6 +41,8 @@ export const state = {
   hidden: new Set<string>(),
   /** Pantry is showing only what is low, or only what is out. */
   pantryOnly: null as StockState | null,
+  /** What's typed in the Pantry's find box. */
+  find: "",
   /** The message bar, while it is up. */
   notice: null as { text: string; undo?: () => void } | null,
 };

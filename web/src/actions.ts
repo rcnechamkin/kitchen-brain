@@ -200,6 +200,29 @@ export function editItem(itemId: string, current: { name: string; aisle: string;
 
 const WORDS: Record<StockState, string> = { UNKNOWN: "not marked", STOCKED: "have", LOW: "low", OUT: "out" };
 
+/** Keep something in the Pantry from a search that didn't find it; Out if asked. */
+export function keepInPantry(raw: string, out = false): void {
+  const name = raw.trim();
+  if (!name) return;
+  const tmp = "tmp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const known = state.names.find((n) => same(n, name));
+  const guess = state.aisles.find((a) => a.name === "Other");
+  const staple: Staple = {
+    id: tmp,
+    name: known ?? name.charAt(0).toUpperCase() + name.slice(1),
+    aisle: guess?.name ?? "Other",
+    aislePos: guess?.position ?? 999,
+    state: "UNKNOWN",
+    staple: true,
+    usualListId: null,
+    usualQuantity: 1,
+  };
+  state.pantry.push(staple);
+  state.find = "";
+  commit({ op: "keep", tmp, item: name });
+  if (out) setStock(staple, "OUT");
+}
+
 /** Change a Pantry row's stock, with a way back. */
 export function setStock(staple: Staple, next: Exclude<StockState, "UNKNOWN">): void {
   const before = staple.state;
@@ -293,6 +316,11 @@ export function dismissHint(): void {
   redraw();
 }
 
+export function find(words: string): void {
+  state.find = words;
+  redraw();
+}
+
 export function showOnly(only: StockState | null): void {
   state.pantryOnly = only;
   scrollTo(0, 0);
@@ -307,6 +335,7 @@ export function markSeen(): void {
 
 export function show(view: View, list = state.list): void {
   markSeen();
+  if (view !== "pantry" || state.view === "pantry") state.find = ""; // tapping Pantry again starts over
   state.view = view;
   state.list = list;
   save();

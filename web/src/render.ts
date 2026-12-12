@@ -1,9 +1,10 @@
 // Draws the two places (List, Pantry) from the saved state.
 import {
-  addItem, addSet, parseQuantity, bought, clearCart, dismissHint, haveTheRest, moveEntry, otherList, pickUp, removeEntry,
+  addItem, addSet, find, keepInPantry, parseQuantity, bought, clearCart, dismissHint, haveTheRest, moveEntry, otherList, pickUp, removeEntry,
   setStock, show, showOnly, tapStaple, toggle,
 } from "./actions";
 import { button, el, icon } from "./dom";
+import { exact, score } from "./find";
 import { dueHere, keepsRunningOut, listed } from "./insight";
 import { askSetName, openEntrySheet, openKitchen, openReview, openStapleSheet } from "./sheet";
 import { currentEntries, isTemp, other, state } from "./state";
@@ -21,6 +22,10 @@ const kitchen = $("kitchen");
 kitchen.append(icon("kitchen"));
 kitchen.onclick = openKitchen;
 const suggestBox = $("suggest");
+const finder = $<HTMLFormElement>("find");
+const query = $<HTMLInputElement>("q");
+const clearQuery = $("clear");
+const aisleBar = $("aisles");
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const EASE = "cubic-bezier(.23, 1, .32, 1)";
 
@@ -62,7 +67,9 @@ function row(r: Row): HTMLLIElement {
 /** A heading like a receipt's: name, a dashed rule, then how many (or an action). */
 function section(title: string, rows: Node[], action?: Node, cls = ""): Node[] {
   const end = action ?? el("span", { className: "n" }, String(rows.length));
-  return [el("h2", { className: cls }, el("span", {}, title), el("i", { className: "rule" }), end), el("ul", { className: cls }, ...rows)];
+  const h2 = el("h2", { className: cls }, el("span", {}, title), el("i", { className: "rule" }), end);
+  h2.dataset.aisle = title;
+  return [h2, el("ul", { className: cls }, ...rows)];
 }
 
 function byAisle<T extends { aisle: string; aislePos: number; name: string }>(rows: T[], draw: (row: T) => Node): Node[] {
@@ -130,13 +137,13 @@ interface Hint {
   sub: string;
 }
 
-function stapleRow(staple: Staple, hint?: Hint): HTMLLIElement {
+function stapleRow(staple: Staple, hint?: Hint, where = false): HTMLLIElement {
   const word = WORD[staple.state];
   const low = staple.state === "LOW";
   return row({
     key: staple.id,
     title: staple.name,
-    sub: hint?.sub,
+    sub: [where && staple.aisle, hint?.sub].filter(Boolean).join(" · "),
     trail: staple.state === "STOCKED" ? "" : word, // "Have" on every row is noise; Low and Out stand out
     cls: staple.state.toLowerCase() + (hint ? " hinted" : ""),
     tap: () => tapStaple(staple),
@@ -213,8 +220,9 @@ function listView(): Node[] {
 }
 
 function pantryView(): Node[] {
-  if (!state.pantry.length) return [empty("Nothing in the Pantry yet.")];
   const hints = pantryHints();
+  if (state.find.trim()) return foundView(hints);
+  if (!state.pantry.length) return [empty("Nothing in the Pantry yet.")];
   const draw = (s: Staple): Node => stapleRow(s, hints.get(s.id));
   if (state.pantryOnly) return byAisle(state.pantry.filter((s) => s.state === state.pantryOnly), draw);
   const kept = state.pantry.filter((s) => s.staple !== false);
@@ -222,6 +230,75 @@ function pantryView(): Node[] {
   const setup = unmarked ? [lead(`${unmarked} not marked yet`, button("link", haveTheRest, "We have them"))] : [];
   return [...setup, ...byAisle(state.pantry, draw)];
 }
+
+/** What the find box turned up, best first, with each row's aisle; and a way to add what isn't there. */
+function foundView(hints: Map<string, Hint>): Node[] {
+  const typed = state.find.trim();
+  const shown = state.pantryOnly ? state.pantry.filter((s) => s.state === state.pantryOnly) : state.pantry;
+  const hits = shown
+    .map((s) => ({ s, rank: score(typed, s.name, s.aisle) }))
+    .filter((h): h is { s: Staple; rank: number } => h.rank !== undefined)
+    .sort((a, b) => a.rank - b.rank || a.s.aislePos - b.s.aislePos || a.s.name.localeCompare(b.s.name));
+  const out: Node[] = [];
+  if (hits.length) out.push(el("ul", { className: "found" }, ...hits.map((h) => stapleRow(h.s, hints.get(h.s.id), true))));
+  else if (state.pantryOnly) out.push(empty(`Nothing ${WORD[state.pantryOnly].toLowerCase()} matches.`));
+  // Offer to add it when nothing matched, or when it's a known thing that just isn't kept yet.
+  const known = state.names.find((n) => exact(typed, n));
+  const offer = !state.pantryOnly && typed.length >= 2 && !state.pantry.some((s) => exact(typed, s.name)) && (!hits.length || known);
+  if (offer) {
+    const name = known ?? typed.charAt(0).toUpperCase() + typed.slice(1);
+    out.push(
+      el(
+        "div",
+        { className: "keep" },
+        el("p", {}, hits.length ? `${name} isn't kept in the Pantry.` : `No ${name} in the Pantry.`),
+        button("wide accent", () => keepInPantry(name), "Keep it in the Pantry"),
+        button("wide", () => keepInPantry(name, true), "We're out of it"),
+      ),
+    );
+  }
+  return out;
+}
+
+/** Aisle names across the top of the Pantry; a tap jumps there, and the one you're in is underlined. */
+function drawAisleBar(): void {
+  const on = state.view === "pantry" && !state.find.trim() && state.lists.length > 0;
+  const aisles = on ? [...view.querySelectorAll<HTMLElement>("h2[data-aisle]")] : [];
+  aisleBar.hidden = aisles.length < 2;
+  if (aisleBar.hidden) return void aisleBar.replaceChildren();
+  aisleBar.replaceChildren(
+    ...aisles.map((h2) => {
+      const name = h2.dataset.aisle ?? "";
+      return Object.assign(button("", () => jumpTo(name), name), { ariaLabel: `Go to ${name}` });
+    }),
+  );
+  spy();
+}
+
+const headerBottom = (): number => document.querySelector("header")!.getBoundingClientRect().bottom;
+
+function jumpTo(aisle: string): void {
+  const h2 = view.querySelector<HTMLElement>(`h2[data-aisle="${CSS.escape(aisle)}"]`);
+  if (!h2) return;
+  const top = scrollY + h2.getBoundingClientRect().top - headerBottom() + 1;
+  scrollTo({ top, behavior: still.matches ? "auto" : "smooth" });
+}
+
+/** Underline the aisle at the top of the screen, and keep it in view in the bar. */
+function spy(): void {
+  if (aisleBar.hidden) return;
+  const line = headerBottom() + 8;
+  const heads = [...view.querySelectorAll<HTMLElement>("h2[data-aisle]")];
+  const atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+  const current = atBottom ? heads[heads.length - 1] : (heads.filter((h) => h.getBoundingClientRect().top <= line).pop() ?? heads[0]);
+  for (const b of aisleBar.querySelectorAll<HTMLElement>("button")) {
+    const on = b.textContent === current?.dataset.aisle;
+    if (on === (b.ariaCurrent === "true")) continue;
+    b.ariaCurrent = on ? "true" : null;
+    if (on) aisleBar.scrollTo({ left: b.offsetLeft - 20, behavior: still.matches ? "auto" : "smooth" });
+  }
+}
+addEventListener("scroll", spy, { passive: true });
 
 /** The screen's title, as text tabs when there is more than one thing to show. */
 function tabs(label: string, items: { name: string; count?: number; on: boolean; pick: () => void }[]): Node {
@@ -269,8 +346,12 @@ function draw(): void {
   head.replaceChildren(title());
   form.hidden = state.view !== "list" || !state.list;
   if (form.hidden) suggestBox.replaceChildren();
+  finder.hidden = state.view !== "pantry" || !state.lists.length;
+  if (query.value !== state.find) query.value = state.find;
+  clearQuery.hidden = !state.find;
   const loading = state.online ? skeleton() : [empty("Offline. Open this once at home first.")];
   view.replaceChildren(...(state.lists.length ? VIEWS[state.view]() : loading));
+  drawAisleBar();
   for (const [v, place] of places) place.ariaCurrent = v === state.view ? "page" : null;
   const waiting = state.queue.length;
   status.textContent = !state.online ? (waiting ? `Offline · ${waiting} to send` : "Offline") : waiting ? "Saving" : "";
@@ -304,6 +385,7 @@ function glide(): void {
 
 let drawn = "";
 let scope = "";
+let foundFor = "";
 
 export function render(): void {
   clearTimeout(later);
@@ -313,11 +395,18 @@ export function render(): void {
     return;
   }
   const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, hinted, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, hinted, online, queue.length, note?.text]);
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, hinted, online, queue.length, note?.text, state.find]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
   const here = `${place} ${list} ${pantryOnly} ${lists.length}`;
+  if (here === scope && state.find !== foundFor) {
+    // Typing in the find box: show the matches at once, from the top, no motion.
+    foundFor = state.find;
+    draw();
+    return scrollTo(0, 0);
+  }
   if (here === scope) return glide();
+  foundFor = state.find;
   scope = here;
   draw();
   if (!still.matches) view.animate([{ opacity: 0, transform: "translateY(6px)" }, {}], { duration: 180, easing: EASE });
@@ -360,7 +449,26 @@ function add(raw: string): void {
   suggest();
 }
 
+function wireFind(): void {
+  query.oninput = () => find(query.value);
+  finder.onsubmit = (event) => {
+    event.preventDefault();
+    query.blur(); // the results are already showing; put the keyboard away
+  };
+  query.onkeydown = (event) => {
+    if (event.key === "Escape") find("");
+  };
+  clearQuery.onpointerdown = (event) => event.preventDefault(); // keep the keyboard up
+  clearQuery.onclick = () => {
+    find("");
+    query.focus();
+  };
+  // Scrolling the results puts the keyboard away, so all of them can be seen.
+  view.addEventListener("touchmove", () => document.activeElement === query && query.blur(), { passive: true });
+}
+
 export function wireAddBox(): void {
+  wireFind();
   form.onsubmit = (event) => {
     event.preventDefault();
     add(input.value);

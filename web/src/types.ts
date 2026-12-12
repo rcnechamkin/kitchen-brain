@@ -124,7 +124,8 @@ export type Op =
   | { op: "baseline" }
   | { op: "set"; name: string; items: string[] }
   | { op: "unset"; id: string }
-  | { op: "done" };
+  | { op: "done" }
+  | { op: "keep"; tmp: string; item: string };
 
 /** UNKNOWN only undoes a tap; HAVE is "we have it" said on purpose. */
 export type StockChange = "UNKNOWN" | "STOCKED" | "LOW" | "OUT" | "BOUGHT" | "HAVE";
