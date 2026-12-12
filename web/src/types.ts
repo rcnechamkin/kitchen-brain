@@ -21,6 +21,11 @@ export interface Entry {
   aislePos: number;
   staple?: boolean;
   usualListId?: string | null;
+  /** The name the adding phone gave itself; empty for voice. */
+  addedBy?: string;
+  checkedBy?: string;
+  addedAt?: string;
+  checkedAt?: string | null;
 }
 
 export type StockState = "UNKNOWN" | "STOCKED" | "LOW" | "OUT";
@@ -34,6 +39,22 @@ export interface Staple {
   usualListId?: string | null;
   /** Kept in the Pantry; a low item that isn't is still listed. */
   staple?: boolean;
+  usualQuantity?: number;
+}
+
+/** Items that go on a list together ("Taco night"). */
+export interface ItemSet {
+  id: string;
+  name: string;
+  items: string[];
+}
+
+/** Someone ticking things off in a store right now. */
+export interface Shopper {
+  who: string;
+  listId: string;
+  list: string;
+  since: string;
 }
 
 /** How the household shops. */
@@ -67,7 +88,13 @@ export interface ItemStats {
   runsOutEvery?: number | null;
   /** Typical gap between recent purchases. */
   usualGap?: number | null;
+  /** Days since it was bought or someone said we have it. */
   daysSinceBought?: number | null;
+  /** How much recent gaps differ, as a share of the usual one. */
+  gapSpread?: number | null;
+  /** Last few purchases, oldest first. */
+  recent?: string[];
+  usualQuantity?: number;
   due?: boolean;
 }
 
@@ -77,6 +104,7 @@ export interface ItemPatch {
   aisleId?: string;
   staple?: boolean;
   usualListId?: string | null;
+  usualQuantity?: number;
 }
 
 export interface EntryPatch {
@@ -87,15 +115,19 @@ export interface EntryPatch {
 
 /** A change made on this phone that the server has not confirmed yet. */
 export type Op =
-  | { op: "add"; tmp: string; listId: string; item: string }
+  | { op: "add"; tmp: string; listId: string; item: string; quantity?: number }
   | { op: "check"; id: string; checked: boolean }
   | { op: "del"; id: string }
   | { op: "entry"; id: string; patch: EntryPatch }
   | { op: "item"; id: string; patch: ItemPatch }
   | { op: "stock"; id: string; state: StockChange }
-  | { op: "baseline" };
+  | { op: "baseline" }
+  | { op: "set"; name: string; items: string[] }
+  | { op: "unset"; id: string }
+  | { op: "done" };
 
-export type StockChange = "STOCKED" | "LOW" | "OUT" | "BOUGHT";
+/** UNKNOWN only undoes a tap; HAVE is "we have it" said on purpose. */
+export type StockChange = "UNKNOWN" | "STOCKED" | "LOW" | "OUT" | "BOUGHT" | "HAVE";
 
-/** The three places in the bottom bar. */
-export type View = "list" | "pantry" | "trends";
+/** The places in the bottom bar. */
+export type View = "list" | "pantry";

@@ -27,7 +27,9 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 
 /* Top: where you are, then the add box. */
 header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 14px var(--gutter) 0; }
-.bar { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 44px; }
+.bar { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+#head { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#kitchen { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; color: var(--soft); }
 h1, [role="tab"] { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
 [role="tablist"] { display: flex; gap: 22px; }
 [role="tab"] { min-height: 44px; color: var(--soft); border-bottom: 2px solid transparent; white-space: nowrap; }
@@ -104,6 +106,30 @@ progress::-moz-progress-bar { background: var(--accent); }
 .accent, .wide { display: block; width: 100%; min-height: 48px; border-radius: 2px; text-align: center; font-weight: 600; }
 .accent { background: var(--accent); color: var(--on-accent); }
 
+/* Added by the other person since you last looked. */
+.new .text > span::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.lead.shopper { color: var(--accent); }
+.lead.foot { justify-content: center; margin-top: 16px; }
+.lead.foot .link { padding: 0; }
+.hinted .text small { color: var(--warn); }
+li > .link + .sr { order: -1; }
+/* History in the Kitchen sheet: a name, a sentence, a strip of dots. */
+h4 { margin: 22px 0 4px; font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--soft); }
+#sheet ul { margin: 0; }
+.hist { gap: 12px; min-height: 52px; padding: 6px 0; justify-content: space-between; }
+.hist::after { inset: auto 0 0; }
+.hist .link { padding-left: 0; }
+svg.dots { flex: none; width: 96px; height: 10px; stroke-width: 1; }
+.dots .track { stroke: var(--line); }
+.dots .buy { fill: var(--soft); stroke: none; }
+.dots .next { fill: var(--bg); stroke: var(--accent); stroke-width: 1.5; }
+#sheet > svg.dots { display: block; width: 100%; height: 14px; margin: 10px 0 18px; }
+.review { margin: 8px 0 12px; font-size: 17px; line-height: 1.45; }
+.review small { font: 400 14px var(--mono); color: var(--soft); }
+.count { margin: 0; font: 500 12px var(--mono); color: var(--soft); text-transform: uppercase; letter-spacing: .08em; }
+a.wide { display: grid; place-items: center; margin-top: 24px; color: inherit; text-decoration: none; }
+#suggest .trail { font-size: 14px; color: var(--soft); }
+
 /* First load. */
 .skel { display: flex; align-items: center; gap: 12px; height: 46px; border-bottom: 1px solid var(--line); animation: appear .2s .25s both, pulse 1.4s .45s ease-in-out infinite alternate; }
 .skel-title { display: block; width: 150px; height: 20px; margin-top: 12px; border-radius: 6px; background: var(--line); animation: appear .2s .25s both; }
@@ -119,7 +145,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 @keyframes lift { from { opacity: 0; transform: translateY(8px); } }
 
 /* Bottom bar. */
-#places { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg);
+#places { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-template-columns: repeat(2, 1fr); background: var(--bg);
   border-top: 1px solid var(--line); padding: 0 var(--gutter) env(safe-area-inset-bottom); }
 #places button { display: grid; justify-items: center; align-content: center; gap: 3px; height: var(--bar); font: 500 10px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--soft); }
 #places [aria-current] { color: var(--ink); }

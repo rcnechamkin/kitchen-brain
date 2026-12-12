@@ -9,9 +9,12 @@ export interface SwipeAction {
 
 let openRow: HTMLElement | null = null;
 let dragging = false;
+let pressing = false;
+/** When the last swipe let go: the click that follows a drag is not a press on what it revealed. */
+let releasedAt = 0;
 
-/** A row is being dragged, so nothing should redraw under the finger. */
-export const busy = (): boolean => dragging;
+/** A finger is on a row, so nothing should redraw under it. */
+export const busy = (): boolean => dragging || pressing;
 
 function slide(li: HTMLElement, x: number): void {
   const body = li.querySelector<HTMLElement>(".body");
@@ -30,7 +33,12 @@ addEventListener("pointerdown", (event) => {
 
 /** Swipe left past the actions to run the last one (Remove) straight away. */
 export function swipeable(li: HTMLLIElement, body: HTMLElement, actions: SwipeAction[], hold?: () => void): void {
-  const tray = el("div", { className: "tray" }, ...actions.map((a) => button("swipe " + (a.cls ?? ""), () => (closeOpen(), a.act()), a.label)));
+  const press = (a: SwipeAction) => (): void => {
+    if (Date.now() - releasedAt < 300) return;
+    closeOpen();
+    a.act();
+  };
+  const tray = el("div", { className: "tray" }, ...actions.map((a) => button("swipe " + (a.cls ?? ""), press(a), a.label)));
   if (actions.length) li.prepend(tray);
   let swallow = false;
   // A swipe or a long press is not also a tap; a tap on an open row just closes it.
@@ -51,14 +59,19 @@ export function swipeable(li: HTMLLIElement, body: HTMLElement, actions: SwipeAc
     const start = li === openRow ? -width : 0;
     let mode: "maybe" | "swipe" | "scroll" = "maybe";
     let x = start;
+    pressing = true;
     const timer = hold
       ? window.setTimeout(() => {
+          if (!li.isConnected || mode !== "maybe") return;
           mode = "scroll";
           swallow = true;
           hold();
         }, 450)
       : 0;
-    li.onpointermove = (move) => {
+    // Followed on the window, not the row: if the page shifts under the finger (the
+    // keyboard closing, say) the moves still count and a swipe never turns into a hold.
+    const onMove = (move: PointerEvent): void => {
+      if (move.pointerId !== down.pointerId) return;
       const dx = move.clientX - down.clientX;
       const dy = move.clientY - down.clientY;
       if (mode === "maybe" && Math.abs(dy) > 8) {
@@ -76,11 +89,16 @@ export function swipeable(li: HTMLLIElement, body: HTMLElement, actions: SwipeAc
       body.style.transform = `translateX(${x}px)`;
       li.classList.toggle("far", -x > li.offsetWidth * 0.55);
     };
-    li.onpointerup = li.onpointercancel = () => {
+    const onEnd = (end: PointerEvent): void => {
+      if (end.pointerId !== down.pointerId) return;
       clearTimeout(timer);
-      li.onpointermove = li.onpointerup = li.onpointercancel = null;
+      pressing = false;
+      removeEventListener("pointermove", onMove);
+      removeEventListener("pointerup", onEnd);
+      removeEventListener("pointercancel", onEnd);
       if (mode !== "swipe") return;
       dragging = false;
+      releasedAt = Date.now();
       body.style.transition = "";
       li.classList.remove("far");
       const last = actions[actions.length - 1];
@@ -97,5 +115,8 @@ export function swipeable(li: HTMLLIElement, body: HTMLElement, actions: SwipeAc
         if (openRow === li) openRow = null;
       }
     };
+    addEventListener("pointermove", onMove);
+    addEventListener("pointerup", onEnd);
+    addEventListener("pointercancel", onEnd);
   };
 }

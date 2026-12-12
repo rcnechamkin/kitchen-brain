@@ -5,6 +5,8 @@
 //!   * LOW means some is left: it comes off the lists and shows as optional
 //!   * taking something straight back off a list is an undo, not a purchase
 //!   * listing something and buying it within minutes is a purchase, not a run-out
+//!   * taking something off a list long after listing it means we don't need it after all
+//!   * ticking an item off takes it off the other store's list too
 //! Every real change of state is also written to `item_events`, which is
 //! what the buying-frequency and run-out numbers are computed from.
 
@@ -37,6 +39,11 @@ pub struct Entry {
     pub staple: bool,
     /// The list this item normally goes on, if one was chosen.
     pub usual_list_id: Option<Uuid>,
+    /// The name the adding phone gave itself; empty for voice.
+    pub added_by: String,
+    pub checked_by: String,
+    pub added_at: DateTime<Utc>,
+    pub checked_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -53,6 +60,7 @@ pub struct ItemPatch {
     pub aisle_id: Option<Uuid>,
     pub staple: Option<bool>,
     pub usual_list_id: Option<Option<Uuid>>,
+    pub usual_quantity: Option<i32>,
 }
 
 /// How long after listing something a removal still counts as "oops".
@@ -76,6 +84,7 @@ pub struct Staple {
     pub usual_list_id: Option<Uuid>,
     /// Kept in the Pantry (a low item that is not a staple is listed too).
     pub staple: bool,
+    pub usual_quantity: i32,
 }
 
 #[derive(Serialize)]
@@ -111,7 +120,13 @@ pub struct ItemStats {
     pub runs_out_every: Option<f64>,
     /// Typical (median) gap between the last few purchases; needs three purchases.
     pub usual_gap: Option<f64>,
+    /// Days since it was last bought or someone said we have it.
     pub days_since_bought: Option<f64>,
+    /// How much the recent gaps differ, as a share of the usual one (0 = like clockwork).
+    pub gap_spread: Option<f64>,
+    /// The last few purchases, oldest first.
+    pub recent: Vec<DateTime<Utc>>,
+    pub usual_quantity: i32,
     /// Not on a list, but going by its history it is about to run out.
     pub due: bool,
 }
@@ -132,8 +147,27 @@ pub struct Event {
     pub name: String,
     pub kind: String,
     pub source: String,
+    pub who: String,
     pub list: Option<String>,
     pub at: DateTime<Utc>,
+}
+
+/// Saved items that go on a list together.
+#[derive(Serialize, FromRow)]
+pub struct Set {
+    pub id: Uuid,
+    pub name: String,
+    pub items: Vec<String>,
+}
+
+/// Someone ticking things off in a store right now.
+#[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Shopper {
+    pub who: String,
+    pub list_id: Uuid,
+    pub list: String,
+    pub since: DateTime<Utc>,
 }
 
 /// Who caused a change, for the event log.
@@ -156,6 +190,8 @@ impl Source {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Stock {
+    /// Only as an undo: back to not marked.
+    Unknown,
     Stocked,
     Low,
     Out,
@@ -164,6 +200,7 @@ pub enum Stock {
 impl Stock {
     fn as_str(self) -> &'static str {
         match self {
+            Stock::Unknown => "UNKNOWN",
             Stock::Stocked => "STOCKED",
             Stock::Low => "LOW",
             Stock::Out => "OUT",
@@ -171,12 +208,24 @@ impl Stock {
     }
 }
 
+/// A purchase, or someone looking in the cupboard and saying we have it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Restock {
+    Bought,
+    Have,
+}
+
 /// The newest event of the item bound as $1.
 const LATEST: &str = "(SELECT id FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1)";
 
-const ENTRY: &str = "SELECT e.id, e.item_id, i.name, e.quantity, e.note, e.checked, a.name AS aisle, a.position AS aisle_pos,
-            i.is_staple AS staple, i.usual_list_id
-     FROM list_entries e JOIN items i ON i.id = e.item_id JOIN aisles a ON a.id = i.aisle_id";
+/// Lines are ordered by the learned walk round that store (`aisle_walk`).
+const ENTRY: &str = "SELECT e.id, e.item_id, i.name, e.quantity, e.note, e.checked, a.name AS aisle, w.pos AS aisle_pos,
+            i.is_staple AS staple, i.usual_list_id, e.added_by, e.checked_by, e.added_at, e.checked_at
+     FROM list_entries e JOIN items i ON i.id = e.item_id JOIN aisles a ON a.id = i.aisle_id
+     JOIN aisle_walk w ON w.list_id = e.list_id AND w.aisle_id = i.aisle_id";
+
+/// How long ticking something keeps you down as "in the store".
+const SHOPPING_FOR: &str = "1 hour";
 
 /// 404 unless the row exists.
 async fn require(tx: &mut PgConnection, table: &str, id: Uuid, missing: &'static str) -> AppResult<()> {
@@ -239,9 +288,10 @@ async fn state_from_log(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()> {
     Ok(())
 }
 
-/// An item that was listed moments ago and is now on no list was a mistake:
-/// forget that we "ran out" so it does not show up in the numbers.
-async fn forget_if_mistake(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()> {
+/// An unbought line was taken off and the item is on no other list. Moments after
+/// listing it, that was a mistake: forget the run-out. Later, it means we don't
+/// need it after all: it goes back to what it was before (low, or have).
+async fn after_unlisted(tx: &mut PgConnection, item_id: Uuid, who: &str) -> AppResult<()> {
     let still_listed: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM list_entries WHERE item_id = $1 AND NOT checked)")
             .bind(item_id)
@@ -251,9 +301,32 @@ async fn forget_if_mistake(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()
         return Ok(());
     }
     if forget_fresh_out(tx, item_id).await? {
-        state_from_log(tx, item_id).await?;
+        return state_from_log(tx, item_id).await;
+    }
+    let before: Option<String> = sqlx::query_scalar(
+        "SELECT kind FROM item_events WHERE item_id = $1 AND kind <> 'OUT' ORDER BY at DESC, id DESC LIMIT 1",
+    )
+    .bind(item_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (state, kind) = if before.as_deref() == Some("LOW") { (Stock::Low, "LOW") } else { (Stock::Stocked, "HAVE") };
+    if set_state(tx, item_id, state).await? {
+        record(tx, item_id, kind, Source::App, None, who).await?;
     }
     Ok(())
+}
+
+/// Drop the item's newest event if it is a pantry mark (or run-out) from the last few
+/// minutes: a change of mind replaces it rather than adding to the history.
+async fn forget_fresh_mark(tx: &mut PgConnection, item_id: Uuid) -> AppResult<bool> {
+    let forgotten = sqlx::query(&format!(
+        "DELETE FROM item_events WHERE kind IN ('OUT', 'LOW', 'HAVE') AND at > now() - interval '{UNDO_WINDOW}' AND id = {LATEST}"
+    ))
+    .bind(item_id)
+    .execute(tx)
+    .await?
+    .rows_affected();
+    Ok(forgotten > 0)
 }
 
 /// Drop the item's newest event if it is an OUT from the last few minutes.
@@ -293,12 +366,13 @@ async fn set_state(tx: &mut PgConnection, item_id: Uuid, state: Stock) -> AppRes
     Ok(changed > 0)
 }
 
-async fn record(tx: &mut PgConnection, item_id: Uuid, kind: &str, source: Source, list_id: Option<Uuid>) -> AppResult<()> {
-    sqlx::query("INSERT INTO item_events (item_id, kind, source, list_id) VALUES ($1, $2, $3, $4)")
+async fn record(tx: &mut PgConnection, item_id: Uuid, kind: &str, source: Source, list_id: Option<Uuid>, who: &str) -> AppResult<()> {
+    sqlx::query("INSERT INTO item_events (item_id, kind, source, list_id, who) VALUES ($1, $2, $3, $4, $5)")
         .bind(item_id)
         .bind(kind)
         .bind(source.as_str())
         .bind(list_id)
+        .bind(who)
         .execute(&mut *tx)
         .await?;
     sqlx::query(
@@ -312,7 +386,15 @@ async fn record(tx: &mut PgConnection, item_id: Uuid, kind: &str, source: Source
 }
 
 /// Put an item on a list (un-checking it if it was in the cart) and mark it OUT.
-async fn put_on_list(tx: &mut PgConnection, list_id: Uuid, item_id: Uuid, source: Source) -> AppResult<(&'static str, Uuid)> {
+/// A new line gets `quantity`, else the item's usual quantity.
+async fn put_on_list(
+    tx: &mut PgConnection,
+    list_id: Uuid,
+    item_id: Uuid,
+    source: Source,
+    who: &str,
+    quantity: Option<i32>,
+) -> AppResult<(&'static str, Uuid)> {
     let existing: Option<(Uuid, bool)> =
         sqlx::query_as("SELECT id, checked FROM list_entries WHERE list_id = $1 AND item_id = $2")
             .bind(list_id)
@@ -320,33 +402,58 @@ async fn put_on_list(tx: &mut PgConnection, list_id: Uuid, item_id: Uuid, source
             .fetch_optional(&mut *tx)
             .await?;
     let outcome = match existing {
-        Some((id, false)) => ("already_on_list", id),
+        Some((id, false)) => {
+            if let Some(quantity) = quantity {
+                sqlx::query("UPDATE list_entries SET quantity = $2 WHERE id = $1").bind(id).bind(quantity).execute(&mut *tx).await?;
+            }
+            ("already_on_list", id)
+        }
         Some((id, true)) => {
-            sqlx::query("UPDATE list_entries SET checked = FALSE, checked_at = NULL, added_at = now() WHERE id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "UPDATE list_entries SET checked = FALSE, checked_at = NULL, checked_by = '', added_at = now(), added_by = $2,
+                        quantity = COALESCE($3, quantity) WHERE id = $1",
+            )
+            .bind(id)
+            .bind(who)
+            .bind(quantity)
+            .execute(&mut *tx)
+            .await?;
             ("added", id)
         }
         None => {
-            let id: Uuid =
-                sqlx::query_scalar("INSERT INTO list_entries (list_id, item_id) VALUES ($1, $2) RETURNING id")
-                    .bind(list_id)
-                    .bind(item_id)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO list_entries (list_id, item_id, added_by, quantity)
+                 SELECT $1, $2, $3, COALESCE($4, usual_quantity) FROM items WHERE id = $2 RETURNING id",
+            )
+            .bind(list_id)
+            .bind(item_id)
+            .bind(who)
+            .bind(quantity)
+            .fetch_one(&mut *tx)
+            .await?;
             ("added", id)
         }
     };
     if set_state(tx, item_id, Stock::Out).await? {
-        record(tx, item_id, "OUT", source, Some(list_id)).await?;
+        record(tx, item_id, "OUT", source, Some(list_id), who).await?;
     }
     Ok(outcome)
 }
 
 /// "I'm out of X": find X in the catalog (or create it under Other) and list it.
 /// It goes on `named` if a list was named, else the item's usual list, else `fallback`.
-pub async fn add(db: &PgPool, named: Option<&ListSummary>, fallback: &ListSummary, raw: &str, source: Source) -> AppResult<Added> {
+pub async fn add(
+    db: &PgPool,
+    named: Option<&ListSummary>,
+    fallback: &ListSummary,
+    raw: &str,
+    quantity: Option<i32>,
+    source: Source,
+    who: &str,
+) -> AppResult<Added> {
+    if quantity.is_some_and(|q| !(1..=99).contains(&q)) {
+        return Err(AppError::Invalid("quantity must be 1-99"));
+    }
     let variants = names::variants(raw);
     let mut tx = db.begin().await?;
     let found = find_item(&mut tx, raw).await?;
@@ -361,31 +468,60 @@ pub async fn add(db: &PgPool, named: Option<&ListSummary>, fallback: &ListSummar
     let item_id = match found {
         Some((id, _, _)) => id,
         None => {
+            let aisle = guess_aisle(&mut tx, raw).await?;
             sqlx::query_scalar(
                 "INSERT INTO items (name, name_key, aisle_id)
-                 VALUES ($1, $2, (SELECT id FROM aisles WHERE name = 'Other')) RETURNING id",
+                 VALUES ($1, $2, COALESCE($3, (SELECT id FROM aisles WHERE name = 'Other'))) RETURNING id",
             )
             .bind(names::display(raw))
             .bind(&variants[0])
+            .bind(aisle)
             .fetch_one(&mut *tx)
             .await?
         }
     };
-    let (result, entry_id) = put_on_list(&mut tx, list.id, item_id, source).await?;
+    let (result, entry_id) = put_on_list(&mut tx, list.id, item_id, source, who, quantity).await?;
     let item: Entry = sqlx::query_as(&format!("{ENTRY} WHERE e.id = $1")).bind(entry_id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Added { result, list: list.name.clone(), item, known })
 }
 
+/// A brand-new item goes in the aisle of the catalog items that share its words
+/// ("chicken thighs" goes where "Chicken Breast" is). The last word counts double,
+/// since that is usually what the thing is. None if nothing matches.
+async fn guess_aisle(tx: &mut PgConnection, raw: &str) -> AppResult<Option<Uuid>> {
+    const SKIP: [&str; 8] = ["the", "and", "for", "with", "big", "small", "large", "some"];
+    let words: Vec<String> = names::key(raw)
+        .split(' ')
+        .map(|w| w.chars().filter(char::is_ascii_alphanumeric).collect::<String>())
+        .map(|w| w.trim_end_matches('s').to_string())
+        .filter(|w| w.len() >= 3 && !SKIP.contains(&w.as_str()))
+        .collect();
+    if words.is_empty() {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT i.aisle_id FROM items i JOIN aisles a ON a.id = i.aisle_id, unnest($1::text[]) WITH ORDINALITY w(word, n)
+         WHERE a.name <> 'Other' AND i.name_key ~ ('\\m' || w.word)
+         GROUP BY i.aisle_id ORDER BY sum(CASE WHEN w.n = $2 THEN 2 ELSE 1 END) DESC, count(*) DESC LIMIT 1",
+    )
+    .bind(&words)
+    .bind(words.len() as i64)
+    .fetch_optional(tx)
+    .await?)
+}
+
 /// In the cart means it is coming home; taking it back out means we still need it.
-pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool) -> AppResult<()> {
+/// Ticking also means whoever did it is in that store for the next hour.
+pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str) -> AppResult<()> {
     let mut tx = db.begin().await?;
     let changed: Option<(Uuid, Uuid)> = sqlx::query_as(
-        "UPDATE list_entries SET checked = $2, checked_at = CASE WHEN $2 THEN now() END
+        "UPDATE list_entries SET checked = $2, checked_at = CASE WHEN $2 THEN now() END, checked_by = CASE WHEN $2 THEN $3 ELSE '' END
          WHERE id = $1 AND checked <> $2 RETURNING item_id, list_id",
     )
     .bind(entry_id)
     .bind(checked)
+    .bind(who)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((item_id, list_id)) = changed else {
@@ -396,7 +532,24 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool) -> AppResul
         // Typed in at the store and put straight in the cart: we never ran out of it.
         forget_fresh_out(&mut tx, item_id).await?;
         set_state(&mut tx, item_id, Stock::Stocked).await?;
-        record(&mut tx, item_id, "BOUGHT", Source::App, Some(list_id)).await?;
+        record(&mut tx, item_id, "BOUGHT", Source::App, Some(list_id), who).await?;
+        // Bought here, so it is no longer needed from the other store.
+        sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND id <> $2 AND NOT checked")
+            .bind(item_id)
+            .bind(entry_id)
+            .execute(&mut *tx)
+            .await?;
+        if !who.is_empty() {
+            sqlx::query(&format!(
+                "INSERT INTO shopping (who, list_id, until) VALUES ($1, $2, now() + interval '{SHOPPING_FOR}')
+                 ON CONFLICT (who) DO UPDATE SET until = EXCLUDED.until, list_id = EXCLUDED.list_id,
+                     since = CASE WHEN shopping.list_id = EXCLUDED.list_id AND shopping.until > now() THEN shopping.since ELSE now() END"
+            ))
+            .bind(who)
+            .bind(list_id)
+            .execute(&mut *tx)
+            .await?;
+        }
     } else {
         // An un-check is an undo, not a new run-out: take the purchase back out of the log.
         sqlx::query(&format!("DELETE FROM item_events WHERE kind = 'BOUGHT' AND id = {LATEST}"))
@@ -405,7 +558,7 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool) -> AppResul
             .await?;
         // Back on the list with no run-out on record (it was bought on the spot): it is one now.
         if latest_kind(&mut tx, item_id).await?.as_deref() != Some("OUT") {
-            record(&mut tx, item_id, "OUT", Source::App, Some(list_id)).await?;
+            record(&mut tx, item_id, "OUT", Source::App, Some(list_id), who).await?;
         }
         state_from_log(&mut tx, item_id).await?;
     }
@@ -415,7 +568,7 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool) -> AppResul
 
 /// Removing an entry that is already gone is fine (the other phone got there first).
 /// Clearing a bought item just tidies the list; removing an unbought one may be an undo.
-pub async fn delete_entry(db: &PgPool, entry_id: Uuid) -> AppResult<()> {
+pub async fn delete_entry(db: &PgPool, entry_id: Uuid, who: &str) -> AppResult<()> {
     let mut tx = db.begin().await?;
     let gone: Option<(Uuid, bool)> =
         sqlx::query_as("DELETE FROM list_entries WHERE id = $1 RETURNING item_id, checked")
@@ -423,7 +576,7 @@ pub async fn delete_entry(db: &PgPool, entry_id: Uuid) -> AppResult<()> {
             .fetch_optional(&mut *tx)
             .await?;
     if let Some((item_id, false)) = gone {
-        forget_if_mistake(&mut tx, item_id).await?;
+        after_unlisted(&mut tx, item_id, who).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -512,6 +665,18 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
     if let Some(staple) = patch.staple {
         sqlx::query("UPDATE items SET is_staple = $2 WHERE id = $1").bind(item_id).bind(staple).execute(&mut *tx).await?;
     }
+    if let Some(quantity) = patch.usual_quantity {
+        if !(1..=99).contains(&quantity) {
+            return Err(AppError::Invalid("quantity must be 1-99"));
+        }
+        sqlx::query("UPDATE items SET usual_quantity = $2 WHERE id = $1").bind(item_id).bind(quantity).execute(&mut *tx).await?;
+        // Anything still to buy gets at least that many.
+        sqlx::query("UPDATE list_entries SET quantity = GREATEST(quantity, $2) WHERE item_id = $1 AND NOT checked")
+            .bind(item_id)
+            .bind(quantity)
+            .execute(&mut *tx)
+            .await?;
+    }
     if let Some(usual) = patch.usual_list_id {
         let set = sqlx::query(
             "UPDATE items SET usual_list_id = $2 WHERE id = $1 AND ($2 IS NULL OR EXISTS (SELECT 1 FROM lists WHERE id = $2))",
@@ -532,7 +697,7 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
 pub async fn pantry(db: &PgPool) -> AppResult<Vec<Staple>> {
     Ok(sqlx::query_as(
         "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_pos, i.stock_state AS state, i.usual_list_id,
-                i.is_staple AS staple
+                i.is_staple AS staple, i.usual_quantity
          FROM items i JOIN aisles a ON a.id = i.aisle_id
          WHERE i.is_staple OR i.stock_state = 'LOW' ORDER BY a.position, i.name",
     )
@@ -540,55 +705,58 @@ pub async fn pantry(db: &PgPool) -> AppResult<Vec<Staple>> {
     .await?)
 }
 
-/// Pantry tap. OUT also puts it on its usual list (else `default_list`); STOCKED and LOW take it
-/// off every list. Going back from OUT within minutes is a correction, not a run-out.
-pub async fn set_stock(db: &PgPool, item_id: Uuid, state: Stock, default_list: &ListSummary) -> AppResult<()> {
+/// Pantry tap. OUT also puts it on its usual list (else `default_list`); the others take it
+/// off every list. A change of mind within minutes replaces the last mark instead of adding
+/// to the history (Out then straight back to Have leaves no run-out). UNKNOWN is only an undo.
+pub async fn set_stock(db: &PgPool, item_id: Uuid, state: Stock, default_list: &ListSummary, who: &str) -> AppResult<()> {
     let mut tx = db.begin().await?;
     let found: Option<(Option<Uuid>,)> =
         sqlx::query_as("SELECT usual_list_id FROM items WHERE id = $1").bind(item_id).fetch_optional(&mut *tx).await?;
     let Some((usual,)) = found else {
         return Err(AppError::NotFound("no such item"));
     };
+    if forget_fresh_mark(&mut tx, item_id).await? {
+        state_from_log(&mut tx, item_id).await?;
+    }
+    if state != Stock::Out {
+        sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
+    }
     match state {
         Stock::Out => {
-            put_on_list(&mut tx, usual.unwrap_or(default_list.id), item_id, Source::Pantry).await?;
+            put_on_list(&mut tx, usual.unwrap_or(default_list.id), item_id, Source::Pantry, who, None).await?;
         }
         Stock::Stocked | Stock::Low => {
-            sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked")
-                .bind(item_id)
-                .execute(&mut *tx)
-                .await?;
-            if forget_fresh_out(&mut tx, item_id).await? {
-                state_from_log(&mut tx, item_id).await?;
-            }
             if set_state(&mut tx, item_id, state).await? {
                 let kind = if state == Stock::Low { "LOW" } else { "HAVE" };
-                record(&mut tx, item_id, kind, Source::Pantry, None).await?;
+                record(&mut tx, item_id, kind, Source::Pantry, None, who).await?;
             }
         }
+        Stock::Unknown => {}
     }
     tx.commit().await?;
     Ok(())
 }
 
-/// "Bought it" for something that was not on a list (or was, and nobody checked it off).
-/// Counts as a purchase even when it was already in the house.
-pub async fn bought(db: &PgPool, item_id: Uuid, source: Source) -> AppResult<()> {
+/// "Bought it" for something that was not on a list (or was, and nobody checked it off),
+/// or "we have it" said on purpose (it resets the item's clock even if it was already Have).
+/// A repeat within minutes is the same one.
+pub async fn restock(db: &PgPool, item_id: Uuid, how: Restock, source: Source, who: &str) -> AppResult<()> {
+    let kind = if how == Restock::Bought { "BOUGHT" } else { "HAVE" };
     let mut tx = db.begin().await?;
     require(&mut tx, "items", item_id, "no such item").await?;
     sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
-    // A second tap or a replayed change is the same purchase.
-    let just_bought: bool = sqlx::query_scalar(&format!(
-        "SELECT COALESCE((SELECT kind = 'BOUGHT' AND at > now() - interval '{UNDO_WINDOW}'
+    let repeat: bool = sqlx::query_scalar(&format!(
+        "SELECT COALESCE((SELECT kind = $2 AND at > now() - interval '{UNDO_WINDOW}'
                           FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1), FALSE)"
     ))
     .bind(item_id)
+    .bind(kind)
     .fetch_one(&mut *tx)
     .await?;
-    if !just_bought {
+    if !repeat {
         forget_fresh_out(&mut tx, item_id).await?;
         set_state(&mut tx, item_id, Stock::Stocked).await?;
-        record(&mut tx, item_id, "BOUGHT", source, None).await?;
+        record(&mut tx, item_id, kind, source, None, who).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -610,13 +778,25 @@ pub async fn baseline(db: &PgPool) -> AppResult<u64> {
 
 /// Voice "we have X" or "we're low on X". Returns the item's name, or None if it is not in the catalog.
 pub async fn stock_by_name(db: &PgPool, raw: &str, state: Stock, default_list: &ListSummary) -> AppResult<Option<String>> {
-    let mut conn = db.acquire().await?;
-    let Some((id, name, _)) = find_item(&mut conn, raw).await? else {
+    let Some((id, name)) = item_by_name(db, raw).await? else {
         return Ok(None);
     };
-    drop(conn);
-    set_stock(db, id, state, default_list).await?;
+    set_stock(db, id, state, default_list, "").await?;
     Ok(Some(name))
+}
+
+/// Voice "we bought X": a purchase. Returns the item's name, or None if it is not in the catalog.
+pub async fn bought_by_name(db: &PgPool, raw: &str) -> AppResult<Option<String>> {
+    let Some((id, name)) = item_by_name(db, raw).await? else {
+        return Ok(None);
+    };
+    restock(db, id, Restock::Bought, Source::Voice, "").await?;
+    Ok(Some(name))
+}
+
+async fn item_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(Uuid, String)>> {
+    let mut conn = db.acquire().await?;
+    Ok(find_item(&mut conn, raw).await?.map(|(id, name, _)| (id, name)))
 }
 
 /// Voice "take X off the list". Returns (name, whether anything was removed).
@@ -631,7 +811,7 @@ pub async fn remove_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(String,
         .await?
         .rows_affected();
     if removed > 0 {
-        forget_if_mistake(&mut tx, id).await?;
+        after_unlisted(&mut tx, id, "").await?;
     }
     tx.commit().await?;
     Ok(Some((name, removed > 0)))
@@ -665,6 +845,15 @@ pub async fn stats(db: &PgPool) -> AppResult<Vec<ItemStats>> {
          ), usual AS (
             SELECT item_id, (EXTRACT(EPOCH FROM percentile_cont(0.5) WITHIN GROUP (ORDER BY gap)) / 86400)::float8 AS usual_gap
             FROM recent WHERE n <= 5 GROUP BY item_id HAVING count(*) >= 2
+         ), spread AS (
+            SELECT item_id, ((EXTRACT(EPOCH FROM max(gap) - min(gap)) / 86400) / NULLIF(u.usual_gap, 0))::float8 AS gap_spread
+            FROM recent JOIN usual u USING (item_id) WHERE n <= 5 GROUP BY item_id, u.usual_gap
+         ), latest AS (
+            SELECT item_id, array_agg(at ORDER BY at) AS recent
+            FROM (SELECT item_id, at, row_number() OVER (PARTITION BY item_id ORDER BY at DESC) AS n FROM buys) b
+            WHERE n <= 8 GROUP BY item_id
+         ), seen AS (
+            SELECT item_id, max(at) AS at FROM item_events WHERE kind IN ('BOUGHT', 'HAVE') GROUP BY item_id
          ), outs AS (
             SELECT item_id, at - lag(at) OVER (PARTITION BY item_id ORDER BY at, id) AS gap
             FROM item_events WHERE kind = 'OUT'
@@ -675,17 +864,23 @@ pub async fn stats(db: &PgPool) -> AppResult<Vec<ItemStats>> {
          SELECT i.id, i.name, a.name AS aisle, i.stock_state AS state,
                 p.bought, p.ran_out, p.last_bought, p.last_out,
                 g.days_between_buys, p.days_it_lasts, p.days_without, c.runs_out_every, u.usual_gap,
-                (EXTRACT(EPOCH FROM now() - p.last_bought) / 86400)::float8 AS days_since_bought,
-                i.stock_state <> 'OUT' AND COALESCE(
-                    -- Bought on a rhythm and it's about time (but not something we stopped buying).
-                    EXTRACT(EPOCH FROM now() - p.last_bought) / 86400 BETWEEN 0.9 * u.usual_gap AND 3 * u.usual_gap
-                    OR EXTRACT(EPOCH FROM now() - p.last_out) / 86400 >= 0.8 * c.runs_out_every, FALSE) AS due
+                (EXTRACT(EPOCH FROM now() - s.at) / 86400)::float8 AS days_since_bought,
+                sp.gap_spread, COALESCE(l.recent, '{}') AS recent, i.usual_quantity,
+                i.stock_state NOT IN ('OUT', 'LOW') AND COALESCE(
+                    -- Bought on a steady rhythm and it's about time (but not something we stopped
+                    -- buying). Bought or checked on since: the clock starts again.
+                    (sp.gap_spread <= 1 AND EXTRACT(EPOCH FROM now() - s.at) / 86400 BETWEEN 0.9 * u.usual_gap AND 3 * u.usual_gap)
+                    OR (EXTRACT(EPOCH FROM now() - p.last_out) / 86400 >= 0.8 * c.runs_out_every
+                        AND s.at < now() - make_interval(secs => 0.5 * c.runs_out_every * 86400)), FALSE) AS due
          FROM per_item p
          JOIN items i ON i.id = p.item_id
          JOIN aisles a ON a.id = i.aisle_id
          LEFT JOIN gaps g ON g.item_id = p.item_id
          LEFT JOIN cycle c ON c.item_id = p.item_id
          LEFT JOIN usual u ON u.item_id = p.item_id
+         LEFT JOIN spread sp ON sp.item_id = p.item_id
+         LEFT JOIN latest l ON l.item_id = p.item_id
+         LEFT JOIN seen s ON s.item_id = p.item_id
          ORDER BY p.bought DESC, p.ran_out DESC, i.name",
     )
     .fetch_all(db)
@@ -707,11 +902,98 @@ pub async fn rhythm(db: &PgPool) -> AppResult<Rhythm> {
 /// The raw log, newest first, for checking the numbers or exporting them.
 pub async fn events(db: &PgPool, limit: i64) -> AppResult<Vec<Event>> {
     Ok(sqlx::query_as(
-        "SELECT i.name, e.kind, e.source, l.name AS list, e.at
+        "SELECT i.name, e.kind, e.source, e.who, l.name AS list, e.at
          FROM item_events e JOIN items i ON i.id = e.item_id LEFT JOIN lists l ON l.id = e.list_id
          ORDER BY e.at DESC, e.id DESC LIMIT $1",
     )
     .bind(limit)
     .fetch_all(db)
+    .await?)
+}
+
+pub async fn sets(db: &PgPool) -> AppResult<Vec<Set>> {
+    Ok(sqlx::query_as(
+        "SELECT s.id, s.name, array_agg(i.name ORDER BY i.name) AS items
+         FROM sets s JOIN set_items x ON x.set_id = s.id JOIN items i ON i.id = x.item_id
+         GROUP BY s.id ORDER BY s.name",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Save (or replace) a set under a name. Items that are not in the catalog are skipped.
+pub async fn save_set(db: &PgPool, name: &str, items: &[String]) -> AppResult<Set> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err(AppError::Invalid("name must be 1-60 characters"));
+    }
+    let mut tx = db.begin().await?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sets (name, name_key) VALUES ($1, $2) ON CONFLICT (name_key) DO UPDATE SET name = EXCLUDED.name RETURNING id",
+    )
+    .bind(name)
+    .bind(names::key(name))
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM set_items WHERE set_id = $1").bind(id).execute(&mut *tx).await?;
+    for raw in items {
+        if let Some((item_id, _, _)) = find_item(&mut tx, raw).await? {
+            sqlx::query("INSERT INTO set_items (set_id, item_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                .bind(id)
+                .bind(item_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    let set: Set = sqlx::query_as(
+        "SELECT s.id, s.name, COALESCE(array_agg(i.name ORDER BY i.name) FILTER (WHERE i.name IS NOT NULL), '{}') AS items
+         FROM sets s LEFT JOIN set_items x ON x.set_id = s.id LEFT JOIN items i ON i.id = x.item_id
+         WHERE s.id = $1 GROUP BY s.id",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if set.items.is_empty() {
+        return Err(AppError::Invalid("a set needs at least one known item"));
+    }
+    tx.commit().await?;
+    Ok(set)
+}
+
+pub async fn delete_set(db: &PgPool, id: Uuid) -> AppResult<()> {
+    sqlx::query("DELETE FROM sets WHERE id = $1").bind(id).execute(db).await?;
+    Ok(())
+}
+
+/// Who is in a store right now.
+pub async fn shopping(db: &PgPool) -> AppResult<Vec<Shopper>> {
+    Ok(sqlx::query_as(
+        "SELECT s.who, s.list_id, l.name AS list, s.since FROM shopping s JOIN lists l ON l.id = s.list_id
+         WHERE s.until > now() ORDER BY s.since",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// The cart was cleared: that trip is over.
+pub async fn done_shopping(db: &PgPool, who: &str) -> AppResult<()> {
+    sqlx::query("DELETE FROM shopping WHERE who = $1").bind(who).execute(db).await?;
+    Ok(())
+}
+
+/// Everything, for a copy kept somewhere else.
+pub async fn export(db: &PgPool) -> AppResult<String> {
+    Ok(sqlx::query_scalar(
+        "SELECT json_build_object(
+            'exportedAt', now(),
+            'aisles', (SELECT json_agg(a ORDER BY position) FROM aisles a),
+            'lists', (SELECT json_agg(l ORDER BY position) FROM lists l),
+            'items', (SELECT json_agg(i ORDER BY name) FROM items i),
+            'entries', (SELECT json_agg(e ORDER BY added_at) FROM list_entries e),
+            'events', (SELECT json_agg(v ORDER BY at, id) FROM item_events v),
+            'sets', (SELECT json_agg(s) FROM sets s),
+            'setItems', (SELECT json_agg(x) FROM set_items x))::text",
+    )
+    .fetch_one(db)
     .await?)
 }

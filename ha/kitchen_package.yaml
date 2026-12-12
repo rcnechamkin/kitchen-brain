@@ -62,6 +62,20 @@ intent_script:
         response_variable: kb
     speech: *kitchen_speech
 
+  KitchenBoughtItem:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "bought"
+          item: "{{ shop_item | default('') }}"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech
+
   KitchenRemoveItem:
     action:
       - variables:

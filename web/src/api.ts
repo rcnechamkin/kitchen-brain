@@ -1,18 +1,23 @@
-import type { Added, Aisle, Entry, EntryPatch, ItemPatch, ItemStats, ListSummary, Rhythm, Staple, StockChange } from "./types";
+import { state } from "./state";
+import type { Added, Aisle, Entry, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, Rhythm, Shopper, Staple, StockChange } from "./types";
 
 export class HttpError extends Error {
-  constructor(public status: number) {
+  constructor(
+    public status: number,
+    public detail = "",
+  ) {
     super("http " + status);
   }
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch("/api/v1" + path, {
-    method,
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) throw new HttpError(res.status);
+  const headers: Record<string, string> = { "X-Who": encodeURIComponent(state.me ?? "") };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch("/api/v1" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!res.ok) {
+    const said = (await res.json().catch(() => ({}))) as { detail?: string };
+    throw new HttpError(res.status, said.detail ?? "");
+  }
   return (await res.json()) as T;
 }
 
@@ -20,7 +25,7 @@ export const api = {
   lists: () => call<ListSummary[]>("GET", "/lists"),
   list: (id: string) => call<{ id: string; name: string; items: Entry[] }>("GET", `/lists/${id}`),
   aisles: () => call<Aisle[]>("GET", "/aisles"),
-  add: (listId: string, item: string) => call<Added>("POST", `/lists/${listId}/items`, { item }),
+  add: (listId: string, item: string, quantity?: number) => call<Added>("POST", `/lists/${listId}/items`, { item, quantity }),
   check: (entryId: string, checked: boolean) => call<unknown>("PATCH", `/entries/${entryId}`, { checked }),
   updateEntry: (entryId: string, patch: EntryPatch) => call<unknown>("PATCH", `/entries/${entryId}`, patch),
   remove: (entryId: string) => call<unknown>("DELETE", `/entries/${entryId}`),
@@ -31,4 +36,9 @@ export const api = {
   rhythm: () => call<Rhythm>("GET", "/rhythm"),
   setStock: (itemId: string, state: StockChange) => call<unknown>("POST", `/stock/${itemId}`, { state }),
   baseline: () => call<unknown>("POST", "/stock/baseline"),
+  sets: () => call<ItemSet[]>("GET", "/sets"),
+  saveSet: (name: string, items: string[]) => call<ItemSet>("POST", "/sets", { name, items }),
+  deleteSet: (id: string) => call<unknown>("DELETE", `/sets/${id}`),
+  shopping: () => call<Shopper[]>("GET", "/shopping"),
+  doneShopping: () => call<unknown>("DELETE", "/shopping"),
 };

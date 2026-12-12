@@ -1,10 +1,8 @@
 // What a tap does: change the saved state straight away, queue it for the server.
+import { notify } from "./notice";
 import { currentEntries, save, state } from "./state";
 import { sync } from "./sync";
-import type { Entry, EntryPatch, ItemPatch, Op, Staple, StockState, View } from "./types";
-
-/** Pantry taps go Have, Low, Out, Have, the way things run down. */
-const NEXT: Record<StockState, "STOCKED" | "LOW" | "OUT"> = { UNKNOWN: "LOW", STOCKED: "LOW", LOW: "OUT", OUT: "STOCKED" };
+import type { Entry, EntryPatch, ItemPatch, ItemSet, Op, Staple, StockChange, StockState, View } from "./types";
 
 let redraw: () => void = () => {};
 export function onAction(fn: () => void): void {
@@ -20,6 +18,8 @@ function commit(...ops: Op[]): void {
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const allEntries = (): Entry[] => Object.values(state.entries).flat();
+const listOf = (entry: Entry): string | undefined => Object.keys(state.entries).find((id) => state.entries[id]?.includes(entry));
+const lower = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1);
 
 /** Take lines off every list on this phone. */
 function drop(gone: (entry: Entry) => boolean): void {
@@ -32,70 +32,106 @@ function mirror(name: string, next: StockState): void {
   if (staple) staple.state = next;
 }
 
+/** In the cart, or back out of it. Ticking it here takes it off the other store's list. */
 export function toggle(entry: Entry): void {
   entry.checked = !entry.checked;
+  entry.checkedAt = entry.checked ? new Date().toISOString() : null;
+  entry.checkedBy = entry.checked ? (state.me ?? "") : "";
+  if (entry.checked && entry.itemId) drop((e) => e !== entry && !e.checked && e.itemId === entry.itemId);
   mirror(entry.name, entry.checked ? "STOCKED" : "OUT");
   commit({ op: "check", id: entry.id, checked: entry.checked });
 }
 
+/** Done shopping: say how it went, and only really clear once the message has gone. */
 export function clearCart(): void {
-  if (!state.list) return;
+  const listId = state.list;
+  if (!listId) return;
   const all = currentEntries();
-  state.entries[state.list] = all.filter((e) => !e.checked);
-  commit(...all.filter((e) => e.checked).map((e): Op => ({ op: "del", id: e.id })));
+  const done = all.filter((e) => e.checked);
+  const left = all.length - done.length;
+  state.entries[listId] = all.filter((e) => !e.checked);
+  for (const e of done) state.hidden.add(e.id); // until the server has them gone too
+  const times = done.map((e) => Date.parse(e.checkedAt ?? "")).filter((t) => !Number.isNaN(t));
+  const minutes = times.length > 1 ? Math.round((Math.max(...times) - Math.min(...times)) / 60_000) : 0;
+  const words = [
+    `Done. ${done.length === 1 ? "One thing" : done.length + " things"}${minutes >= 2 ? ` in ${minutes} minutes` : ""}.`,
+    left ? `${left === 1 ? "One" : left} left for next time.` : "",
+  ];
+  notify(
+    words.filter(Boolean).join(" "),
+    () => {
+      for (const e of done) state.hidden.delete(e.id);
+      state.entries[listId] = [...(state.entries[listId] ?? []), ...done];
+    },
+    () => commit(...done.map((e): Op => ({ op: "del", id: e.id })), { op: "done" }),
+  );
+  save();
+  redraw();
 }
 
-export function addTo(listId: string, raw: string): void {
+/** "2 oat milk", "oat milk x2" -> name and how many. */
+export function parseQuantity(raw: string): { name: string; quantity?: number } {
+  const text = raw.trim().replace(/\s+/g, " ");
+  const front = /^(\d{1,2})\s*[x×]?\s+(.+)$/i.exec(text);
+  const back = /^(.+?)\s+[x×]\s*(\d{1,2})$/i.exec(text);
+  const [name, count] = front ? [front[2]!, front[1]!] : back ? [back[1]!, back[2]!] : [text, ""];
+  const quantity = Math.min(99, Number(count));
+  return quantity >= 1 ? { name, quantity } : { name: text };
+}
+
+export function addTo(listId: string, raw: string, quantity?: number): Entry | undefined {
   const name = raw.trim().replace(/\s+/g, " ");
   if (!name) return;
   const entries = (state.entries[listId] ??= []);
   const existing = entries.find((e) => same(e.name, name));
   if (existing) {
     if (existing.checked) toggle(existing);
-    return;
+    if (quantity && quantity !== existing.quantity) editEntry(existing, { quantity });
+    return existing;
   }
   const tmp = "tmp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  entries.push({
+  const usual = state.pantry.find((s) => same(s.name, name))?.usualQuantity ?? 1;
+  const entry: Entry = {
     id: tmp,
     name: name.charAt(0).toUpperCase() + name.slice(1),
-    quantity: 1,
+    quantity: quantity ?? usual,
     checked: false,
     aisle: "Just added",
     aislePos: -1,
-  });
+    addedBy: state.me ?? "",
+    addedAt: new Date().toISOString(),
+  };
+  entries.push(entry);
   mirror(name, "OUT");
-  commit({ op: "add", tmp, listId, item: name });
+  commit({ op: "add", tmp, listId, item: name, quantity });
+  return entry;
 }
 
 export function addItem(raw: string): void {
-  if (state.list) addTo(state.list, raw);
+  if (!state.list) return;
+  const { name, quantity } = parseQuantity(raw);
+  addTo(state.list, name, quantity);
 }
 
-let noticeTimer = 0;
-
-/** Say what just happened and offer to take it back for a few seconds. */
-function notify(text: string, undo: () => void): void {
-  const clear = (): void => {
-    clearTimeout(noticeTimer);
-    state.notice = null;
-  };
-  clear();
-  state.notice = { text, undo: () => (clear(), undo()) };
-  noticeTimer = window.setTimeout(() => (clear(), redraw()), 6000);
+/** An optional pickup went in the cart: it joins the list, already ticked. */
+export function pickUp(name: string): void {
+  if (!state.list) return;
+  const entry = addTo(state.list, name);
+  if (entry && !entry.checked) toggle(entry);
 }
 
-/** Take a line off the list. Straight after adding it, this is an undo. */
+/** Take a line off the list. Straight after adding it, this is an undo; later, we don't need it. */
 export function removeEntry(entry: Entry): void {
-  const listId = Object.keys(state.entries).find((id) => state.entries[id]?.includes(entry));
+  const listId = listOf(entry);
   if (listId && !entry.checked) {
-    notify("Removed " + entry.name, () => {
-      addTo(listId, entry.name);
+    notify("Removed " + lower(entry.name), () => {
+      addTo(listId, entry.name, entry.quantity);
       const back = state.entries[listId]?.find((e) => same(e.name, entry.name));
-      if (back && (entry.quantity > 1 || entry.note)) editEntry(back, { quantity: entry.quantity, note: entry.note ?? "" });
+      if (back && entry.note) editEntry(back, { note: entry.note });
     });
   }
   drop((e) => e === entry);
-  if (!entry.checked && !allEntries().some((e) => !e.checked && same(e.name, entry.name))) mirror(entry.name, "UNKNOWN");
+  if (!entry.checked && !allEntries().some((e) => !e.checked && same(e.name, entry.name))) mirror(entry.name, "STOCKED");
   commit({ op: "del", id: entry.id });
 }
 
@@ -110,46 +146,95 @@ export function editEntry(entry: Entry, patch: EntryPatch): void {
   commit({ op: "entry", id: entry.id, patch });
 }
 
-/** Rename, re-aisle, keep in the Pantry, usual store: applies everywhere the item shows. */
+/** The other store, when there are exactly two. */
+export const otherList = (listId?: string): string | undefined =>
+  state.lists.length === 2 ? state.lists.find((l) => l.id !== listId)?.id : undefined;
+
+/** Swipe "Move": to the other store, with a way back. */
+export function moveEntry(entry: Entry, to?: string): void {
+  const from = listOf(entry);
+  const target = to ?? otherList(from);
+  if (!from || !target) return;
+  const name = state.lists.find((l) => l.id === target)?.name ?? "";
+  editEntry(entry, { listId: target });
+  notify(`Moved ${lower(entry.name)} to ${name}`, () => editEntry(entry, { listId: from }));
+}
+
+/** Where an aisle falls in the store walk, on the server's 0-1000 scale. */
+const walkPos = (position: number): number =>
+  Math.round((1000 * position) / Math.max(1, ...state.aisles.map((a) => a.position)));
+
+/** Rename, re-aisle, keep in the Pantry, usual store or quantity: applies everywhere the item shows. */
 export function editItem(itemId: string, current: { name: string; aisle: string; aislePos: number }, patch: ItemPatch): void {
   const aisle = patch.aisleId ? state.aisles.find((a) => a.id === patch.aisleId) : undefined;
-  const shown = [...allEntries().filter((e) => e.itemId === itemId), ...state.pantry.filter((s) => s.id === itemId)];
-  for (const row of shown) {
+  const entries = allEntries().filter((e) => e.itemId === itemId);
+  const staples = state.pantry.filter((s) => s.id === itemId);
+  for (const row of [...entries, ...staples]) {
     if (patch.name) row.name = patch.name;
-    if (aisle) Object.assign(row, { aisle: aisle.name, aislePos: aisle.position });
     if (patch.usualListId !== undefined) row.usualListId = patch.usualListId;
   }
-  for (const entry of allEntries()) if (entry.itemId === itemId && patch.staple !== undefined) entry.staple = patch.staple;
+  if (aisle) {
+    for (const e of entries) Object.assign(e, { aisle: aisle.name, aislePos: walkPos(aisle.position) });
+    for (const s of staples) Object.assign(s, { aisle: aisle.name, aislePos: aisle.position });
+  }
+  if (patch.usualQuantity !== undefined) {
+    for (const s of staples) s.usualQuantity = patch.usualQuantity;
+    for (const e of entries) if (!e.checked) e.quantity = Math.max(e.quantity, patch.usualQuantity);
+    const stat = state.stats.find((s) => s.id === itemId);
+    if (stat) stat.usualQuantity = patch.usualQuantity;
+  }
+  for (const entry of entries) if (patch.staple !== undefined) entry.staple = patch.staple;
   if (patch.staple === false) state.pantry = state.pantry.filter((s) => s.id !== itemId);
   if (patch.staple === true && !state.pantry.some((s) => s.id === itemId)) {
-    const listed = allEntries().find((e) => e.itemId === itemId);
+    const listed = entries[0];
     state.pantry.push({
       id: itemId,
       name: patch.name ?? current.name,
       aisle: aisle?.name ?? current.aisle,
-      aislePos: aisle?.position ?? current.aislePos,
+      aislePos: aisle?.position ?? state.aisles.find((a) => a.name === current.aisle)?.position ?? 0,
       state: listed ? (listed.checked ? "STOCKED" : "OUT") : "UNKNOWN",
     });
   }
   commit({ op: "item", id: itemId, patch });
 }
 
+const WORDS: Record<StockState, string> = { UNKNOWN: "not marked", STOCKED: "have", LOW: "low", OUT: "out" };
+
+/** Change a Pantry row's stock, with a way back. */
+export function setStock(staple: Staple, next: Exclude<StockState, "UNKNOWN">): void {
+  const before = staple.state;
+  const change = (to: StockState): void => {
+    staple.state = to;
+    if (to !== "OUT") drop((e) => !e.checked && e.itemId === staple.id);
+    commit({ op: "stock", id: staple.id, state: to as StockChange });
+  };
+  change(next);
+  notify(`${staple.name}: ${WORDS[next]}`, () => change(before));
+}
+
+/** A Pantry tap says it ran out, or that it's back. */
 export function tapStaple(staple: Staple): void {
-  const next = NEXT[staple.state];
-  staple.state = next;
-  if (next !== "OUT") drop((e) => !e.checked && e.itemId === staple.id);
-  commit({ op: "stock", id: staple.id, state: next });
+  setStock(staple, staple.state === "OUT" ? "STOCKED" : "OUT");
 }
 
 /** Bought without it being on a list (or without checking it off). */
 export function bought(itemId: string): void {
+  restocked(itemId, "BOUGHT");
+}
+
+/** "We have it", said on purpose (the review's Have it): the item's clock starts again. */
+export function haveIt(itemId: string): void {
+  restocked(itemId, "HAVE");
+}
+
+function restocked(itemId: string, how: "BOUGHT" | "HAVE"): void {
   const staple = state.pantry.find((s) => s.id === itemId);
   if (staple) staple.state = "STOCKED";
   if (staple?.staple === false) state.pantry = state.pantry.filter((s) => s !== staple); // was only listed for being low
   const stat = state.stats.find((s) => s.id === itemId);
   if (stat) Object.assign(stat, { due: false, daysSinceBought: 0 });
   drop((e) => !e.checked && e.itemId === itemId);
-  commit({ op: "stock", id: itemId, state: "BOUGHT" });
+  commit({ op: "stock", id: itemId, state: how });
 }
 
 /** First-time setup: everything not marked yet is in the house. */
@@ -158,13 +243,70 @@ export function haveTheRest(): void {
   commit({ op: "baseline" });
 }
 
+/** "Not now" in the review: hide it until after the next trip. */
+export function snooze(itemId: string): void {
+  state.snoozed[itemId] = state.rhythm?.lastTrip ?? "";
+  save();
+  redraw();
+}
+
+export const snoozed = (itemId: string): boolean =>
+  itemId in state.snoozed && state.snoozed[itemId] === (state.rhythm?.lastTrip ?? "");
+
+/** Put a saved set on the current list, with a way back. */
+export function addSet(set: ItemSet): void {
+  const listId = state.list;
+  if (!listId) return;
+  const before = new Set((state.entries[listId] ?? []).filter((e) => !e.checked).map((e) => e.name.toLowerCase()));
+  const added = set.items.map((name) => addTo(listId, name)).filter((e): e is Entry => !!e && !before.has(e.name.toLowerCase()));
+  notify(`Added ${set.name}`, () => added.forEach(removeEntryQuietly));
+}
+
+function removeEntryQuietly(entry: Entry): void {
+  drop((e) => e === entry);
+  commit({ op: "del", id: entry.id });
+}
+
+export function saveSet(name: string, items: string[]): void {
+  const clean = name.trim().replace(/\s+/g, " ");
+  if (!clean || !items.length) return;
+  state.sets = [...state.sets.filter((s) => !same(s.name, clean)), { id: "tmp-set", name: clean, items }];
+  notify(`Saved ${clean}`);
+  commit({ op: "set", name: clean, items });
+}
+
+export function deleteSet(set: ItemSet): void {
+  state.sets = state.sets.filter((s) => s !== set);
+  notify(`Deleted ${set.name}`, () => saveSet(set.name, set.items));
+  if (set.id !== "tmp-set") commit({ op: "unset", id: set.id });
+}
+
+export function setMe(name: string): void {
+  state.me = name.trim().slice(0, 30);
+  save();
+  redraw();
+}
+
+export function dismissHint(): void {
+  state.hinted = true;
+  save();
+  redraw();
+}
+
 export function showOnly(only: StockState | null): void {
   state.pantryOnly = only;
   scrollTo(0, 0);
   redraw();
 }
 
+/** Looking at a list: rows the other person adds from now on get a dot until next time. */
+export function markSeen(): void {
+  if (state.view === "list" && state.list) state.seenAt[state.list] = Date.now();
+  save();
+}
+
 export function show(view: View, list = state.list): void {
+  markSeen();
   state.view = view;
   state.list = list;
   save();

@@ -28,7 +28,12 @@ fn app(pool: PgPool) -> Router {
 }
 
 async fn call(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let req = Request::builder().method(method).uri(path).header("content-type", "application/json");
+    call_as(app, "", method, path, body).await
+}
+
+/// As a phone that named itself `who`.
+async fn call_as(app: &Router, who: &str, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let req = Request::builder().method(method).uri(path).header("content-type", "application/json").header("x-who", who);
     let req = req.body(body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty)).unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
@@ -273,13 +278,14 @@ async fn removing_a_fresh_mistake_leaves_no_trace(pool: PgPool) {
     assert!(kinds(&app, "Paper Towels").await.is_empty());
     assert_eq!(state_of(&app, "Paper Towels").await, "UNKNOWN");
 
-    // A removal long after the fact is not an undo: we really were out.
+    // A removal long after the fact is not an undo: we really were out, then decided
+    // we don't need it. It is not left as Out on no list.
     let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "paper towels" }))).await;
     sqlx::query("UPDATE item_events SET at = at - interval '2 days'").execute(&pool).await.unwrap();
     let entry = added["item"]["id"].as_str().unwrap();
     call(&app, "DELETE", &format!("/api/v1/entries/{entry}"), None).await;
-    assert_eq!(kinds(&app, "Paper Towels").await, vec!["OUT"]);
-    assert_eq!(state_of(&app, "Paper Towels").await, "OUT");
+    assert_eq!(kinds(&app, "Paper Towels").await, vec!["OUT", "HAVE"]);
+    assert_eq!(state_of(&app, "Paper Towels").await, "STOCKED");
 
     // Clearing something that was bought keeps the purchase.
     let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs" }))).await;
@@ -376,6 +382,8 @@ async fn voice_can_stock_remove_and_read(pool: PgPool) {
     assert_eq!(say("have", json!({ "item": "eggs" })).await["speech"], "Okay, we have eggs.");
     assert_eq!(state_of(&app, "Eggs").await, "STOCKED");
     assert_eq!(say("remove", json!({ "item": "oat milk" })).await["speech"], "Okay, took oat milk off the list.");
+    assert_eq!(say("bought", json!({ "item": "oat milk" })).await["speech"], "Okay, logged oat milk as bought.");
+    assert_eq!(kinds(&app, "Oat Milk").await, ["BOUGHT"]);
     assert_eq!(say("remove", json!({ "item": "oat milk" })).await["speech"], "I didn't find oat milk on a list.");
     assert_eq!(say("have", json!({ "item": "unobtainium" })).await["speech"], "I don't know unobtainium yet.");
     assert!(open_names(&app, "Fred Meyer").await.is_empty());
@@ -452,4 +460,152 @@ async fn items_come_due_from_their_buying_rhythm(pool: PgPool) {
     let (_, rhythm) = call(&app, "GET", "/api/v1/rhythm", None).await;
     assert_eq!(rhythm["trips4w"], 3); // the fourth was exactly four weeks ago
     assert!(rhythm["usualDay"].is_i64());
+}
+
+async fn stock_id(app: &Router, name: &str) -> String {
+    let (_, stock) = call(app, "GET", "/api/v1/stock", None).await;
+    stock.as_array().unwrap().iter().find(|s| s["name"] == name).unwrap()["id"].as_str().unwrap().to_string()
+}
+
+#[sqlx::test]
+async fn ticking_shows_who_and_clears_the_other_store(pool: PgPool) {
+    let app = app(pool);
+    let (fred, costco) = (list_id(&app, "Fred Meyer").await, list_id(&app, "Costco").await);
+    let (_, a) = call_as(&app, "Sam", "POST", &format!("/api/v1/lists/{fred}/items"), Some(json!({ "item": "eggs" }))).await;
+    call_as(&app, "Sam", "POST", &format!("/api/v1/lists/{costco}/items"), Some(json!({ "item": "eggs" }))).await;
+    assert_eq!(a["item"]["addedBy"], "Sam");
+    assert_eq!(open_names(&app, "Costco").await, ["Eggs"]);
+
+    // Ticked at Fred Meyer: off the Costco list, and Alex is now shopping there.
+    let entry = a["item"]["id"].as_str().unwrap();
+    call_as(&app, "Alex", "PATCH", &format!("/api/v1/entries/{entry}"), Some(json!({ "checked": true }))).await;
+    assert!(open_names(&app, "Costco").await.is_empty());
+    assert_eq!(entry_named(&app, "Fred Meyer", "Eggs").await["checkedBy"], "Alex");
+    let (_, now) = call(&app, "GET", "/api/v1/shopping", None).await;
+    assert_eq!((now[0]["who"].as_str(), now[0]["list"].as_str()), (Some("Alex"), Some("Fred Meyer")));
+    let (_, events) = call(&app, "GET", "/api/v1/events?limit=1", None).await;
+    assert_eq!(events[0]["who"], "Alex");
+
+    // Clearing the cart ends the trip.
+    call_as(&app, "Alex", "DELETE", "/api/v1/shopping", None).await;
+    let (_, now) = call(&app, "GET", "/api/v1/shopping", None).await;
+    assert!(now.as_array().unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn quantities_sets_and_new_item_aisles(pool: PgPool) {
+    let app = app(pool);
+    let fred = list_id(&app, "Fred Meyer").await;
+    let url = format!("/api/v1/lists/{fred}/items");
+
+    // "2 oat milk", and an item we always get two of.
+    let (_, milk) = call(&app, "POST", &url, Some(json!({ "item": "oat milk", "quantity": 2 }))).await;
+    assert_eq!(milk["item"]["quantity"], 2);
+    let paper = stock_id(&app, "Paper Towels").await;
+    call(&app, "PATCH", &format!("/api/v1/items/{paper}"), Some(json!({ "usualQuantity": 3 }))).await;
+    let (_, towels) = call(&app, "POST", &url, Some(json!({ "item": "paper towels" }))).await;
+    assert_eq!(towels["item"]["quantity"], 3);
+
+    // A new item lands next to things with the same words.
+    let (_, new) = call(&app, "POST", &url, Some(json!({ "item": "strawberry yogurt" }))).await;
+    assert_eq!((new["known"].as_bool(), new["item"]["aisle"].as_str()), (Some(false), Some("Dairy")));
+
+    // Sets: saved by name, unknown names skipped, replaced when saved again.
+    let (status, set) = call(&app, "POST", "/api/v1/sets", Some(json!({ "name": "Taco night", "items": ["flour tortillas", "limes", "zzz"] }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(set["items"].as_array().unwrap().len(), 2);
+    call(&app, "POST", "/api/v1/sets", Some(json!({ "name": "taco night", "items": ["limes"] }))).await;
+    let (_, sets) = call(&app, "GET", "/api/v1/sets", None).await;
+    assert_eq!(sets.as_array().unwrap().len(), 1);
+    assert_eq!(sets[0]["items"], json!(["Lime"]));
+    let (status, _) = call(&app, "POST", "/api/v1/sets", Some(json!({ "name": "Nothing", "items": ["zzz"] }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let id = sets[0]["id"].as_str().unwrap();
+    call(&app, "DELETE", &format!("/api/v1/sets/{id}"), None).await;
+    let (_, sets) = call(&app, "GET", "/api/v1/sets", None).await;
+    assert!(sets.as_array().unwrap().is_empty());
+
+    let (status, _) = call(&app, "GET", "/api/v1/export", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn pantry_changes_of_mind_and_undo(pool: PgPool) {
+    let app = app(pool.clone());
+    let soap = stock_id(&app, "Hand Soap").await;
+    let url = format!("/api/v1/stock/{soap}");
+    let tap = |state: &'static str| { let (app, url) = (app.clone(), url.clone()); async move { call(&app, "POST", &url, Some(json!({ "state": state }))).await } };
+
+    tap("STOCKED").await;
+    sqlx::query("UPDATE item_events SET at = at - interval '1 day'").execute(&pool).await.unwrap();
+    tap("LOW").await;
+    tap("OUT").await; // changed our mind: it's gone, not low
+    assert_eq!(kinds(&app, "Hand Soap").await, ["HAVE", "OUT"]);
+    tap("UNKNOWN").await; // the undo bar: back to whatever the log says
+    assert_eq!(state_of(&app, "Hand Soap").await, "STOCKED");
+    assert_eq!(kinds(&app, "Hand Soap").await, ["HAVE"]);
+
+    // "Have it" on purpose is logged even when it already was Have, once.
+    tap("HAVE").await;
+    tap("HAVE").await;
+    assert_eq!(kinds(&app, "Hand Soap").await, ["HAVE", "HAVE"]);
+}
+
+#[sqlx::test]
+async fn checking_in_resets_the_clock(pool: PgPool) {
+    for days_ago in [28, 21, 14, 7] {
+        sqlx::query(
+            "INSERT INTO item_events (item_id, kind, source, at)
+             SELECT id, 'BOUGHT', 'app', now() - make_interval(days => $1) FROM items WHERE name = 'Eggs'",
+        )
+        .bind(days_ago)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE items SET stock_state = 'STOCKED' WHERE name = 'Eggs'").execute(&pool).await.unwrap();
+    let app = app(pool);
+    let (_, stats) = call(&app, "GET", "/api/v1/stats", None).await;
+    assert_eq!(stats[0]["due"], true);
+    assert_eq!(stats[0]["recent"].as_array().unwrap().len(), 4);
+    assert_eq!(stats[0]["gapSpread"].as_f64().unwrap().round(), 0.0);
+    let eggs = stats[0]["id"].as_str().unwrap().to_string();
+    call(&app, "POST", &format!("/api/v1/stock/{eggs}"), Some(json!({ "state": "HAVE" }))).await;
+    let (_, stats) = call(&app, "GET", "/api/v1/stats", None).await;
+    assert_eq!(stats[0]["due"], false);
+}
+
+#[sqlx::test]
+async fn the_walk_is_learned_from_tick_order(pool: PgPool) {
+    let app = app(pool.clone());
+    let pos = |aisle: &'static str| {
+        let app = app.clone();
+        async move {
+            let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": aisle_item(aisle) }))).await;
+            added["item"]["aislePos"].as_i64().unwrap()
+        }
+    };
+    fn aisle_item(aisle: &str) -> &'static str {
+        match aisle { "Produce" => "bananas", "Dairy" => "eggs", _ => "bread" }
+    }
+    // By hand: Produce first, Dairy near the end.
+    assert!(pos("Produce").await < pos("Dairy").await);
+
+    // Four trips where Dairy was ticked first, then Bakery, then Produce.
+    for day in 1..=4 {
+        for (n, name) in ["Eggs", "Bread", "Banana"].iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO item_events (item_id, kind, source, list_id, at)
+                 SELECT i.id, 'BOUGHT', 'app', l.id, now() - make_interval(days => $2, mins => 30 - $3)
+                 FROM items i, lists l WHERE i.name = $1 AND l.name = 'Fred Meyer'",
+            )
+            .bind(name)
+            .bind(day * 3)
+            .bind(n as i32)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    }
+    assert!(pos("Dairy").await < pos("Produce").await);
 }

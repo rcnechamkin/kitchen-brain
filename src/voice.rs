@@ -39,6 +39,13 @@ pub fn low(item: Option<&str>, asked: &str) -> String {
     }
 }
 
+pub fn bought(item: Option<&str>, asked: &str) -> String {
+    match item {
+        Some(name) => format!("Okay, logged {} as bought.", name.to_lowercase()),
+        None => format!("I don't know {asked} yet."),
+    }
+}
+
 pub fn removed(found: Option<(&str, bool)>, asked: &str) -> String {
     match found {
         Some((name, true)) => format!("Okay, took {} off the list.", name.to_lowercase()),
@@ -87,7 +94,8 @@ intents:
           - "(I|we) ran out of {{shop_item}}"
           - "(I|we) need [more] {{shop_item}}"
           - "add {{shop_item}} to [the|my] (shopping|grocery|costco) list"
-          - "(I|we) (have|got|bought) [more] {{shop_item}}"
+          - "(I|we) (have|got) [more] {{shop_item}}"
+          - "(I|we) (bought|picked up|grabbed) [more] {{shop_item}}"
           - "(I'm|I am|we're|we are) (running|getting) low on {{shop_item}}"
           - "(I'm|I am|we're|we are) almost out of {{shop_item}}"
           - "(take|remove) {{shop_item}} (off|from) [the|my] [shopping|grocery] list"
@@ -111,6 +119,7 @@ mod tests {
         assert_eq!(added("Eggs", "Fred Meyer", false, true), "Okay, added eggs to the Fred Meyer list.");
         assert_eq!(added("Eggs", "Costco", true, true), "You've already got eggs on the Costco list.");
         assert_eq!(low(Some("Eggs"), "eggs"), "Okay, marked eggs as running low.");
+        assert_eq!(bought(Some("Eggs"), "eggs"), "Okay, logged eggs as bought.");
         assert_eq!(read_list("Costco", &[]), "Nothing on the Costco list.");
         assert_eq!(read_list("Costco", &names(&["Eggs", "Oat Milk"])), "2 things on the Costco list: eggs and oat milk.");
     }

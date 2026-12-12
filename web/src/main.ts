@@ -1,11 +1,18 @@
 // Kitchen: offline-first shopping list and pantry.
-import { onAction } from "./actions";
+import { markSeen, onAction } from "./actions";
+import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
+import { askWho } from "./sheet";
 import { state } from "./state";
 import { loadNames, onSyncChange, sync } from "./sync";
 
 onAction(render);
-onSyncChange(render);
+onNotice(render);
+onSyncChange(() => {
+  render();
+  // First time the lists arrive: ask what this phone is called, once.
+  if (state.me === null && state.lists.length && !document.querySelector("dialog[open]")) askWho();
+});
 wireAddBox();
 
 // Keep the screen on while the list is open in the store.
@@ -21,7 +28,7 @@ async function keepAwake(): Promise<void> {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible") return;
+  if (document.visibilityState !== "visible") return markSeen();
   void keepAwake();
   void sync();
 });
@@ -30,9 +37,12 @@ addEventListener("offline", () => {
   state.online = false;
   render();
 });
+// Often while a list is open (the other person may be adding to it in the store), less elsewhere.
+let ticks = 0;
 setInterval(() => {
-  if (document.visibilityState === "visible") void sync();
-}, 20_000);
+  ticks++;
+  if (document.visibilityState === "visible" && (state.view === "list" || ticks % 4 === 0)) void sync();
+}, 5_000);
 
 // A hairline under the header once the page has scrolled beneath it.
 addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 4), { passive: true });

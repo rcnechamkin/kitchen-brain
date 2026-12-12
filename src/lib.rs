@@ -41,6 +41,13 @@ struct AddBody {
     #[serde(default)]
     item: String,
     list: Option<String>,
+    quantity: Option<i32>,
+}
+
+#[derive(Deserialize)]
+struct SetBody {
+    name: String,
+    items: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -65,15 +72,19 @@ struct ItemBody {
     staple: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     usual_list_id: Option<Option<Uuid>>,
+    usual_quantity: Option<i32>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 enum StockBody {
+    Unknown,
     Stocked,
     Low,
     Out,
     Bought,
+    /// "We have it", said on purpose: logged even if it was already Have.
+    Have,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +107,7 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/voice/add", post(voice_add))
         .route("/api/v1/voice/have", post(voice_have))
         .route("/api/v1/voice/low", post(voice_low))
+        .route("/api/v1/voice/bought", post(voice_bought))
         .route("/api/v1/voice/remove", post(voice_remove))
         .route("/api/v1/voice/list", post(voice_list))
         .route("/api/v1/voice/sentences.yaml", get(voice_sentences))
@@ -110,6 +122,10 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/stats", get(stats))
         .route("/api/v1/rhythm", get(rhythm))
         .route("/api/v1/events", get(events))
+        .route("/api/v1/sets", get(sets).post(save_set))
+        .route("/api/v1/sets/{id}", delete(delete_set))
+        .route("/api/v1/shopping", get(shopping).delete(done_shopping))
+        .route("/api/v1/export", get(export))
         .fallback_service(web)
         .with_state(App { db, cfg: Arc::new(cfg) })
 }
@@ -125,6 +141,27 @@ fn clean(item: &str) -> AppResult<&str> {
 async fn healthz(State(app): State<App>) -> AppResult<Json<Value>> {
     let items: i64 = sqlx::query_scalar("SELECT count(*) FROM items").fetch_one(&app.db).await?;
     Ok(Json(json!({ "status": "ok", "db": true, "items": items })))
+}
+
+/// The name the phone gave itself (X-Who, percent-encoded), or empty.
+fn who(headers: &HeaderMap) -> String {
+    let raw = headers.get("x-who").and_then(|v| v.to_str().ok()).unwrap_or("").as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        let hex = raw.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (raw[i], hex) {
+            (b'%', Some(byte)) => {
+                bytes.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                bytes.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).trim().chars().take(30).collect()
 }
 
 fn authorize(app: &App, headers: &HeaderMap) -> AppResult<()> {
@@ -154,7 +191,7 @@ async fn voice_add(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     authorize(&app, &headers)?;
     let named = named_list(&app, body.list.as_deref()).await?;
     let fallback = default_list(&app).await?;
-    let added = store::add(&app.db, named.as_ref(), &fallback, clean(&body.item)?, Source::Voice).await?;
+    let added = store::add(&app.db, named.as_ref(), &fallback, clean(&body.item)?, body.quantity, Source::Voice, &who(&headers)).await?;
     let speech = voice::added(&added.item.name, &added.list, added.result == "already_on_list", added.known);
     let mut reply = serde_json::to_value(&added).unwrap_or_else(|_| json!({}));
     reply["speech"] = json!(speech);
@@ -175,6 +212,14 @@ async fn voice_low(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     let asked = clean(&body.item)?;
     let name = store::stock_by_name(&app.db, asked, Stock::Low, &default_list(&app).await?).await?;
     Ok(Json(json!({ "found": name.is_some(), "speech": voice::low(name.as_deref(), asked) })))
+}
+
+/// Voice: "we bought X" (picked it up without it being on a list).
+async fn voice_bought(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let asked = clean(&body.item)?;
+    let name = store::bought_by_name(&app.db, asked).await?;
+    Ok(Json(json!({ "found": name.is_some(), "speech": voice::bought(name.as_deref(), asked) })))
 }
 
 /// Voice: "take X off the list".
@@ -212,24 +257,40 @@ async fn list(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<st
     Ok(Json(store::list(&app.db, id).await?))
 }
 
-async fn add_to_list(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<AddBody>) -> AppResult<Json<store::Added>> {
+async fn add_to_list(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<AddBody>,
+) -> AppResult<Json<store::Added>> {
     let detail = store::list(&app.db, id).await?;
     let target = store::ListSummary { id: detail.id, name: detail.name };
-    Ok(Json(store::add(&app.db, Some(&target), &target, clean(&body.item)?, Source::App).await?))
+    Ok(Json(store::add(&app.db, Some(&target), &target, clean(&body.item)?, body.quantity, Source::App, &who(&headers)).await?))
 }
 
-async fn update_entry(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<EntryBody>) -> AppResult<Json<Value>> {
+async fn update_entry(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<EntryBody>,
+) -> AppResult<Json<Value>> {
     if body.quantity.is_some() || body.note.is_some() || body.list_id.is_some() {
         store::update_entry(&app.db, id, body.quantity, body.note.as_deref(), body.list_id).await?;
     }
     if let Some(checked) = body.checked {
-        store::set_checked(&app.db, id, checked).await?;
+        store::set_checked(&app.db, id, checked, &who(&headers)).await?;
     }
     Ok(Json(json!({ "ok": true })))
 }
 
 async fn update_item(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<ItemBody>) -> AppResult<Json<Value>> {
-    let patch = store::ItemPatch { name: body.name, aisle_id: body.aisle_id, staple: body.staple, usual_list_id: body.usual_list_id };
+    let patch = store::ItemPatch {
+        name: body.name,
+        aisle_id: body.aisle_id,
+        staple: body.staple,
+        usual_list_id: body.usual_list_id,
+        usual_quantity: body.usual_quantity,
+    };
     store::update_item(&app.db, id, patch).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -242,8 +303,8 @@ async fn baseline(State(app): State<App>) -> AppResult<Json<Value>> {
     Ok(Json(json!({ "marked": store::baseline(&app.db).await? })))
 }
 
-async fn delete_entry(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    store::delete_entry(&app.db, id).await?;
+async fn delete_entry(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    store::delete_entry(&app.db, id, &who(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -255,17 +316,25 @@ async fn pantry(State(app): State<App>) -> AppResult<Json<Vec<store::Staple>>> {
     Ok(Json(store::pantry(&app.db).await?))
 }
 
-async fn set_stock(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<StockReq>) -> AppResult<Json<Value>> {
+async fn set_stock(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<StockReq>,
+) -> AppResult<Json<Value>> {
+    let who = who(&headers);
     let state = match body.state {
+        StockBody::Unknown => Stock::Unknown,
         StockBody::Stocked => Stock::Stocked,
         StockBody::Low => Stock::Low,
         StockBody::Out => Stock::Out,
-        StockBody::Bought => {
-            store::bought(&app.db, id, Source::Pantry).await?;
+        StockBody::Bought | StockBody::Have => {
+            let how = if matches!(body.state, StockBody::Bought) { store::Restock::Bought } else { store::Restock::Have };
+            store::restock(&app.db, id, how, Source::Pantry, &who).await?;
             return Ok(Json(json!({ "ok": true })));
         }
     };
-    store::set_stock(&app.db, id, state, &default_list(&app).await?).await?;
+    store::set_stock(&app.db, id, state, &default_list(&app).await?, &who).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -279,4 +348,37 @@ async fn rhythm(State(app): State<App>) -> AppResult<Json<store::Rhythm>> {
 
 async fn events(State(app): State<App>, Query(q): Query<EventsQuery>) -> AppResult<Json<Vec<store::Event>>> {
     Ok(Json(store::events(&app.db, q.limit.unwrap_or(200).clamp(1, 5000)).await?))
+}
+
+async fn sets(State(app): State<App>) -> AppResult<Json<Vec<store::Set>>> {
+    Ok(Json(store::sets(&app.db).await?))
+}
+
+async fn save_set(State(app): State<App>, Json(body): Json<SetBody>) -> AppResult<Json<store::Set>> {
+    Ok(Json(store::save_set(&app.db, &body.name, &body.items).await?))
+}
+
+async fn delete_set(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    store::delete_set(&app.db, id).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn shopping(State(app): State<App>) -> AppResult<Json<Vec<store::Shopper>>> {
+    Ok(Json(store::shopping(&app.db).await?))
+}
+
+async fn done_shopping(State(app): State<App>, headers: HeaderMap) -> AppResult<Json<Value>> {
+    store::done_shopping(&app.db, &who(&headers)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// A full copy as JSON, downloaded from the app.
+async fn export(State(app): State<App>) -> AppResult<impl IntoResponse> {
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"kitchen-export.json\""),
+        ],
+        store::export(&app.db).await?,
+    ))
 }

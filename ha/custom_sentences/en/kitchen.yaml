@@ -16,7 +16,11 @@ intents:
   KitchenHaveItem:
     data:
       - sentences:
-          - "(I|we) (have|got|bought) [more] {shop_item}"
+          - "(I|we) (have|got) [more] {shop_item}"
+  KitchenBoughtItem:
+    data:
+      - sentences:
+          - "(I|we) (bought|picked up|grabbed) [more] {shop_item}"
   KitchenLowItem:
     data:
       - sentences:

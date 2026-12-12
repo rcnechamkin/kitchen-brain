@@ -1,0 +1,47 @@
+// The one floating message: what just happened, and a way to take it back.
+import { state } from "./state";
+
+let timer = 0;
+let pending: (() => void) | undefined;
+let redraw: () => void = () => {};
+
+export function onNotice(fn: () => void): void {
+  redraw = fn;
+}
+
+/** Whatever was waiting on the last message (a cleared cart, say) happens now. */
+export function settle(): void {
+  clearTimeout(timer);
+  const run = pending;
+  pending = undefined;
+  state.notice = null;
+  run?.();
+}
+
+/**
+ * Show `text` for a few seconds. `undo` takes the change back; `then` runs once the
+ * message goes without being undone (for changes that wait until then to be sent).
+ */
+export function notify(text: string, undo?: () => void, then?: () => void): void {
+  settle();
+  pending = then;
+  state.notice = {
+    text,
+    undo: undo
+      ? () => {
+          clearTimeout(timer);
+          pending = undefined;
+          state.notice = null;
+          undo();
+          redraw();
+        }
+      : undefined,
+  };
+  timer = window.setTimeout(() => (settle(), redraw()), undo ? 6000 : 4000);
+  redraw();
+}
+
+// Leaving the app is as good as the message running out.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && pending) settle();
+});

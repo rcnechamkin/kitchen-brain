@@ -17,8 +17,9 @@ consumption, scans barcodes or types quantities.
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
-- `ha/`            Home Assistant voice files (they call POST /api/v1/voice/{add,have,low,remove,list}
+- `ha/`            Home Assistant voice files (they call POST /api/v1/voice/{add,have,bought,low,remove,list}
                    and speak the `speech` field of the reply) and the phrase-sync script
+- `docs/`         research notes and the Siri Shortcut how-to (`docs/shortcuts.md`)
 - `fixtures/`      private household data for future receipt work; never leaves this machine
 
 ## Rules
@@ -28,9 +29,24 @@ consumption, scans barcodes or types quantities.
 - Stock is coarse on purpose: UNKNOWN, STOCKED, LOW, OUT. Never show quantities
   nobody measured. LOW means some is left: it takes the item off the lists and
   the list shows it under "If you're there" (on its usual store's list, or on
-  every list if it has none). Pantry taps go Have, Low, Out, Have.
-- Going back from OUT within 10 minutes (to Have or Low) is a correction: the
-  OUT row is deleted, as with any other undo.
+  every list if it has none). A Pantry tap goes Have/Low/Unknown to Out and Out
+  to Have; Low is a swipe action.
+- Changing your mind within 10 minutes (Out, Low or Have, then something else)
+  is a correction: the fresh OUT/LOW/HAVE row is deleted before the new state
+  is applied (`forget_fresh_mark`). UNKNOWN is only ever an undo.
+- Removing an unbought line after 10 minutes means "we have it after all": the
+  item goes back to LOW if it was LOW before, else STOCKED with a HAVE row.
+- Ticking an item off removes its unticked twin on the other store's list.
+- Ticking with a name (X-Who) marks that person as shopping at that store for
+  an hour (`shopping`), shown on the other phone; Clear ends it.
+- Who added or ticked a line is `added_by`/`checked_by`, from the X-Who header
+  each phone sends. It is a label, not sign-in.
+- A new line uses the item's usual quantity (`usual_quantity`, 1-99).
+- Sets are saved groups of items (`sets`, `set_items`), added all at once.
+- New items get an aisle guessed from the words of known items (`guess_aisle`).
+- The list's aisle order is learned (`aisle_walk` view): each trip's first-tick
+  order, normalized and medianed, blended with the hand-set order as if it
+  were two trips. The Pantry keeps the hand-set order.
 - Every real stock change writes one row to `item_events` (OUT, BOUGHT, HAVE, LOW).
   Run-out maths (how long it lasts, days without) only looks at OUT and BOUGHT.
   It is append-only history; all frequency and run-out numbers are computed
@@ -40,8 +56,13 @@ consumption, scans barcodes or types quantities.
   row is deleted and the state goes back. Later than that, the run-out stands.
 - Checking an item off within 10 minutes of listing it is a purchase that was
   never a run-out (typed in at the store): the OUT row is dropped and only
-  BOUGHT stays. "Bought it" in the Pantry (POST /stock/{id} with BOUGHT) logs a
-  purchase with no list involved; a repeat within 10 minutes is the same one.
+  BOUGHT stays. "Bought" in the Pantry (POST /stock/{id} with BOUGHT) logs a
+  purchase with no list involved, and "Have it" in the review logs HAVE even if
+  already stocked (it restarts the clock); a repeat within 10 minutes is the
+  same one.
+- Due: not OUT or LOW, and either a steady rhythm (gaps that hardly vary, and
+  0.9 to 3 usual gaps since the last BOUGHT or HAVE) or the run-out cycle says
+  so. Fewer than three purchases says nothing.
 - Spoken replies are worded so the item name never needs "is" or "are".
 - The server writes every sentence the voice assistant says. Home Assistant
   never invents a confirmation.
@@ -61,15 +82,18 @@ consumption, scans barcodes or types quantities.
   `ng-rehearsal`, `ng-core`).
 
 ## Phone app design
-- Three places in the bottom bar: List, Pantry, Trends. Stores are text tabs
-  inside List. The add box sits at the top so the keyboard never covers it.
+- Two places in the bottom bar: List and Pantry. Stores are text tabs inside
+  List. The add box sits at the top so the keyboard never covers it. The clock
+  button in the header opens the Kitchen sheet: rhythm, what runs out, how
+  often, saved sets, this phone's name, and a download of everything.
 - A tap does the row's main thing (tick it, change its stock). Swiping left
   shows Edit and the row's second action; a long swipe runs the last one
   (Remove, with undo). A long press opens the details. No "···" buttons.
 - Rows on hairlines, never cards or boxes in boxes. No pills, shadows,
   gradients, shimmer, emoji or decorative icons. The only floating message is
-  the undo bar after a removal; nothing asks "are you sure". Icons are the inline
-  SVGs in `web/src/dom.ts`.
+  the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
+  asks "are you sure". Ticks have no undo bar: tapping again is the undo.
+  Icons are the inline SVGs in `web/src/dom.ts`.
 - The look is a till roll: the list is the receipt before you shop. Names in
   the system sans (SF Pro on iPhone); headings, counts, quantities, notes and
   status words in the system mono (SF Mono). Headings are uppercase with a
@@ -91,9 +115,12 @@ consumption, scans barcodes or types quantities.
   second. `render()` skips the redraw when nothing on screen would change.
 - All drawing goes through `row()` and `section()` in `web/src/render.ts`;
   swipe and long press live in `web/src/swipe.ts`.
-- Trends is sentences, not charts: due soon (from the median of the last five
-  gaps between purchases), what keeps running out, and how often things get
-  bought. Anything without enough history is left out rather than guessed.
+- History shows where it is used, in sentences: "N usual things due · Review"
+  at the top of a list (one card at a time: Need it, Have it, Not now),
+  "Probably due" (at most three) and "Keeps running out" under Pantry rows, and
+  the Kitchen sheet. The only picture is a strip of dots for recent purchases
+  with a hollow one where the next is expected. Wording lives in
+  `web/src/insight.ts`. Anything without enough history is left out.
 - Aisles are named the way people say them and ordered as a Fred Meyer walk,
   cold things last. The order is a guess until the store's real order is learned.
 
@@ -104,8 +131,8 @@ consumption, scans barcodes or types quantities.
 - Web typecheck and build locally: `cd web && npm run build`
 
 ## Not built yet
-HTTPS and access away from home, sign-in, database backup, receipts and price
-history, learning the store's aisle order from check-off order, managing
-aisles and lists from the app, a spoken "we bought X" that logs a purchase
-(today it is treated as "we have X"), who did what ("Sam added eggs") until
-there is sign-in.
+HTTPS and access away from home (and with it Web Push and Siri Shortcuts from
+outside the house), sign-in, database backup, receipts and price history,
+managing aisles and lists from the app, a Kroger product lookup, a Mealie
+bridge, and the Home Assistant to-do entity. See
+`docs/research/2026-12-11-next.md`.

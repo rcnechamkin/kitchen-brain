@@ -1,6 +1,7 @@
 // Sends queued changes in order, then pulls the latest lists and pantry.
 // Offline or server down: the queue simply waits.
 import { api, HttpError } from "./api";
+import { notify } from "./notice";
 import { isTemp, save, state } from "./state";
 import type { Op } from "./types";
 
@@ -14,7 +15,7 @@ export function onSyncChange(fn: () => void): void {
 async function send(op: Op): Promise<void> {
   switch (op.op) {
     case "add": {
-      const { item: real } = await api.add(op.listId, op.item);
+      const { item: real } = await api.add(op.listId, op.item, op.quantity);
       const list = state.entries[op.listId] ?? [];
       const at = list.findIndex((e) => e.id === op.tmp);
       const local = list[at];
@@ -43,7 +44,23 @@ async function send(op: Op): Promise<void> {
     case "stock":
       await api.setStock(op.id, op.state);
       return;
+    case "set":
+      await api.saveSet(op.name, op.items);
+      return;
+    case "unset":
+      await api.deleteSet(op.id);
+      return;
+    case "done":
+      await api.doneShopping();
+      return;
   }
+}
+
+/** What a change the server turned down was about, in a few words. */
+function refused(op: Op, e: HttpError): string | null {
+  if (op.op === "del" || op.op === "check" || op.op === "unset" || op.op === "done") return null; // already done elsewhere; nothing lost
+  if (e.status === 404) return "Not saved. It was taken off on the other phone.";
+  return e.detail ? `Not saved. ${e.detail.charAt(0).toUpperCase() + e.detail.slice(1)}.` : "Not saved.";
 }
 
 export async function sync(): Promise<void> {
@@ -54,28 +71,35 @@ export async function sync(): Promise<void> {
       try {
         await send(op);
       } catch (e) {
-        // 4xx: the thing is gone on the server (the other phone cleared it). Drop the change.
+        // 4xx: the server won't take it (gone, or not allowed). Drop it and say so.
         if (!(e instanceof HttpError) || e.status >= 500) throw e;
+        const said = refused(op, e);
+        if (said) notify(said);
       }
       state.queue.shift();
       save();
     }
     const lists = await api.lists();
-    const [details, pantry, stats, aisles, rhythm] = await Promise.all([
+    const [details, pantry, stats, aisles, rhythm, sets, shopping] = await Promise.all([
       Promise.all(lists.map((l) => api.list(l.id))),
       api.pantry(),
       api.stats(),
       api.aisles(),
       api.rhythm(),
+      api.sets(),
+      api.shopping(),
     ]);
     if (state.queue.length === 0) {
       state.lists = lists;
-      state.entries = Object.fromEntries(details.map((d) => [d.id, d.items]));
+      state.entries = Object.fromEntries(details.map((d) => [d.id, d.items.filter((e) => !state.hidden.has(e.id))]));
       state.pantry = pantry;
       state.stats = stats;
       state.aisles = aisles;
       state.rhythm = rhythm;
+      state.sets = sets;
+      state.shopping = shopping;
       if (!lists.some((l) => l.id === state.list)) state.list = lists[0]?.id ?? null;
+      for (const l of lists) state.seenAt[l.id] ??= Date.now(); // nothing counts as new on the first look
     }
     state.online = true;
     state.syncedAt = Date.now();
