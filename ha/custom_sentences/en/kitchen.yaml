@@ -1,5 +1,5 @@
 # Copy to <HA config>/custom_sentences/en/kitchen.yaml
-# Every one of these marks the item as out at home AND puts it on a list.
+# With no list named, an item goes to its usual store, else the default list.
 language: "en"
 intents:
   KitchenAddItem:
@@ -12,9 +12,25 @@ intents:
           - "(I'm|I am|we're|we are) [all] out of {shop_item}"
           - "(I|we) ran out of {shop_item}"
           - "(I|we) need [more] {shop_item}"
-          - "add {shop_item} to [the|my] [shopping|grocery] list"
+          - "add {shop_item} to [the|my] (shopping|grocery) list"
+  KitchenHaveItem:
+    data:
+      - sentences:
+          - "(I|we) (have|got|bought) [more] {shop_item}"
+  KitchenRemoveItem:
+    data:
+      - sentences:
+          - "(take|remove) {shop_item} (off|from) [the|my] [shopping|grocery] list"
+  KitchenReadList:
+    data:
+      - sentences:
+          - "what's on [the|my] costco list"
+          - "what do (I|we) need (from|at) costco"
         slots:
-          shop_list: "Fred Meyer"
+          shop_list: "Costco"
+      - sentences:
+          - "what's on [the|my] (shopping|grocery) list"
+          - "what do (I|we) need"
 lists:
   shop_item:
     wildcard: true

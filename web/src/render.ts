@@ -1,19 +1,8 @@
-import { addItem, clearCart, openTab, tapStaple, toggle } from "./actions";
+import { addItem, addTo, clearCart, haveTheRest, openTab, tapStaple, toggle } from "./actions";
+import { el, openEntrySheet, openStapleSheet } from "./sheet";
 import { currentEntries, isTemp, state } from "./state";
 import { isListTab, PANTRY, TRENDS } from "./types";
 import type { Entry, ItemStats, Staple } from "./types";
-
-type Child = Node | string;
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> = {},
-  ...kids: Child[]
-): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...kids);
-  return node;
-}
 
 function need<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -41,26 +30,36 @@ function tab(label: string, id: string, count: number): HTMLButtonElement {
   b.setAttribute("aria-selected", String(state.tab === id));
   if (count) b.append(el("span", { className: "n" }, String(count)));
   b.onclick = () => openTab(id);
+  if (state.tab === id) queueMicrotask(() => b.scrollIntoView({ block: "nearest", inline: "nearest" }));
   return b;
 }
 
 function entryRow(entry: Entry): HTMLLIElement {
   const classes = [entry.checked ? "done" : "", isTemp(entry.id) ? "pending" : ""].join(" ").trim();
-  const b = el("button", { type: "button" }, el("span", { className: "box" }), el("span", {}, entry.name));
+  const label = entry.note
+    ? el("span", { className: "two" }, el("span", {}, entry.name), el("small", {}, entry.note))
+    : el("span", {}, entry.name);
+  const b = el("button", { type: "button", className: "main" }, el("span", { className: "box" }), label);
   if (entry.quantity > 1) b.append(el("span", { className: "qty" }, "×" + entry.quantity));
   b.setAttribute("aria-pressed", String(entry.checked));
   b.onclick = () => toggle(entry);
-  return el("li", { className: classes }, b);
+  return el("li", { className: classes }, b, moreButton(entry.name, () => openEntrySheet(entry)));
+}
+
+function moreButton(name: string, open: () => void): HTMLButtonElement {
+  const b = el("button", { type: "button", className: "more", ariaLabel: "More about " + name }, "⋯");
+  b.onclick = open;
+  return b;
 }
 
 function stapleRow(staple: Staple): HTMLLIElement {
   const out = staple.state === "OUT";
   const have = staple.state === "STOCKED";
-  const b = el("button", { type: "button" }, el("span", { className: "dot" }), el("span", {}, staple.name));
+  const b = el("button", { type: "button", className: "main" }, el("span", { className: "dot" }), el("span", {}, staple.name));
   b.append(el("span", { className: "qty" }, out ? "Out" : have ? "Have it" : ""));
   b.setAttribute("aria-label", staple.name + (out ? ", out. Tap if you have it." : ". Tap if you're out."));
   b.onclick = () => tapStaple(staple);
-  return el("li", { className: out ? "out" : have ? "have" : "" }, b);
+  return el("li", { className: out ? "out" : have ? "have" : "" }, b, moreButton(staple.name, () => openStapleSheet(staple)));
 }
 
 function ago(time: number): string {
@@ -90,6 +89,12 @@ function renderPantry(): Node[] {
   const out: Node[] = [];
   for (const [aisle, rows] of groupByAisle(state.pantry)) out.push(el("h2", {}, aisle), el("ul", {}, ...rows.map(stapleRow)));
   if (!state.pantry.length) out.push(el("p", { className: "empty" }, "No staples yet."));
+  const unmarked = state.pantry.filter((s) => s.state === "UNKNOWN").length;
+  if (unmarked) {
+    const rest = el("button", { type: "button", className: "wide" }, `We have the other ${unmarked}`);
+    rest.onclick = haveTheRest;
+    out.push(el("p", { className: "hint" }, "Tap what you're out of, then:"), rest);
+  }
   return out;
 }
 
@@ -110,9 +115,23 @@ function trendRow(s: ItemStats): HTMLLIElement {
   return el("li", {}, el("div", { className: "static" }, text));
 }
 
+function dueRow(s: ItemStats): HTMLLIElement {
+  const listed = Object.values(state.entries).flat().some((e) => e.itemId === s.id && !e.checked);
+  const usual = state.pantry.find((p) => p.id === s.id)?.usualListId;
+  const target = state.lists.find((l) => l.id === usual) ?? state.lists[0];
+  const text = el("span", { className: "two" }, el("span", {}, s.name), el("small", {}, "Runs out about every " + days(s.runsOutEvery ?? 0)));
+  const add = el("button", { type: "button", className: "add", disabled: listed || !target }, listed ? "Added" : "Add");
+  add.onclick = () => target && addTo(target.id, s.name);
+  return el("li", {}, el("div", { className: "static" }, text, add));
+}
+
 function renderTrends(): Node[] {
   if (!state.stats.length) return [el("p", { className: "empty" }, "Nothing yet. This fills in as you shop.")];
-  return [el("ul", { className: "trends" }, ...state.stats.map(trendRow))];
+  const due = state.stats.filter((s) => s.due);
+  const out: Node[] = [];
+  if (due.length) out.push(el("h2", {}, "Probably running low"), el("ul", {}, ...due.map(dueRow)));
+  out.push(el("h2", {}, "History"), el("ul", {}, ...state.stats.map(trendRow)));
+  return out;
 }
 
 export function render(): void {

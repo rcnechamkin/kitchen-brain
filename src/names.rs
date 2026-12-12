@@ -38,6 +38,39 @@ pub fn variants(text: &str) -> Vec<String> {
     out
 }
 
+/// How a name is said out loud: lowercase ASCII letters and spaces only.
+pub fn spoken(name: &str) -> String {
+    let plain: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            '-' => ' ',
+            other => other,
+        })
+        .filter(|c| c.is_ascii_lowercase() || *c == ' ')
+        .collect();
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A plural people might say for a one-word name ("apple" -> "apples").
+pub fn spoken_plural(spoken: &str) -> Option<String> {
+    if spoken.contains(' ') || spoken.is_empty() || ["s", "x", "ch", "sh"].iter().any(|end| spoken.ends_with(end)) {
+        return None;
+    }
+    let vowel_before_y = spoken.len() >= 2 && "aeiou".contains(&spoken[spoken.len() - 2..spoken.len() - 1]);
+    Some(match spoken.strip_suffix('y') {
+        Some(stem) if !vowel_before_y => format!("{stem}ies"),
+        _ => format!("{spoken}s"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,5 +93,16 @@ mod tests {
         assert!(variants("Sweet Potatoes").contains(&"sweet potato".to_string()));
         assert!(variants("berries").contains(&"berry".to_string()));
         assert_eq!(variants("Milk")[0], "milk");
+    }
+
+    #[test]
+    fn spoken_forms_are_plain_words() {
+        assert_eq!(spoken("Pickled jalapeño"), "pickled jalapeno");
+        assert_eq!(spoken("Za'atar"), "zaatar");
+        assert_eq!(spoken("Sun-dried tomato in oil"), "sun dried tomato in oil");
+        assert_eq!(spoken_plural("apple").as_deref(), Some("apples"));
+        assert_eq!(spoken_plural("berry").as_deref(), Some("berries"));
+        assert_eq!(spoken_plural("eggs"), None);
+        assert_eq!(spoken_plural("olive oil"), None);
     }
 }

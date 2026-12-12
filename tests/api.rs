@@ -221,4 +221,134 @@ async fn stats_measure_frequency_and_run_outs(pool: PgPool) {
     assert_eq!(eggs["daysItLasts"], 7.5);      // 7 and 8
     assert_eq!(eggs["daysWithout"], 2.5);      // 3 and 2
     assert_eq!(eggs["lastBought"], "2026-01-21T12:00:00Z");
+    assert_eq!(eggs["due"], false); // two run-outs are not enough to predict from
+}
+
+#[sqlx::test]
+async fn items_come_due_from_their_run_out_rhythm(pool: PgPool) {
+    // Oat Milk ran out every 10 days, last time 9 days ago and was bought since.
+    for (kind, days_ago) in [("OUT", 39), ("OUT", 29), ("OUT", 19), ("OUT", 9), ("BOUGHT", 8)] {
+        sqlx::query(
+            "INSERT INTO item_events (item_id, kind, source, at)
+             SELECT id, $1, 'app', now() - make_interval(days => $2) FROM items WHERE name = 'Oat Milk'",
+        )
+        .bind(kind)
+        .bind(days_ago)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE items SET stock_state = 'STOCKED' WHERE name = 'Oat Milk'").execute(&pool).await.unwrap();
+    let app = app(pool);
+    let (_, stats) = call(&app, "GET", "/api/v1/stats", None).await;
+    assert_eq!(stats[0]["runsOutEvery"].as_f64().unwrap().round(), 10.0);
+    assert_eq!(stats[0]["due"], true);
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "oat milk" }))).await;
+    let (_, stats) = call(&app, "GET", "/api/v1/stats", None).await;
+    assert_eq!(stats[0]["due"], false); // already on the list
+}
+
+async fn entry_named(app: &Router, list: &str, name: &str) -> Value {
+    let id = list_id(app, list).await;
+    let (_, detail) = call(app, "GET", &format!("/api/v1/lists/{id}"), None).await;
+    detail["items"].as_array().unwrap().iter().find(|i| i["name"] == name).cloned().unwrap_or(Value::Null)
+}
+
+#[sqlx::test]
+async fn removing_a_fresh_mistake_leaves_no_trace(pool: PgPool) {
+    let app = app(pool.clone());
+    let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "paper towels" }))).await;
+    assert_eq!(added["speech"], "Okay, paper towels is on the Fred Meyer list.");
+    let entry = added["item"]["id"].as_str().unwrap();
+    call(&app, "DELETE", &format!("/api/v1/entries/{entry}"), None).await;
+    assert!(kinds(&app, "Paper Towels").await.is_empty());
+    assert_eq!(state_of(&app, "Paper Towels").await, "UNKNOWN");
+
+    // A removal long after the fact is not an undo: we really were out.
+    let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "paper towels" }))).await;
+    sqlx::query("UPDATE item_events SET at = at - interval '2 days'").execute(&pool).await.unwrap();
+    let entry = added["item"]["id"].as_str().unwrap();
+    call(&app, "DELETE", &format!("/api/v1/entries/{entry}"), None).await;
+    assert_eq!(kinds(&app, "Paper Towels").await, vec!["OUT"]);
+    assert_eq!(state_of(&app, "Paper Towels").await, "OUT");
+
+    // Clearing something that was bought keeps the purchase.
+    let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs" }))).await;
+    let entry = added["item"]["id"].as_str().unwrap();
+    set_checked(&app, entry, true).await;
+    call(&app, "DELETE", &format!("/api/v1/entries/{entry}"), None).await;
+    assert_eq!(kinds(&app, "Eggs").await, vec!["OUT", "BOUGHT"]);
+    assert_eq!(state_of(&app, "Eggs").await, "STOCKED");
+}
+
+#[sqlx::test]
+async fn items_and_entries_can_be_edited(pool: PgPool) {
+    let app = app(pool);
+    let costco = list_id(&app, "Costco").await;
+    let (_, aisles) = call(&app, "GET", "/api/v1/aisles", None).await;
+    let snacks = aisles.as_array().unwrap().iter().find(|a| a["name"] == "Snacks").unwrap()["id"].clone();
+
+    // A brand new item: fix its name, give it an aisle, keep it in the pantry, buy it at Costco.
+    let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "siracha chips" }))).await;
+    assert_eq!(added["known"], false);
+    assert!(added["speech"].as_str().unwrap().contains("new one"));
+    let item = added["item"]["itemId"].as_str().unwrap().to_string();
+    let entry = added["item"]["id"].as_str().unwrap().to_string();
+    let patch = json!({ "name": "Sriracha Chips", "aisleId": snacks, "staple": true, "usualListId": costco });
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(patch)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "name": "Eggs" }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(state_of(&app, "Sriracha Chips").await, "OUT");
+
+    // Quantity, note, and moving the line to the other list.
+    let body = json!({ "quantity": 2, "note": "the big bag", "listId": costco });
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/entries/{entry}"), Some(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    let moved = entry_named(&app, "Costco", "Sriracha Chips").await;
+    assert_eq!((moved["quantity"].as_i64(), moved["note"].as_str(), moved["aisle"].as_str()), (Some(2), Some("the big bag"), Some("Snacks")));
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/entries/{entry}"), Some(json!({ "quantity": 0 }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // From now on "I'm out of sriracha chips" goes to Costco unless another list is named.
+    set_checked(&app, &entry, true).await;
+    let (_, again) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "sriracha chips", "list": "" }))).await;
+    assert_eq!(again["list"], "Costco");
+    let (_, clear) = call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListId": null, "staple": false }))).await;
+    assert_eq!(clear["ok"], true);
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    assert!(!stock.as_array().unwrap().iter().any(|s| s["name"] == "Sriracha Chips"));
+}
+
+#[sqlx::test]
+async fn voice_can_stock_remove_and_read(pool: PgPool) {
+    let app = app(pool);
+    let say = |op: &'static str, body: Value| { let app = app.clone(); async move { call(&app, "POST", &format!("/api/v1/voice/{op}"), Some(body)).await.1 } };
+    assert_eq!(say("list", json!({})).await["speech"], "Nothing on the Fred Meyer list.");
+    say("add", json!({ "item": "eggs" })).await;
+    say("add", json!({ "item": "oat milk" })).await;
+    assert_eq!(say("add", json!({ "item": "eggs" })).await["speech"], "eggs is already on the Fred Meyer list.");
+    assert_eq!(say("list", json!({ "list": "" })).await["speech"], "2 things on the Fred Meyer list: eggs and oat milk.");
+    assert_eq!(say("have", json!({ "item": "eggs" })).await["speech"], "Okay, we have eggs.");
+    assert_eq!(state_of(&app, "Eggs").await, "STOCKED");
+    assert_eq!(say("remove", json!({ "item": "oat milk" })).await["speech"], "Okay, oat milk is off the list.");
+    assert_eq!(say("remove", json!({ "item": "oat milk" })).await["speech"], "oat milk wasn't on a list.");
+    assert_eq!(say("have", json!({ "item": "unobtainium" })).await["speech"], "I don't know unobtainium yet.");
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+
+    let (status, _) = call(&app, "GET", "/api/v1/voice/sentences.yaml", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn baseline_marks_untouched_staples_as_stocked(pool: PgPool) {
+    let app = app(pool);
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs" }))).await;
+    let (_, done) = call(&app, "POST", "/api/v1/stock/baseline", None).await;
+    assert_eq!(done["marked"], 62);
+    assert_eq!(state_of(&app, "Eggs").await, "OUT");
+    assert_eq!(state_of(&app, "Hand Soap").await, "STOCKED");
+    let (_, again) = call(&app, "POST", "/api/v1/stock/baseline", None).await;
+    assert_eq!(again["marked"], 0);
 }

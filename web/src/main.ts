@@ -36,6 +36,9 @@ setInterval(() => {
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
+// Ask the phone not to throw the saved list away when it is short on space.
+void navigator.storage?.persist?.();
+
 render();
 void sync();
 void loadNames();

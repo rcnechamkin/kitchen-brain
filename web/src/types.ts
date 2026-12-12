@@ -3,15 +3,24 @@ export interface ListSummary {
   name: string;
 }
 
+export interface Aisle {
+  id: string;
+  name: string;
+  position: number;
+}
+
 /** One line on a shopping list. `id` starts with "tmp" until the server has seen it. */
 export interface Entry {
   id: string;
   itemId?: string;
   name: string;
   quantity: number;
+  note?: string;
   checked: boolean;
   aisle: string;
   aislePos: number;
+  staple?: boolean;
+  usualListId?: string | null;
 }
 
 export type StockState = "UNKNOWN" | "STOCKED" | "OUT";
@@ -22,6 +31,7 @@ export interface Staple {
   aisle: string;
   aislePos: number;
   state: StockState;
+  usualListId?: string | null;
 }
 
 export interface Added {
@@ -30,13 +40,6 @@ export interface Added {
   item: Entry;
   known: boolean;
 }
-
-/** A change made on this phone that the server has not confirmed yet. */
-export type Op =
-  | { op: "add"; tmp: string; listId: string; item: string }
-  | { op: "check"; id: string; checked: boolean }
-  | { op: "del"; id: string }
-  | { op: "stock"; id: string; state: "STOCKED" | "OUT" };
 
 /** Buying history for one item. Averages are in days; null until there is enough history. */
 export interface ItemStats {
@@ -51,7 +54,33 @@ export interface ItemStats {
   daysBetweenBuys: number | null;
   daysItLasts: number | null;
   daysWithout: number | null;
+  runsOutEvery?: number | null;
+  due?: boolean;
 }
+
+/** Changes to the item itself, wherever it is listed. */
+export interface ItemPatch {
+  name?: string;
+  aisleId?: string;
+  staple?: boolean;
+  usualListId?: string | null;
+}
+
+export interface EntryPatch {
+  quantity?: number;
+  note?: string;
+  listId?: string;
+}
+
+/** A change made on this phone that the server has not confirmed yet. */
+export type Op =
+  | { op: "add"; tmp: string; listId: string; item: string }
+  | { op: "check"; id: string; checked: boolean }
+  | { op: "del"; id: string }
+  | { op: "entry"; id: string; patch: EntryPatch }
+  | { op: "item"; id: string; patch: ItemPatch }
+  | { op: "stock"; id: string; state: "STOCKED" | "OUT" }
+  | { op: "baseline" };
 
 export const PANTRY = "pantry";
 export const TRENDS = "trends";

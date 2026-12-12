@@ -2,7 +2,7 @@
 import { currentEntries, save, state } from "./state";
 import { sync } from "./sync";
 import { isListTab } from "./types";
-import type { Entry, Op, Staple, StockState } from "./types";
+import type { Entry, EntryPatch, ItemPatch, Op, Staple, StockState } from "./types";
 
 let redraw: () => void = () => {};
 export function onAction(fn: () => void): void {
@@ -16,9 +16,12 @@ function commit(...ops: Op[]): void {
   void sync();
 }
 
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+const allEntries = (): Entry[] => Object.values(state.entries).flat();
+
 /** Keep the Pantry in step with the list without waiting for the server. */
 function mirror(name: string, next: StockState): void {
-  const staple = state.pantry.find((s) => s.name.toLowerCase() === name.toLowerCase());
+  const staple = state.pantry.find((s) => same(s.name, name));
   if (staple) staple.state = next;
 }
 
@@ -35,16 +38,17 @@ export function clearCart(): void {
   commit(...done.map((e): Op => ({ op: "del", id: e.id })));
 }
 
-export function addItem(raw: string): void {
+export function addTo(listId: string, raw: string): void {
   const name = raw.trim().replace(/\s+/g, " ");
-  if (!name || !isListTab(state.tab)) return;
-  const same = currentEntries().find((e) => e.name.toLowerCase() === name.toLowerCase());
-  if (same) {
-    if (same.checked) toggle(same);
+  if (!name) return;
+  const entries = (state.entries[listId] ??= []);
+  const existing = entries.find((e) => same(e.name, name));
+  if (existing) {
+    if (existing.checked) toggle(existing);
     return;
   }
   const tmp = "tmp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  currentEntries().push({
+  entries.push({
     id: tmp,
     name: name.charAt(0).toUpperCase() + name.slice(1),
     quantity: 1,
@@ -53,13 +57,69 @@ export function addItem(raw: string): void {
     aislePos: -1,
   });
   mirror(name, "OUT");
-  commit({ op: "add", tmp, listId: state.tab, item: name });
+  commit({ op: "add", tmp, listId, item: name });
+}
+
+export function addItem(raw: string): void {
+  if (isListTab(state.tab)) addTo(state.tab, raw);
+}
+
+/** Take a line off the list. Straight after adding it, this is an undo. */
+export function removeEntry(entry: Entry): void {
+  for (const [listId, entries] of Object.entries(state.entries)) {
+    state.entries[listId] = entries.filter((e) => e !== entry);
+  }
+  if (!entry.checked && !allEntries().some((e) => !e.checked && same(e.name, entry.name))) mirror(entry.name, "UNKNOWN");
+  commit({ op: "del", id: entry.id });
+}
+
+export function editEntry(entry: Entry, patch: EntryPatch): void {
+  if (patch.quantity !== undefined) entry.quantity = patch.quantity;
+  if (patch.note !== undefined) entry.note = patch.note;
+  if (patch.listId !== undefined) {
+    for (const [listId, entries] of Object.entries(state.entries)) {
+      state.entries[listId] = entries.filter((e) => e !== entry);
+    }
+    const target = (state.entries[patch.listId] ??= []);
+    if (!target.some((e) => same(e.name, entry.name))) target.push(entry);
+  }
+  commit({ op: "entry", id: entry.id, patch });
+}
+
+/** Rename, re-aisle, keep in the Pantry, usual store: applies everywhere the item shows. */
+export function editItem(itemId: string, current: { name: string; aisle: string; aislePos: number }, patch: ItemPatch): void {
+  const aisle = patch.aisleId ? state.aisles.find((a) => a.id === patch.aisleId) : undefined;
+  const shown = [...allEntries().filter((e) => e.itemId === itemId), ...state.pantry.filter((s) => s.id === itemId)];
+  for (const row of shown) {
+    if (patch.name) row.name = patch.name;
+    if (aisle) Object.assign(row, { aisle: aisle.name, aislePos: aisle.position });
+    if (patch.usualListId !== undefined) row.usualListId = patch.usualListId;
+  }
+  for (const entry of allEntries()) if (entry.itemId === itemId && patch.staple !== undefined) entry.staple = patch.staple;
+  if (patch.staple === false) state.pantry = state.pantry.filter((s) => s.id !== itemId);
+  if (patch.staple === true && !state.pantry.some((s) => s.id === itemId)) {
+    const listed = allEntries().find((e) => e.itemId === itemId);
+    state.pantry.push({
+      id: itemId,
+      name: patch.name ?? current.name,
+      aisle: aisle?.name ?? current.aisle,
+      aislePos: aisle?.position ?? current.aislePos,
+      state: listed ? (listed.checked ? "STOCKED" : "OUT") : "UNKNOWN",
+    });
+  }
+  commit({ op: "item", id: itemId, patch });
 }
 
 export function tapStaple(staple: Staple): void {
   const next = staple.state === "OUT" ? "STOCKED" : "OUT";
   staple.state = next;
   commit({ op: "stock", id: staple.id, state: next });
+}
+
+/** First-time setup: everything not marked yet is in the house. */
+export function haveTheRest(): void {
+  for (const staple of state.pantry) if (staple.state === "UNKNOWN") staple.state = "STOCKED";
+  commit({ op: "baseline" });
 }
 
 export function openTab(tab: string): void {

@@ -1,7 +1,7 @@
 // Everything on screen comes from here, and all of it is saved on the phone,
 // so the app opens instantly and works with no signal.
 import { isListTab } from "./types";
-import type { Entry, ItemStats, ListSummary, Op, Staple } from "./types";
+import type { Aisle, Entry, ItemStats, ListSummary, Op, Staple } from "./types";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -14,6 +14,7 @@ function load<T>(key: string, fallback: T): T {
 
 export const state = {
   lists: load<ListSummary[]>("lists", []),
+  aisles: load<Aisle[]>("aisles", []),
   /** A list id, PANTRY or TRENDS. */
   tab: load<string | null>("tab", null),
   entries: load<Record<string, Entry[]>>("entries", {}),
@@ -25,7 +26,7 @@ export const state = {
   online: true,
 };
 
-const SAVED = ["lists", "tab", "entries", "pantry", "stats", "names", "queue", "syncedAt"] as const;
+const SAVED = ["lists", "aisles", "tab", "entries", "pantry", "stats", "names", "queue", "syncedAt"] as const;
 
 export function save(): void {
   for (const key of SAVED) localStorage.setItem("k2:" + key, JSON.stringify(state[key]));

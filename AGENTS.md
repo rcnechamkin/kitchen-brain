@@ -13,10 +13,12 @@ consumption, scans barcodes or types quantities.
 ## Layout
 - `src/store.rs`   all SQL and the inventory rules
 - `src/lib.rs`     HTTP routes; `src/names.rs` name matching; `src/main.rs` startup
+- `src/voice.rs`   spoken replies and the generated phrase file for the speech recognizer
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
-- `ha/`            Home Assistant voice files (they only call POST /api/v1/list/add)
+- `ha/`            Home Assistant voice files (they call POST /api/v1/voice/{add,have,remove,list}
+                   and speak the `speech` field of the reply) and the phrase-sync script
 - `fixtures/`      private household data for future receipt work; never leaves this machine
 
 ## Rules
@@ -29,6 +31,15 @@ consumption, scans barcodes or types quantities.
   It is append-only history; all frequency and run-out numbers are computed
   from it. Repeated taps and replayed offline changes must not add rows, and
   un-checking an item removes its BOUGHT row (an undo, not a new run-out).
+- Removing an unbought line within 10 minutes of listing it is an undo: the OUT
+  row is deleted and the state goes back. Later than that, the run-out stands.
+- The server writes every sentence the voice assistant says. Home Assistant
+  never invents a confirmation.
+- The speech recognizer (speech-to-phrase) only knows catalog items. Its phrase
+  file is generated at GET /api/v1/voice/sentences.yaml; a cron job on the Home
+  Assistant host fetches it every 15 minutes and retrains when it changes.
+  New voice sentences must be added in both `src/voice.rs` and
+  `ha/custom_sentences/en/kitchen.yaml`.
 - One row per real thing in `items`; lists and the pantry both point at it.
 - Schema changes are new numbered files in `migrations/`. Never edit an applied one.
 - Use runtime `sqlx::query*` functions, not the compile-time `query!` macros,
@@ -46,6 +57,6 @@ consumption, scans barcodes or types quantities.
 - Web typecheck and build locally: `cd web && npm run build`
 
 ## Not built yet
-Receipts and price history, "running low" prediction (the event log is the
-input for it), managing staples and
-aisles from the app, sign-in, HTTPS.
+HTTPS and access away from home, sign-in, database backup, receipts and price
+history, learning the store's aisle order from check-off order, managing
+aisles and lists from the app, recording purchases that were never listed.

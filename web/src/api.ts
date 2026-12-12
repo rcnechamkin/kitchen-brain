@@ -1,4 +1,4 @@
-import type { Added, Entry, ItemStats, ListSummary, Staple } from "./types";
+import type { Added, Aisle, Entry, EntryPatch, ItemPatch, ItemStats, ListSummary, Staple } from "./types";
 
 export class HttpError extends Error {
   constructor(public status: number) {
@@ -19,11 +19,15 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   lists: () => call<ListSummary[]>("GET", "/lists"),
   list: (id: string) => call<{ id: string; name: string; items: Entry[] }>("GET", `/lists/${id}`),
+  aisles: () => call<Aisle[]>("GET", "/aisles"),
   add: (listId: string, item: string) => call<Added>("POST", `/lists/${listId}/items`, { item }),
   check: (entryId: string, checked: boolean) => call<unknown>("PATCH", `/entries/${entryId}`, { checked }),
+  updateEntry: (entryId: string, patch: EntryPatch) => call<unknown>("PATCH", `/entries/${entryId}`, patch),
   remove: (entryId: string) => call<unknown>("DELETE", `/entries/${entryId}`),
+  updateItem: (itemId: string, patch: ItemPatch) => call<unknown>("PATCH", `/items/${itemId}`, patch),
   itemNames: () => call<string[]>("GET", "/items"),
   pantry: () => call<Staple[]>("GET", "/stock"),
   stats: () => call<ItemStats[]>("GET", "/stats"),
   setStock: (itemId: string, state: "STOCKED" | "OUT") => call<unknown>("POST", `/stock/${itemId}`, { state }),
+  baseline: () => call<unknown>("POST", "/stock/baseline"),
 };

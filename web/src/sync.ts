@@ -22,10 +22,19 @@ async function send(op: Op): Promise<void> {
       if (local) list[at] = { ...real, checked: local.checked };
       // Later changes to the placeholder now point at the real entry.
       for (const later of state.queue) {
-        if ((later.op === "check" || later.op === "del") && later.id === op.tmp) later.id = real.id;
+        if ((later.op === "check" || later.op === "del" || later.op === "entry") && later.id === op.tmp) later.id = real.id;
       }
       return;
     }
+    case "entry":
+      if (!isTemp(op.id)) await api.updateEntry(op.id, op.patch);
+      return;
+    case "item":
+      await api.updateItem(op.id, op.patch);
+      return;
+    case "baseline":
+      await api.baseline();
+      return;
     case "check":
       if (!isTemp(op.id)) await api.check(op.id, op.checked);
       return;
@@ -56,11 +65,13 @@ export async function sync(): Promise<void> {
     const details = await Promise.all(lists.map((l) => api.list(l.id)));
     const pantry = await api.pantry();
     const stats = await api.stats();
+    const aisles = await api.aisles();
     if (state.queue.length === 0) {
       state.lists = lists;
       state.entries = Object.fromEntries(details.map((d) => [d.id, d.items]));
       state.pantry = pantry;
       state.stats = stats;
+      state.aisles = aisles;
       if (state.tab === null || (isListTab(state.tab) && !lists.some((l) => l.id === state.tab))) state.tab = lists[0]?.id ?? null;
     }
     state.online = true;

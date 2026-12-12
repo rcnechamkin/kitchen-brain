@@ -1,23 +1,77 @@
-# Home Assistant package: voice "I'm out of X" -> Kitchen Brain (item goes on the list and is marked out).
+# Home Assistant package: kitchen voice commands -> Kitchen Brain.
+# Kitchen Brain writes the sentence to say back (`speech`), so the assistant
+# never claims something worked when it did not.
 # Install: put this file in <HA config>/packages/ and make sure configuration.yaml has
 #   homeassistant:
 #     packages: !include_dir_named packages
 # Also copy custom_sentences/en/kitchen.yaml. Then restart Home Assistant.
 # When Kitchen Brain moves, only the URL below changes.
 rest_command:
-  kitchen_list_add:
-    url: "http://10.0.0.144:8600/api/v1/list/add"
+  kitchen_voice:
+    url: "http://10.0.0.144:8600/api/v1/voice/{{ op }}"
     method: post
     content_type: "application/json"
     timeout: 10
-    payload: '{"item": {{ item | tojson }}, "list": {{ list | tojson }}}'
+    payload: '{"item": {{ item | default("") | tojson }}, "list": {{ list | default("") | tojson }}}'
 
 intent_script:
   KitchenAddItem:
-    action:
-      - action: rest_command.kitchen_list_add
+    action: &kitchen_call
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
         data:
-          item: "{{ shop_item }}"
-          list: "{{ shop_list }}"
-    speech:
-      text: "Got it, {{ shop_item }} is on the list."
+          op: "add"
+          item: "{{ shop_item | default('') }}"
+          list: "{{ shop_list | default('') }}"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: &kitchen_speech
+      text: >-
+        {{ action_response.content.speech
+           if action_response is defined and action_response.status == 200 and action_response.content.speech is defined
+           else "Sorry, I couldn't reach the kitchen list." }}
+
+  KitchenHaveItem:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "have"
+          item: "{{ shop_item | default('') }}"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech
+
+  KitchenRemoveItem:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "remove"
+          item: "{{ shop_item | default('') }}"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech
+
+  KitchenReadList:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "list"
+          list: "{{ shop_list | default('') }}"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech
