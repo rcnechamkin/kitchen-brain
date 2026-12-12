@@ -116,6 +116,15 @@ export function tapStaple(staple: Staple): void {
   commit({ op: "stock", id: staple.id, state: next });
 }
 
+/** Bought without it ever being on a list (or without checking it off). */
+export function boughtStaple(staple: Staple): void {
+  staple.state = "STOCKED";
+  for (const [listId, entries] of Object.entries(state.entries)) {
+    state.entries[listId] = entries.filter((e) => e.checked || e.itemId !== staple.id);
+  }
+  commit({ op: "stock", id: staple.id, state: "BOUGHT" });
+}
+
 /** First-time setup: everything not marked yet is in the house. */
 export function haveTheRest(): void {
   for (const staple of state.pantry) if (staple.state === "UNKNOWN") staple.state = "STOCKED";

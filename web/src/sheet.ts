@@ -1,6 +1,6 @@
 // The bottom sheet behind the "more" button on a row: details of a list line
 // and of the item itself.
-import { editEntry, editItem, removeEntry } from "./actions";
+import { boughtStaple, editEntry, editItem, removeEntry } from "./actions";
 import { isTemp, state } from "./state";
 import type { Entry, Staple } from "./types";
 
@@ -48,8 +48,12 @@ function itemFields(item: ItemFacts): HTMLElement[] {
   const name = el("input", { type: "text", value: item.name, maxLength: 120, enterKeyHint: "done" });
   name.onchange = () => {
     const next = name.value.trim().replace(/\s+/g, " ");
-    if (next && next !== item.name) patch({ name: next });
-    else name.value = item.name;
+    if (next && next !== item.name) {
+      patch({ name: next });
+      item.name = next;
+      const title = dialog.querySelector("h3");
+      if (title) title.textContent = next;
+    } else name.value = item.name;
   };
 
   const aisleId = state.aisles.find((a) => a.name === item.aisle)?.id ?? "";
@@ -141,8 +145,14 @@ export function openEntrySheet(entry: Entry): void {
 }
 
 export function openStapleSheet(staple: Staple): void {
+  const bought = el("button", { type: "button", className: "wide" }, "Bought it");
+  bought.onclick = () => {
+    boughtStaple(staple);
+    dialog.close();
+  };
   open(
     staple.name,
+    bought,
     ...itemFields({
       itemId: staple.id,
       name: staple.name,

@@ -3,6 +3,7 @@
 //!   * checking it off in the store means it is STOCKED
 //!   * saying we have it takes it off the lists
 //!   * taking something straight back off a list is an undo, not a purchase
+//!   * listing something and buying it within minutes is a purchase, not a run-out
 //! Every real change of state is also written to `item_events`, which is
 //! what the buying-frequency and run-out numbers are computed from.
 
@@ -221,18 +222,30 @@ async fn forget_if_mistake(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()
     if still_listed {
         return Ok(());
     }
+    if forget_fresh_out(tx, item_id).await? {
+        state_from_log(tx, item_id).await?;
+    }
+    Ok(())
+}
+
+/// Drop the item's newest event if it is an OUT from the last few minutes.
+async fn forget_fresh_out(tx: &mut PgConnection, item_id: Uuid) -> AppResult<bool> {
     let forgotten = sqlx::query(&format!(
         "DELETE FROM item_events WHERE kind = 'OUT' AND at > now() - interval '{UNDO_WINDOW}' AND id =
             (SELECT id FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1)"
     ))
     .bind(item_id)
-    .execute(&mut *tx)
+    .execute(tx)
     .await?
     .rows_affected();
-    if forgotten > 0 {
-        state_from_log(tx, item_id).await?;
-    }
-    Ok(())
+    Ok(forgotten > 0)
+}
+
+async fn latest_kind(tx: &mut PgConnection, item_id: Uuid) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT kind FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1")
+        .bind(item_id)
+        .fetch_optional(tx)
+        .await?)
 }
 
 pub async fn item_names(db: &PgPool) -> AppResult<Vec<String>> {
@@ -355,6 +368,8 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool) -> AppResul
         return exists.map(|_| ()).ok_or(AppError::NotFound("no such entry"));
     };
     if checked {
+        // Typed in at the store and put straight in the cart: we never ran out of it.
+        forget_fresh_out(&mut tx, item_id).await?;
         set_state(&mut tx, item_id, Stock::Stocked).await?;
         record(&mut tx, item_id, "BOUGHT", Source::App, Some(list_id)).await?;
     } else {
@@ -373,6 +388,10 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool) -> AppResul
         .bind(item_id)
         .execute(&mut *tx)
         .await?;
+        // Back on the list with no run-out on record (it was bought on the spot): it is one now.
+        if latest_kind(&mut tx, item_id).await?.as_deref() != Some("OUT") {
+            record(&mut tx, item_id, "OUT", Source::App, Some(list_id)).await?;
+        }
     }
     tx.commit().await?;
     Ok(())
@@ -533,6 +552,33 @@ pub async fn set_stock(db: &PgPool, item_id: Uuid, state: Stock, default_list: &
                 record(&mut tx, item_id, "HAVE", Source::Pantry, None).await?;
             }
         }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// "Bought it" for something that was not on a list (or was, and nobody checked it off).
+/// Counts as a purchase even when it was already in the house.
+pub async fn bought(db: &PgPool, item_id: Uuid, source: Source) -> AppResult<()> {
+    let mut tx = db.begin().await?;
+    let exists: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM items WHERE id = $1").bind(item_id).fetch_optional(&mut *tx).await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("no such item"));
+    }
+    sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
+    // A second tap or a replayed change is the same purchase.
+    let just_bought: bool = sqlx::query_scalar(&format!(
+        "SELECT COALESCE((SELECT kind = 'BOUGHT' AND at > now() - interval '{UNDO_WINDOW}'
+                          FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1), FALSE)"
+    ))
+    .bind(item_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !just_bought {
+        forget_fresh_out(&mut tx, item_id).await?;
+        set_state(&mut tx, item_id, Stock::Stocked).await?;
+        record(&mut tx, item_id, "BOUGHT", source, None).await?;
     }
     tx.commit().await?;
     Ok(())

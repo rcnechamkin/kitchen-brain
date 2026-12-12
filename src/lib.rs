@@ -72,6 +72,7 @@ struct ItemBody {
 enum StockBody {
     Stocked,
     Out,
+    Bought,
 }
 
 #[derive(Deserialize)]
@@ -248,6 +249,10 @@ async fn set_stock(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Jso
     let state = match body.state {
         StockBody::Stocked => Stock::Stocked,
         StockBody::Out => Stock::Out,
+        StockBody::Bought => {
+            store::bought(&app.db, id, Source::Pantry).await?;
+            return Ok(Json(json!({ "ok": true })));
+        }
     };
     store::set_stock(&app.db, id, state, &default_list(&app).await?).await?;
     Ok(Json(json!({ "ok": true })))

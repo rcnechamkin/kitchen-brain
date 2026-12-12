@@ -15,12 +15,13 @@ pub fn join(words: &[String]) -> String {
 
 pub fn added(item: &str, list: &str, already: bool, known: bool) -> String {
     let item = item.to_lowercase();
+    // Worded so the item never needs "is" or "are".
     if already {
-        format!("{item} is already on the {list} list.")
+        format!("You've already got {item} on the {list} list.")
     } else if known {
-        format!("Okay, {item} is on the {list} list.")
+        format!("Okay, added {item} to the {list} list.")
     } else {
-        format!("Okay, {item} is on the {list} list. That's a new one, so give it an aisle in the app.")
+        format!("Okay, added {item} to the {list} list. That's a new one, so give it an aisle in the app.")
     }
 }
 
@@ -33,8 +34,8 @@ pub fn have(item: Option<&str>, asked: &str) -> String {
 
 pub fn removed(found: Option<(&str, bool)>, asked: &str) -> String {
     match found {
-        Some((name, true)) => format!("Okay, {} is off the list.", name.to_lowercase()),
-        Some((name, false)) => format!("{} wasn't on a list.", name.to_lowercase()),
+        Some((name, true)) => format!("Okay, took {} off the list.", name.to_lowercase()),
+        Some((name, false)) => format!("I didn't find {} on a list.", name.to_lowercase()),
         None => format!("I don't know {asked} yet."),
     }
 }
@@ -98,8 +99,8 @@ mod tests {
     fn replies_read_naturally() {
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(join(&names(&["eggs", "milk", "flour"])), "eggs, milk and flour");
-        assert_eq!(added("Eggs", "Fred Meyer", false, true), "Okay, eggs is on the Fred Meyer list.");
-        assert_eq!(added("Eggs", "Costco", true, true), "eggs is already on the Costco list.");
+        assert_eq!(added("Eggs", "Fred Meyer", false, true), "Okay, added eggs to the Fred Meyer list.");
+        assert_eq!(added("Eggs", "Costco", true, true), "You've already got eggs on the Costco list.");
         assert_eq!(read_list("Costco", &[]), "Nothing on the Costco list.");
         assert_eq!(read_list("Costco", &names(&["Eggs", "Oat Milk"])), "2 things on the Costco list: eggs and oat milk.");
     }

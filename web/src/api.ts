@@ -28,6 +28,6 @@ export const api = {
   itemNames: () => call<string[]>("GET", "/items"),
   pantry: () => call<Staple[]>("GET", "/stock"),
   stats: () => call<ItemStats[]>("GET", "/stats"),
-  setStock: (itemId: string, state: "STOCKED" | "OUT") => call<unknown>("POST", `/stock/${itemId}`, { state }),
+  setStock: (itemId: string, state: "STOCKED" | "OUT" | "BOUGHT") => call<unknown>("POST", `/stock/${itemId}`, { state }),
   baseline: () => call<unknown>("POST", "/stock/baseline"),
 };

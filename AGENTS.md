@@ -33,6 +33,11 @@ consumption, scans barcodes or types quantities.
   un-checking an item removes its BOUGHT row (an undo, not a new run-out).
 - Removing an unbought line within 10 minutes of listing it is an undo: the OUT
   row is deleted and the state goes back. Later than that, the run-out stands.
+- Checking an item off within 10 minutes of listing it is a purchase that was
+  never a run-out (typed in at the store): the OUT row is dropped and only
+  BOUGHT stays. "Bought it" in the Pantry (POST /stock/{id} with BOUGHT) logs a
+  purchase with no list involved; a repeat within 10 minutes is the same one.
+- Spoken replies are worded so the item name never needs "is" or "are".
 - The server writes every sentence the voice assistant says. Home Assistant
   never invents a confirmation.
 - The speech recognizer (speech-to-phrase) only knows catalog items. Its phrase
@@ -59,4 +64,5 @@ consumption, scans barcodes or types quantities.
 ## Not built yet
 HTTPS and access away from home, sign-in, database backup, receipts and price
 history, learning the store's aisle order from check-off order, managing
-aisles and lists from the app, recording purchases that were never listed.
+aisles and lists from the app, a spoken "we bought X" that logs a purchase
+(today it is treated as "we have X").

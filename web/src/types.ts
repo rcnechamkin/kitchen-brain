@@ -79,7 +79,7 @@ export type Op =
   | { op: "del"; id: string }
   | { op: "entry"; id: string; patch: EntryPatch }
   | { op: "item"; id: string; patch: ItemPatch }
-  | { op: "stock"; id: string; state: "STOCKED" | "OUT" }
+  | { op: "stock"; id: string; state: "STOCKED" | "OUT" | "BOUGHT" }
   | { op: "baseline" };
 
 export const PANTRY = "pantry";

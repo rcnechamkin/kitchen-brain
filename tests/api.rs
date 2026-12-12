@@ -165,10 +165,11 @@ async fn voice_add_honours_the_api_key(pool: PgPool) {
 
 #[sqlx::test]
 async fn events_follow_real_changes_only(pool: PgPool) {
-    let app = app(pool);
+    let app = app(pool.clone());
     let (_, added) = call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "paper towels" }))).await;
     call(&app, "POST", "/api/v1/list/add", Some(json!({ "item": "paper towels" }))).await; // said twice
     assert_eq!(kinds(&app, "Paper Towels").await, vec!["OUT"]);
+    sqlx::query("UPDATE item_events SET at = at - interval '1 day'").execute(&pool).await.unwrap(); // shopping is the next day
 
     let entry = added["item"]["id"].as_str().unwrap();
     set_checked(&app, entry, true).await;
@@ -258,7 +259,7 @@ async fn entry_named(app: &Router, list: &str, name: &str) -> Value {
 async fn removing_a_fresh_mistake_leaves_no_trace(pool: PgPool) {
     let app = app(pool.clone());
     let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "paper towels" }))).await;
-    assert_eq!(added["speech"], "Okay, paper towels is on the Fred Meyer list.");
+    assert_eq!(added["speech"], "Okay, added paper towels to the Fred Meyer list.");
     let entry = added["item"]["id"].as_str().unwrap();
     call(&app, "DELETE", &format!("/api/v1/entries/{entry}"), None).await;
     assert!(kinds(&app, "Paper Towels").await.is_empty());
@@ -274,11 +275,45 @@ async fn removing_a_fresh_mistake_leaves_no_trace(pool: PgPool) {
 
     // Clearing something that was bought keeps the purchase.
     let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs" }))).await;
+    sqlx::query("UPDATE item_events SET at = at - interval '2 days'").execute(&pool).await.unwrap();
     let entry = added["item"]["id"].as_str().unwrap();
     set_checked(&app, entry, true).await;
     call(&app, "DELETE", &format!("/api/v1/entries/{entry}"), None).await;
     assert_eq!(kinds(&app, "Eggs").await, vec!["OUT", "BOUGHT"]);
     assert_eq!(state_of(&app, "Eggs").await, "STOCKED");
+}
+
+#[sqlx::test]
+async fn purchases_that_were_never_listed_are_not_run_outs(pool: PgPool) {
+    let app = app(pool);
+    let fred = list_id(&app, "Fred Meyer").await;
+
+    // Typed in at the store and put straight in the cart.
+    let (_, added) = call(&app, "POST", &format!("/api/v1/lists/{fred}/items"), Some(json!({ "item": "eggs" }))).await;
+    let entry = added["item"]["id"].as_str().unwrap();
+    set_checked(&app, entry, true).await;
+    assert_eq!(kinds(&app, "Eggs").await, vec!["BOUGHT"]);
+    assert_eq!(state_of(&app, "Eggs").await, "STOCKED");
+
+    // Taken back out of the cart: we do need it. Removed as well: it never happened.
+    set_checked(&app, entry, false).await;
+    assert_eq!(kinds(&app, "Eggs").await, vec!["OUT"]);
+    assert_eq!(state_of(&app, "Eggs").await, "OUT");
+    call(&app, "DELETE", &format!("/api/v1/entries/{entry}"), None).await;
+    assert!(kinds(&app, "Eggs").await.is_empty());
+    assert_eq!(state_of(&app, "Eggs").await, "UNKNOWN");
+
+    // "Bought it" in the Pantry: a purchase with no list involved, counted once.
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    let soap = stock.as_array().unwrap().iter().find(|s| s["name"] == "Hand Soap").unwrap()["id"].as_str().unwrap().to_string();
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "hand soap" }))).await;
+    for _ in 0..2 {
+        let (status, _) = call(&app, "POST", &format!("/api/v1/stock/{soap}"), Some(json!({ "state": "BOUGHT" }))).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    assert_eq!(kinds(&app, "Hand Soap").await, vec!["BOUGHT"]);
+    assert_eq!(state_of(&app, "Hand Soap").await, "STOCKED");
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
 }
 
 #[sqlx::test]
@@ -328,12 +363,12 @@ async fn voice_can_stock_remove_and_read(pool: PgPool) {
     assert_eq!(say("list", json!({})).await["speech"], "Nothing on the Fred Meyer list.");
     say("add", json!({ "item": "eggs" })).await;
     say("add", json!({ "item": "oat milk" })).await;
-    assert_eq!(say("add", json!({ "item": "eggs" })).await["speech"], "eggs is already on the Fred Meyer list.");
+    assert_eq!(say("add", json!({ "item": "eggs" })).await["speech"], "You've already got eggs on the Fred Meyer list.");
     assert_eq!(say("list", json!({ "list": "" })).await["speech"], "2 things on the Fred Meyer list: eggs and oat milk.");
     assert_eq!(say("have", json!({ "item": "eggs" })).await["speech"], "Okay, we have eggs.");
     assert_eq!(state_of(&app, "Eggs").await, "STOCKED");
-    assert_eq!(say("remove", json!({ "item": "oat milk" })).await["speech"], "Okay, oat milk is off the list.");
-    assert_eq!(say("remove", json!({ "item": "oat milk" })).await["speech"], "oat milk wasn't on a list.");
+    assert_eq!(say("remove", json!({ "item": "oat milk" })).await["speech"], "Okay, took oat milk off the list.");
+    assert_eq!(say("remove", json!({ "item": "oat milk" })).await["speech"], "I didn't find oat milk on a list.");
     assert_eq!(say("have", json!({ "item": "unobtainium" })).await["speech"], "I don't know unobtainium yet.");
     assert!(open_names(&app, "Fred Meyer").await.is_empty());
 
