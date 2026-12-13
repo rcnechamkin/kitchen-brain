@@ -46,11 +46,44 @@ pub fn bought(item: Option<&str>, asked: &str) -> String {
     }
 }
 
-pub fn removed(found: Option<(&str, bool)>, asked: &str) -> String {
+pub fn removed(found: Option<(&str, bool)>, asked: &str, list: Option<&str>) -> String {
+    let from = list.map(|l| format!("the {l} list")).unwrap_or_else(|| "a list".to_string());
     match found {
-        Some((name, true)) => format!("Okay, took {} off the list.", name.to_lowercase()),
-        Some((name, false)) => format!("I didn't find {} on a list.", name.to_lowercase()),
+        Some((name, true)) => match list {
+            Some(l) => format!("Okay, took {} off the {l} list.", name.to_lowercase()),
+            None => format!("Okay, took {} off the list.", name.to_lowercase()),
+        },
+        Some((name, false)) => format!("I didn't find {} on {from}.", name.to_lowercase()),
         None => format!("I don't know {asked} yet."),
+    }
+}
+
+/// A store name that matched no list.
+pub fn no_store(asked: &str) -> String {
+    if asked.trim().is_empty() {
+        "Which list? Say the store, like clear the Costco list.".to_string()
+    } else {
+        format!("I don't know a list called {}.", asked.trim())
+    }
+}
+
+/// "Move X to the Y list."
+pub fn moved(done: &crate::store::Moved, asked: &str, list: &str) -> String {
+    use crate::store::Moved;
+    match done {
+        Moved::Unknown => format!("I don't know {asked} yet."),
+        Moved::Added(name) => format!("Okay, added {} to the {list} list.", name.to_lowercase()),
+        Moved::Moved { name, from } => format!("Okay, moved {} from {from} to {list}.", name.to_lowercase()),
+        Moved::Already(name) => format!("You've already got {} on the {list} list.", name.to_lowercase()),
+    }
+}
+
+/// "Clear the Y list."
+pub fn cleared(list: &str, open: &[String]) -> String {
+    match open.len() {
+        0 => format!("Nothing on the {list} list to clear."),
+        1 => format!("Okay, cleared {} off the {list} list. It's saved in the app as {}.", open[0].to_lowercase(), crate::store::cleared_set(list)),
+        n => format!("Okay, cleared {n} things off the {list} list. They're saved in the app as {}.", crate::store::cleared_set(list)),
     }
 }
 
@@ -152,6 +185,9 @@ intents:
           - "(I'm|I am|we're|we are) (running|getting) low on {{shop_item}}"
           - "(I'm|I am|we're|we are) almost out of {{shop_item}}"
           - "(take|remove) {{shop_item}} (off|from) [the|my] [shopping|grocery] list"
+          - "(take|remove) {{shop_item}} (off|from) [the|my] {{shop_list}} list"
+          - "move {{shop_item}} to [the|my] {{shop_list}} [list]"
+          - "(clear|empty) [out] [the|my] {{shop_list}} list"
           - "what's on [the|my] {{shop_list}} list"
           - "what do (I|we) need [(from|at) {{shop_list}}]"
           - "do (I|we) [still] have [any] {{shop_item}}"
@@ -180,6 +216,12 @@ mod tests {
         assert_eq!(low(Some("Eggs"), "eggs"), "Okay, marked eggs as running low.");
         assert_eq!(bought(Some("Eggs"), "eggs"), "Okay, logged eggs as bought.");
         assert_eq!(read_list("Costco", &[]), "Nothing on the Costco list.");
+        assert_eq!(removed(Some(("Eggs", false)), "eggs", Some("Costco")), "I didn't find eggs on the Costco list.");
+        assert_eq!(removed(Some(("Eggs", true)), "eggs", None), "Okay, took eggs off the list.");
+        let moved_eggs = crate::store::Moved::Moved { name: "Eggs".into(), from: "Fred Meyer".into() };
+        assert_eq!(moved(&moved_eggs, "eggs", "Costco"), "Okay, moved eggs from Fred Meyer to Costco.");
+        assert_eq!(cleared("Costco", &names(&["Eggs", "Milk"])), "Okay, cleared 2 things off the Costco list. They're saved in the app as Cleared from Costco.");
+        assert_eq!(no_store(""), "Which list? Say the store, like clear the Costco list.");
         assert_eq!(check(Some(("Eggs", "STOCKED", None)), "eggs"), "Yes, we have eggs.");
         assert_eq!(check(Some(("Eggs", "OUT", Some("Costco"))), "eggs"), "No, we're out of eggs. Already on the Costco list.");
         assert_eq!(check(Some(("Eggs", "UNKNOWN", None)), "eggs"), "Not sure. Nobody has marked eggs yet.");

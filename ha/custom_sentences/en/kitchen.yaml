@@ -34,6 +34,21 @@ intents:
     data:
       - sentences:
           - "(take|remove) {shop_item} (off|from) [the|my] [shopping|grocery] list"
+      - sentences:
+          - "(take|remove) {shop_item} (off|from) [the|my] {shop_list} list"
+  KitchenMoveItem:
+    data:
+      - sentences:
+          - "move {shop_item} to [the|my] {shop_list} [list]"
+          - "(get|buy) {shop_item} (at|from) [the] {shop_list} instead"
+  KitchenClearList:
+    data:
+      # Only a named store's list; "clear the list" gets asked which one.
+      - sentences:
+          - "(clear|empty) [out] [the|my] {shop_list} list"
+          - "clear everything off [the|my] {shop_list} list"
+      - sentences:
+          - "(clear|empty) [out] [the|my] list"
   KitchenReadList:
     data:
       - sentences:

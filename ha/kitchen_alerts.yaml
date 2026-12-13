@@ -1,0 +1,147 @@
+# Home Assistant package: tells you when a piece of the kitchen voice setup breaks.
+# Install: copy to <HA config>/packages/kitchen_alerts.yaml, add
+#   kitchen_backup_webhook: <random id>
+# to secrets.yaml, and put http://<HA host>:8123/api/webhook/<that id> in
+# ~/kitchen/backups/.ha-webhook on the Kitchen Brain box. Then restart Home Assistant.
+#
+# Checks: Kitchen Brain answers /healthz, Parakeet and Piper accept connections,
+# the puck is online, and last night's database backup reported in.
+# Each problem shows as a notification in Home Assistant. Between 8 am and 9:30 pm
+# the puck also says it out loud; problems still there at 8:30 am get said then.
+# Home Assistant itself being down can't be reported from here.
+# When these services move, change the addresses below.
+
+rest:
+  - resource: http://10.0.0.144:8600/healthz
+    scan_interval: 60
+    timeout: 10
+    binary_sensor:
+      - name: Kitchen Brain
+        unique_id: kitchen_brain_up
+        device_class: connectivity
+        value_template: "{{ value_json.status == 'ok' }}"
+
+command_line:
+  - binary_sensor:
+      name: Parakeet speech
+      unique_id: kitchen_parakeet_up
+      device_class: connectivity
+      scan_interval: 60
+      command: >-
+        python3 -c "import socket; socket.create_connection(('127.0.0.1', 10301), 3)" 2>/dev/null && echo on || echo off
+      payload_on: "on"
+      payload_off: "off"
+  - binary_sensor:
+      name: Piper voice
+      unique_id: kitchen_piper_up
+      device_class: connectivity
+      scan_interval: 60
+      command: >-
+        python3 -c "import socket; socket.create_connection(('127.0.0.1', 10200), 3)" 2>/dev/null && echo on || echo off
+      payload_on: "on"
+      payload_off: "off"
+
+template:
+  # Set by ops/backup-db.sh after every run.
+  - trigger:
+      - trigger: webhook
+        webhook_id: !secret kitchen_backup_webhook
+        allowed_methods: [POST]
+        local_only: true
+    sensor:
+      - name: Kitchen backup
+        unique_id: kitchen_backup_last
+        device_class: timestamp
+        state: "{{ now().isoformat() if trigger.json.ok | default(false) else this.state | default(none) }}"
+        attributes:
+          last_result: "{{ 'ok' if trigger.json.ok | default(false) else 'failed' }}"
+          detail: "{{ trigger.json.detail | default('') }}"
+          reported: "{{ now().isoformat() }}"
+
+script:
+  kitchen_alert:
+    alias: Kitchen alert
+    description: Show a kitchen problem in Home Assistant, and say it on the puck in the daytime.
+    fields:
+      message: { description: What to say }
+      speak: { description: Say it on the puck if it is daytime }
+    sequence:
+      - action: persistent_notification.create
+        data:
+          notification_id: kitchen_alert
+          title: Kitchen voice
+          message: "{{ message }}"
+      - if:
+          - condition: template
+            value_template: "{{ speak | default(true) }}"
+          - condition: time
+            after: "08:00:00"
+            before: "21:30:00"
+          - condition: state
+            entity_id: assist_satellite.home_assistant_voice_0992d5_assist_satellite
+            state: idle
+        then:
+          - action: assist_satellite.announce
+            target:
+              entity_id: assist_satellite.home_assistant_voice_0992d5_assist_satellite
+            data:
+              message: "{{ message }}"
+              preannounce: true
+            continue_on_error: true
+
+automation:
+  - id: kitchen_alerts
+    alias: Kitchen alerts
+    description: Something in the kitchen voice setup broke, or got fixed.
+    mode: queued
+    variables:
+      problems: >-
+        {%- set p = [] -%}
+        {%- if not is_state('binary_sensor.kitchen_brain', 'on') -%}{%- set p = p + ['the kitchen list app is down'] -%}{%- endif -%}
+        {%- if not is_state('binary_sensor.parakeet_speech', 'on') -%}{%- set p = p + ['speech recognition is down'] -%}{%- endif -%}
+        {%- if not is_state('binary_sensor.piper_voice', 'on') -%}{%- set p = p + ['the voice is down'] -%}{%- endif -%}
+        {%- if is_state('assist_satellite.home_assistant_voice_0992d5_assist_satellite', 'unavailable') -%}{%- set p = p + ['the kitchen puck is offline'] -%}{%- endif -%}
+        {%- set b = states('sensor.kitchen_backup') -%}
+        {%- if state_attr('sensor.kitchen_backup', 'last_result') == 'failed' -%}{%- set p = p + [state_attr('sensor.kitchen_backup', 'detail') | default('the kitchen backup failed', true) | lower | replace('.', '')] -%}
+        {%- elif b in ['unknown', 'unavailable'] or (now() - as_datetime(b)).total_seconds() > 26 * 3600 -%}{%- set p = p + ['there was no kitchen backup last night'] -%}{%- endif -%}
+        {{- p -}}
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.kitchen_brain
+        to: ["off", "unavailable"]
+        for: "00:05:00"
+      - trigger: state
+        entity_id: [binary_sensor.parakeet_speech, binary_sensor.piper_voice]
+        to: ["off", "unavailable"]
+        for: "00:03:00"
+      - trigger: state
+        entity_id: assist_satellite.home_assistant_voice_0992d5_assist_satellite
+        to: unavailable
+        for: "00:10:00"
+      - trigger: state
+        entity_id: sensor.kitchen_backup
+        attribute: reported
+      - trigger: time
+        at: "08:30:00"
+        id: morning
+      - trigger: state
+        entity_id: [binary_sensor.kitchen_brain, binary_sensor.parakeet_speech, binary_sensor.piper_voice]
+        to: "on"
+        id: fixed
+      - trigger: state
+        entity_id: assist_satellite.home_assistant_voice_0992d5_assist_satellite
+        from: unavailable
+        id: fixed
+    actions:
+      - choose:
+          - conditions: "{{ problems | count == 0 }}"
+            sequence:
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: kitchen_alert
+          # A recovery while something else is still broken says nothing new.
+          - conditions: "{{ trigger.id != 'fixed' }}"
+            sequence:
+              - action: script.kitchen_alert
+                data:
+                  message: "Heads up: {{ problems | join(', and ') }}."

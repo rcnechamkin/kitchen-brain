@@ -866,3 +866,34 @@ async fn voice_answers_stock_questions_without_changing_anything(pool: PgPool) {
     call(&app, "POST", "/api/v1/voice/check", Some(json!({ "item": "rice" }))).await;
     assert_eq!(kinds(&app, "Rice").await, before);
 }
+
+#[sqlx::test]
+async fn voice_moves_removes_from_one_list_and_clears_a_list(pool: PgPool) {
+    let app = app(pool);
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk", "list": "fred meyer" }))).await;
+    let (_, moved) = call(&app, "POST", "/api/v1/voice/move", Some(json!({ "item": "milk", "list": "costco" }))).await;
+    assert_eq!(moved["speech"], "Okay, moved milk from Fred Meyer to Costco.");
+    let (_, again) = call(&app, "POST", "/api/v1/voice/move", Some(json!({ "item": "milk", "list": "costco" }))).await;
+    assert_eq!(again["speech"], "You've already got milk on the Costco list.");
+    let (_, fm) = call(&app, "POST", "/api/v1/voice/list", Some(json!({ "list": "fred meyer" }))).await;
+    assert!(!fm["items"].as_array().unwrap().iter().any(|n| n == "Milk"), "{fm}");
+    let (_, nowhere) = call(&app, "POST", "/api/v1/voice/move", Some(json!({ "item": "milk", "list": "narnia" }))).await;
+    assert_eq!(nowhere["speech"], "I don't know a list called narnia.");
+
+    let (_, not_there) = call(&app, "POST", "/api/v1/voice/remove", Some(json!({ "item": "milk", "list": "fred meyer" }))).await;
+    assert_eq!(not_there["speech"], "I didn't find milk on the Fred Meyer list.");
+    let (_, off) = call(&app, "POST", "/api/v1/voice/remove", Some(json!({ "item": "milk", "list": "costco" }))).await;
+    assert_eq!(off["speech"], "Okay, took milk off the Costco list.");
+
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs", "list": "costco" }))).await;
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "bread", "list": "costco" }))).await;
+    let (_, unnamed) = call(&app, "POST", "/api/v1/voice/clear", Some(json!({}))).await;
+    assert_eq!(unnamed["speech"], "Which list? Say the store, like clear the Costco list.");
+    let (_, cleared) = call(&app, "POST", "/api/v1/voice/clear", Some(json!({ "list": "costco" }))).await;
+    assert_eq!(cleared["speech"], "Okay, cleared 2 things off the Costco list. They're saved in the app as Cleared from Costco.");
+    let (_, costco) = call(&app, "POST", "/api/v1/voice/list", Some(json!({ "list": "costco" }))).await;
+    assert_eq!(costco["items"], json!([]));
+    let (_, sets) = call(&app, "GET", "/api/v1/sets", None).await;
+    let saved = sets.as_array().unwrap().iter().find(|s| s["name"] == "Cleared from Costco").expect("set saved");
+    assert_eq!(saved["items"], json!(["Bread", "Eggs"]));
+}

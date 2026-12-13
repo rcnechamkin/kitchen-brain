@@ -84,6 +84,7 @@ intent_script:
         data:
           op: "remove"
           item: "{{ shop_item | default('') }}"
+          list: "{{ shop_list | default('') }}"
         response_variable: kb
         continue_on_error: true
       - stop: ""
@@ -125,6 +126,35 @@ intent_script:
       - action: rest_command.kitchen_voice
         data:
           op: "running-low"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech
+
+  KitchenMoveItem:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "move"
+          item: "{{ shop_item | default('') }}"
+          list: "{{ shop_list | default('') }}"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech
+
+  KitchenClearList:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "clear"
+          list: "{{ shop_list | default('') }}"
         response_variable: kb
         continue_on_error: true
       - stop: ""

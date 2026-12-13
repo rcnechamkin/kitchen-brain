@@ -1334,14 +1334,15 @@ pub async fn low_and_out(db: &PgPool) -> AppResult<(Vec<String>, Vec<String>)> {
     Ok((pick("LOW"), pick("OUT")))
 }
 
-/// Voice "take X off the list". Returns (name, whether anything was removed).
-pub async fn remove_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(String, bool)>> {
+/// Voice "take X off the list" (or off one list). Returns (name, whether anything was removed).
+pub async fn remove_by_name(db: &PgPool, raw: &str, list_id: Option<Uuid>) -> AppResult<Option<(String, bool)>> {
     let mut tx = db.begin().await?;
     let Some((id, name, _)) = find_heard(&mut tx, raw).await? else {
         return Ok(None);
     };
-    let removed = sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked")
+    let removed = sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked AND ($2::uuid IS NULL OR list_id = $2)")
         .bind(id)
+        .bind(list_id)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -1350,6 +1351,88 @@ pub async fn remove_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(String,
     }
     tx.commit().await?;
     Ok(Some((name, removed > 0)))
+}
+
+/// What voice "move X to the Y list" did.
+#[derive(Debug, PartialEq)]
+pub enum Moved {
+    /// Not in the catalog.
+    Unknown,
+    /// Was on no list, so it was put on this one.
+    Added(String),
+    /// Moved from the named list.
+    Moved { name: String, from: String },
+    /// Already there (any other open lines for it were dropped).
+    Already(String),
+}
+
+/// Voice "move X to the Y list": the item ends up waiting on that list only.
+pub async fn move_by_name(db: &PgPool, raw: &str, to: &ListSummary, who: &str) -> AppResult<Moved> {
+    let mut tx = db.begin().await?;
+    let Some((id, name, _)) = find_heard(&mut tx, raw).await? else {
+        return Ok(Moved::Unknown);
+    };
+    let open: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT e.id, e.list_id, l.name FROM list_entries e JOIN lists l ON l.id = e.list_id
+         WHERE e.item_id = $1 AND NOT e.checked ORDER BY l.position, l.name",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let done = if open.iter().any(|(_, list, _)| *list == to.id) {
+        Moved::Already(name)
+    } else if let Some((entry, _, from)) = open.first() {
+        // A checked line already on the target list would block the move: drop it first.
+        sqlx::query("DELETE FROM list_entries WHERE list_id = $1 AND item_id = $2 AND checked")
+            .bind(to.id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE list_entries SET list_id = $2 WHERE id = $1").bind(entry).bind(to.id).execute(&mut *tx).await?;
+        Moved::Moved { name, from: from.clone() }
+    } else {
+        put_on_list(&mut tx, to.id, id, Source::Voice, who, None).await?;
+        Moved::Added(name)
+    };
+    sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked AND list_id <> $2")
+        .bind(id)
+        .bind(to.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(done)
+}
+
+/// Voice "clear the Y list": every line comes off it. Returns the names that were
+/// still waiting (not checked), A-Z, which are also saved as the set
+/// "Cleared from Y" so they can be put back from the app.
+pub async fn clear_list(db: &PgPool, list: &ListSummary, who: &str) -> AppResult<Vec<String>> {
+    let mut tx = db.begin().await?;
+    let gone: Vec<(Uuid, bool, String)> = sqlx::query_as(
+        "DELETE FROM list_entries e USING items i WHERE e.list_id = $1 AND i.id = e.item_id
+         RETURNING e.item_id, e.checked, i.name",
+    )
+    .bind(list.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut open = Vec::new();
+    for (item_id, checked, name) in gone {
+        if !checked {
+            after_unlisted(&mut tx, item_id, who).await?;
+            open.push(name);
+        }
+    }
+    tx.commit().await?;
+    open.sort_by_key(|n| n.to_lowercase());
+    if !open.is_empty() {
+        save_set(db, &cleared_set(&list.name), &open).await?;
+    }
+    Ok(open)
+}
+
+/// The set a cleared list is saved as.
+pub fn cleared_set(list: &str) -> String {
+    format!("Cleared from {list}").chars().take(60).collect()
 }
 
 /// Buying frequency and run-out numbers for every item that has any history.

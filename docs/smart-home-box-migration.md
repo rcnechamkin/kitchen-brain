@@ -33,42 +33,45 @@ These do **not** move:
 | Alexa Devices, TP-Link, Govee local | LAN access. HA uses host networking, so they work as before. TP-Link still needs its password re-entered (it already does today). |
 | Matter | Not loaded today (no Matter server). Same after the move. |
 | Kitchen voice (`packages/kitchen.yaml`) | Reaches Kitchen Brain at `http://10.0.0.144:8600`, unchanged. |
+| Kitchen alerts (`packages/kitchen_alerts.yaml`) | Same addresses as above. NetBox's backup report URL moves; `move-ha.sh go` updates it. |
 | Backups | The daily 04:45 HA backup goes to `config/backups`, so it moves with config. |
 
 ## Before the day
 
-1. Install Ubuntu Server 24.04 LTS on the 800 G3 with user `cody`, plus Docker
-   Engine and the compose plugin. Put Docker's data root on the internal SSD
-   (the default). Avrana's stalls came from Docker living on the busy media drive.
-2. Give the box a fixed address with a DHCP reservation on the router, and a
-   hostname such as `smarthome`.
-3. SSH keys: add the Windows PC, NetBox and Avrana keys to `~/.ssh/authorized_keys`,
-   and give the box its own key, trusted by Avrana and NetBox. Add `Host smarthome` entries.
-4. Pre-pull the images so the move day does no slow downloads:
-   `docker pull ghcr.io/home-assistant/home-assistant@sha256:<digest from compose>`
-   and the same for `rhasspy/wyoming-piper@sha256:...`.
+1. Install Ubuntu Server 24.04 LTS on the 800 G3 with user `cody`.
+2. Copy `ops/smarthome/prepare-box.sh` to the box and run
+   `sudo sh prepare-box.sh smarthome`. It installs Docker, rotates logs, sets the
+   time zone and turns on security updates, then lists what is left by hand:
+   - a DHCP reservation on the router;
+   - BIOS "After Power Loss = Power On";
+   - Avrana's SSH key in `~/.ssh/authorized_keys`.
+3. On Avrana, add a `Host smarthome` entry to `~/.ssh/config` and copy
+   `ops/smarthome/move-ha.sh` to `~`. Then run:
+
+       sh move-ha.sh smarthome check
+       sh move-ha.sh smarthome prep
+
+   `prep` copies the voice models (~700 MB), pulls the pinned images and builds
+   Parakeet on the box. It starts nothing there and stops nothing on Avrana.
 
 ## Move day
 
 On Avrana:
 
-    cd ~/avrana/services/home-assistant
-    # fresh backup through HA (Settings > System > Backups > Back up now), then:
-    docker compose stop home-assistant wyoming-piper parakeet
-    tar czf ~/ha-move-$(date +%Y%m%d).tgz \
-        docker-compose.yml .env config parakeet parakeet-data piper-data wake-report.py
-    scp ~/ha-move-*.tgz smarthome:
+    sh move-ha.sh smarthome go
 
-On the new box:
+It does the following, in order:
+1. Takes a Home Assistant backup.
+2. Stops HA, Piper and Parakeet on Avrana. Voice downtime starts here.
+3. Copies `config`, `.env`, the compose file and the wake log. A helper
+   container reads the root-owned HA files, so no sudo is needed.
+4. Drops the retired speech-to-phrase profile.
+5. Starts the three services on the box.
+6. Waits for HA and the puck to come up.
+7. Points NetBox's nightly backup report at the new address
+   (`~/kitchen/backups/.ha-webhook`).
 
-    mkdir -p ~/smart-home && cd ~/smart-home && tar xzf ~/ha-move-*.tgz
-    # remove the speech-to-phrase service from docker-compose.yml (retired)
-    docker compose build parakeet      # needs `network: host` if BuildKit DNS fails
-    docker compose up -d
-    docker compose ps                  # all healthy within ~2 min
-
-`parakeet-data` carries the model, so Parakeet starts without downloading
-anything.
+If any step fails before the box is running, it restarts Avrana's copy.
 
 ## Check it works
 
@@ -79,15 +82,18 @@ anything.
 5. Say "Hey Jimmy, what's on the Costco list?"
 6. Check that the bookshelf lights and the Library Lamp respond.
 7. The next morning, check that a 04:45 backup appears under Settings > System > Backups.
+8. Settings > Entities: `binary_sensor.kitchen_brain`, `parakeet_speech` and
+   `piper_voice` are on, and `sensor.kitchen_backup` updates after 7:30 pm.
 
 Phones: the HA app and bookmarks point at Avrana's address. Change them to the
 new box, by editing the server URL in the HA app.
 
 ## Rollback
 
-On the new box `docker compose stop`, then on Avrana
-`cd ~/avrana/services/home-assistant && docker compose start home-assistant wyoming-piper parakeet`.
-The puck reconnects to whichever HA is running.
+On Avrana: `sh move-ha.sh smarthome rollback`. It stops the box's copy, starts
+Avrana's and points the backup report back at Avrana. The puck reconnects to
+whichever HA is running. Anything changed in HA on the box after the move stays
+on the box.
 
 ## After a week of it working
 

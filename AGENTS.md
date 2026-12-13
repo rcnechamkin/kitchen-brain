@@ -93,14 +93,32 @@ consumption, scans barcodes or types quantities.
   it would drop Hey Jimmy; rebuild from `puck.yaml` instead.
 - Voice questions change nothing: "do we have X?" (`/voice/check`) and
   "what's running low?" (`/voice/running-low`).
+- "Move X to the Y list" (`/voice/move`) and "clear the Y list" (`/voice/clear`)
+  need a store Kitchen Brain knows; clearing never falls back to the main list.
+  A cleared list's open items are saved as the set "Cleared from Y", so they
+  can be put back from the app. "Take X off the Y list" removes it from that list only.
+- Never test write commands (add, remove, move, clear, have, low, bought)
+  through the live Home Assistant or Kitchen Brain: they change the
+  household's real lists. Use the integration tests.
 - Parakeet writes one line per request to `parakeet-data/heard.jsonl` on
   Avrana (90 days). The puck only streams audio after its wake word, so it is
   also the wake log: `python3 wake-report.py parakeet-data/heard.jsonl` lists
   likely false wakes, to tune Hey Jimmy's cutoff.
 - Database backups: `ops/backup-db.sh`, nightly from cron on NetBox at 03:30
   UTC, to `~/kitchen/backups` and a copy in Avrana's `~/backups/kitchen-brain`,
-  30 days each. Restoring is tested.
-- Moving HA to its own box: `docs/smart-home-box-migration.md`.
+  30 days each. Restoring is tested. Each run reports to Home Assistant through
+  a webhook whose URL is in NetBox's `~/kitchen/backups/.ha-webhook` (not in git).
+- Alerts: `ha/kitchen_alerts.yaml` (HA package) watches:
+  - Kitchen Brain's `/healthz`;
+  - Parakeet and Piper;
+  - the puck;
+  - the nightly backup report.
+
+  A problem shows as an HA notification. From 8 am to 9:30 pm the puck also
+  says it out loud. Problems still there get repeated at 8:30 am.
+- Moving HA to its own box: `docs/smart-home-box-migration.md`, with
+  `ops/smarthome/prepare-box.sh` (on the new box) and `ops/smarthome/move-ha.sh`
+  (on Avrana: check, prep, go, rollback).
 - Avrana and NetBox (user cody) have each other's SSH keys: `ssh avrana`
   from NetBox, `ssh netbox` from Avrana.
 - One row per real thing in `items`; lists and the pantry both point at it.

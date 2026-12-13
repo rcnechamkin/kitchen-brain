@@ -116,6 +116,8 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/voice/list", post(voice_list))
         .route("/api/v1/voice/check", post(voice_check))
         .route("/api/v1/voice/running-low", post(voice_running_low))
+        .route("/api/v1/voice/move", post(voice_move))
+        .route("/api/v1/voice/clear", post(voice_clear))
         .route("/api/v1/voice/sentences.yaml", get(voice_sentences))
         .route("/api/v1/aisles", get(aisles).post(create_aisle))
         .route("/api/v1/aisles/{id}", patch(update_aisle).delete(delete_aisle))
@@ -247,13 +249,36 @@ async fn voice_bought(State(app): State<App>, headers: HeaderMap, Json(body): Js
     Ok(Json(json!({ "found": name.is_some(), "speech": voice::bought(name.as_deref(), asked) })))
 }
 
-/// Voice: "take X off the list".
+/// Voice: "take X off the list", or off one store's list.
 async fn voice_remove(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
     let asked = clean(&body.item)?;
-    let found = store::remove_by_name(&app.db, asked).await?;
-    let speech = voice::removed(found.as_ref().map(|(name, removed)| (name.as_str(), *removed)), asked);
+    let named = named_list(&app, body.list.as_deref()).await?;
+    let found = store::remove_by_name(&app.db, asked, named.as_ref().map(|l| l.id)).await?;
+    let speech = voice::removed(found.as_ref().map(|(name, removed)| (name.as_str(), *removed)), asked, named.as_ref().map(|l| l.name.as_str()));
     Ok(Json(json!({ "removed": found.is_some_and(|(_, removed)| removed), "speech": speech })))
+}
+
+/// Voice: "move X to the Y list". The store has to be one Kitchen Brain knows.
+async fn voice_move(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let asked = clean(&body.item)?;
+    let Some(to) = named_list(&app, body.list.as_deref()).await? else {
+        return Ok(Json(json!({ "moved": false, "speech": voice::no_store(body.list.as_deref().unwrap_or("")) })));
+    };
+    let done = store::move_by_name(&app.db, asked, &to, &who(&headers)).await?;
+    Ok(Json(json!({ "moved": done != store::Moved::Unknown, "speech": voice::moved(&done, asked, &to.name) })))
+}
+
+/// Voice: "clear the Y list". Only a named store's list; what was waiting is saved as a set.
+async fn voice_clear(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let Some(list) = named_list(&app, body.list.as_deref()).await? else {
+        return Ok(Json(json!({ "cleared": [], "speech": voice::no_store(body.list.as_deref().unwrap_or("")) })));
+    };
+    let open = store::clear_list(&app.db, &list, &who(&headers)).await?;
+    let speech = voice::cleared(&list.name, &open);
+    Ok(Json(json!({ "cleared": open, "speech": speech })))
 }
 
 /// Voice: "what's on the list".
