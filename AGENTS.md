@@ -76,7 +76,13 @@ consumption, scans barcodes or types quantities.
   file is generated at GET /api/v1/voice/sentences.yaml; a cron job on the Home
   Assistant host fetches it every 15 minutes and retrains when it changes.
   New voice sentences must be added in both `src/voice.rs` and
-  `ha/custom_sentences/en/kitchen.yaml`.
+  `ha/custom_sentences/en/kitchen.yaml`. Store names are not in either by
+  hand: the phrase file lists the stores from the database (plus "Fred
+  Meyers"-style plurals and shopping/grocery), HA's sentences take any words
+  as `{shop_list}`, and `named_list` in `lib.rs` matches them loosely; an
+  unknown or generic name goes where it would with no store named.
+- Avrana and NetBox (user cody) have each other's SSH keys: `ssh avrana`
+  from NetBox, `ssh netbox` from Avrana.
 - One row per real thing in `items`; lists and the pantry both point at it.
 - Schema changes are new numbered files in `migrations/`. Never edit an applied one.
 - Use runtime `sqlx::query*` functions, not the compile-time `query!` macros,

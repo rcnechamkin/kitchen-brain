@@ -150,8 +150,10 @@ async fn plurals_match_and_unknown_items_are_created(pool: PgPool) {
 #[sqlx::test]
 async fn bad_requests_are_rejected(pool: PgPool) {
     let app = app(pool);
-    let (status, _) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk", "list": "Nope" }))).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A store nobody has: misheard, so it goes where it would with no store named.
+    let (status, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk", "list": "Nope" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(added["list"], "Fred Meyer");
     let (status, _) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "   " }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let missing = "00000000-0000-0000-0000-000000000000";
@@ -815,4 +817,17 @@ async fn things_have_categories_from_their_aisle_or_their_own(pool: PgPool) {
     assert_eq!(staple(&stock, "Laundry Detergent")["category"], "Other");
     let (status, _) = call(&app, "DELETE", &format!("/api/v1/categories/{}", cat("Other")), None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test]
+async fn spoken_store_names_are_matched_loosely(pool: PgPool) {
+    let app = app(pool);
+    let to = |list: &str| json!({ "item": "paper towels", "list": list });
+    for (said, store) in [("the target", "Target"), ("Fred Meyers", "Fred Meyer"), ("natural grocers", "Natural Grocers"), ("costcos", "Costco"), ("shopping", "Fred Meyer")] {
+        let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(to(said))).await;
+        assert_eq!(added["list"], store, "{said}");
+        call(&app, "POST", "/api/v1/voice/remove", Some(json!({ "item": "paper towels" }))).await;
+    }
+    let (_, read) = call(&app, "POST", "/api/v1/voice/list", Some(json!({ "list": "natural grocers" }))).await;
+    assert_eq!(read["speech"], "Nothing on the Natural Grocers list.");
 }

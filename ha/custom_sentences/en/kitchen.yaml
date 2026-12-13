@@ -1,18 +1,18 @@
 # Copy to <HA config>/custom_sentences/en/kitchen.yaml
-# With no list named, an item goes to its usual store, else the default list.
+# With no store named (or "shopping"/"grocery"), an item goes to its usual store,
+# else the main store. Store names are free text: Kitchen Brain matches them to
+# its stores, so a store added in the app works by voice with no change here
+# (the speech recognizer learns its name from the generated phrase file).
 language: "en"
 intents:
   KitchenAddItem:
     data:
       - sentences:
-          - "add {shop_item} to [the|my] costco list"
-        slots:
-          shop_list: "Costco"
+          - "add {shop_item} to [the|my] {shop_list} list"
       - sentences:
           - "(I'm|I am|we're|we are) [all] out of {shop_item}"
           - "(I|we) ran out of {shop_item}"
           - "(I|we) need [more] {shop_item}"
-          - "add {shop_item} to [the|my] (shopping|grocery) list"
   KitchenHaveItem:
     data:
       - sentences:
@@ -33,13 +33,12 @@ intents:
   KitchenReadList:
     data:
       - sentences:
-          - "what's on [the|my] costco list"
-          - "what do (I|we) need (from|at) costco"
-        slots:
-          shop_list: "Costco"
+          - "what's on [the|my] {shop_list} list"
+          - "what do (I|we) need (from|at) {shop_list}"
       - sentences:
-          - "what's on [the|my] (shopping|grocery) list"
           - "what do (I|we) need"
 lists:
   shop_item:
+    wildcard: true
+  shop_list:
     wildcard: true

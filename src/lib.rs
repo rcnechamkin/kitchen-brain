@@ -178,10 +178,24 @@ fn authorize(app: &App, headers: &HeaderMap) -> AppResult<()> {
     }
 }
 
-/// The list a voice command named, if it named one.
+/// The list a voice command named, if it named one. Spoken names are loose
+/// ("the Fred Meyers list", "Natural Grocer's"); "shopping" or a name that
+/// matches no store means no store in particular.
 async fn named_list(app: &App, name: Option<&str>) -> AppResult<Option<store::ListSummary>> {
-    match name.map(str::trim).filter(|n| !n.is_empty()) {
-        Some(name) => Ok(Some(store::list_by_name(&app.db, name).await?)),
+    let key = |s: &str| -> String {
+        let plain: String = names::spoken(s).chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').collect();
+        let words: Vec<&str> = plain.split_whitespace().filter(|w| !matches!(*w, "the" | "my" | "list" | "store")).collect();
+        words.join(" ")
+    };
+    let asked = key(name.unwrap_or(""));
+    if asked.is_empty() || voice::ANY_LIST.contains(&asked.as_str()) {
+        return Ok(None);
+    }
+    let lists = store::lists(&app.db).await?;
+    let bare = |s: &str| s.trim_end_matches('s').to_string();
+    let found = lists.iter().position(|l| key(&l.name) == asked).or_else(|| lists.iter().position(|l| bare(&key(&l.name)) == bare(&asked)));
+    match found {
+        Some(at) => Ok(lists.into_iter().nth(at)),
         None => Ok(None),
     }
 }
@@ -251,7 +265,8 @@ async fn voice_list(State(app): State<App>, headers: HeaderMap, Json(body): Json
 /// Phrase file for the speech recognizer, rebuilt from the current catalog.
 async fn voice_sentences(State(app): State<App>) -> AppResult<impl IntoResponse> {
     let names = store::item_names(&app.db).await?;
-    Ok(([(header::CONTENT_TYPE, "text/yaml; charset=utf-8")], voice::sentences_yaml(&names)))
+    let stores: Vec<String> = store::lists(&app.db).await?.into_iter().map(|l| l.name).collect();
+    Ok(([(header::CONTENT_TYPE, "text/yaml; charset=utf-8")], voice::sentences_yaml(&names, &stores)))
 }
 
 async fn lists(State(app): State<App>) -> AppResult<Json<Vec<store::ListSummary>>> {
