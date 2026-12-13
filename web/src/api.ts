@@ -1,5 +1,5 @@
 import { state } from "./state";
-import type { Added, Aisle, Entry, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, Rhythm, Shopper, Staple, StockChange } from "./types";
+import type { Added, Aisle, Category, Entry, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, Rhythm, Shopper, Staple, StockChange } from "./types";
 
 export class HttpError extends Error {
   constructor(
@@ -26,7 +26,14 @@ export const api = {
   list: (id: string) => call<{ id: string; name: string; items: Entry[] }>("GET", `/lists/${id}`),
   aisles: () => call<Aisle[]>("GET", "/aisles"),
   createAisle: (name: string, position?: number, items?: string[]) => call<Aisle>("POST", "/aisles", { name, position, items }),
-  updateAisle: (id: string, change: { name?: string; shift?: number }) => call<Aisle>("PATCH", `/aisles/${id}`, change),
+  updateAisle: (id: string, change: { name?: string; shift?: number; categoryId?: string | null }) => call<Aisle>("PATCH", `/aisles/${id}`, change),
+  categories: () => call<Category[]>("GET", "/categories"),
+  createCategory: (name: string, position?: number, items?: string[]) => call<Category>("POST", "/categories", { name, position, items }),
+  updateCategory: (id: string, change: { name?: string; shift?: number }) => call<Category>("PATCH", `/categories/${id}`, change),
+  deleteCategory: (id: string) => call<unknown>("DELETE", `/categories/${id}`),
+  createStore: (name: string, position?: number) => call<ListSummary>("POST", "/lists", { name, position }),
+  updateStore: (id: string, change: { name?: string; shift?: number; main?: boolean }) => call<ListSummary>("PATCH", `/lists/${id}`, change),
+  deleteStore: (id: string) => call<{ name: string; position: number; movedTo: string; moved: number }>("DELETE", `/lists/${id}`),
   deleteAisle: (id: string) => call<unknown>("DELETE", `/aisles/${id}`),
   add: (listId: string, item: string, quantity?: number) => call<Added>("POST", `/lists/${listId}/items`, { item, quantity }),
   check: (entryId: string, checked: boolean) => call<unknown>("PATCH", `/entries/${entryId}`, { checked }),

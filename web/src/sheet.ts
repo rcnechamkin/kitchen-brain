@@ -1,13 +1,15 @@
 // The bottom sheet: one list line and the item itself, the pre-shop review,
 // and the Kitchen sheet (rhythm, sets, this phone, a copy of everything).
 import {
-  addTo, bought, current, deleteAisle, deleteSet, editEntry, editItem, haveIt, moveEntry, newAisle, removeEntry, renameAisle, saveSet, setMe,
-  shiftAisle, snooze,
+  addTo, bought, current, currentCategory, currentStore, deleteAisle, deleteCategory, deleteSet, deleteStore, editEntry, editItem, haveIt, mainStore,
+  makeMain, moveEntry, newAisle, newCategory, newStore, removeEntry, renameAisle, renameCategory, renameStore, saveSet, setAisleCategory, setMe,
+  setSetting, shiftAisle, shiftCategory, shiftStore, snooze, sortPantry, toggleStoreShown,
 } from "./actions";
 import { button, el } from "./dom";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
-import { isTemp, state } from "./state";
-import type { Aisle, Entry, ItemPatch, ItemStats, Staple } from "./types";
+import { DEFAULTS, isTemp, state } from "./state";
+import { sync } from "./sync";
+import type { Aisle, Category, Entry, ItemPatch, ItemStats, ListSummary, PantrySort, Settings, Staple } from "./types";
 
 const dialog = el("dialog", { id: "sheet" });
 document.body.append(dialog);
@@ -71,6 +73,7 @@ interface ItemFacts {
   name: string;
   aisle: string;
   aislePos: number;
+  categoryId?: string | null;
   staple: boolean;
   usualListId: string | null;
   usualQuantity: number;
@@ -118,19 +121,29 @@ export function openAislePicker(item: { itemId: string; name: string; aisle: str
 const inAisle = (aisle: Aisle): number => state.pantry.filter((s) => s.aisle === aisle.name).length;
 
 /** Every aisle in store order; tap one to rename, move or delete it. */
-export function openAisles(): void {
+export function openAisles(back?: () => void): void {
+  aislesBack = back;
   const rows = state.aisles.map((a) => {
     const n = inAisle(a);
     return el("li", {}, button("choice", () => openAisle(a), a.name, `${a.name}, ${n} in the Pantry`), el("span", { className: "n" }, n ? String(n) : ""));
   });
-  open("Aisles", el("p", { className: "count" }, "In the order you walk the store"), el("ul", { className: "choices" }, ...rows), newAisleForm(() => openAisles()));
+  open(
+    "Aisles",
+    el("p", { className: "count" }, "In the order you walk the store"),
+    el("ul", { className: "choices" }, ...rows),
+    newAisleForm(() => openAisles(back)),
+    ...(back ? [button("link back", back, "Settings")] : []),
+  );
 }
+/** Where "All aisles" ends up going back to from there. */
+let aislesBack: (() => void) | undefined;
+const allAisles = (): void => openAisles(aislesBack);
 
 function openAisle(stale: Aisle): void {
   const aisle = current(stale);
-  if (!aisle) return openAisles();
-  const other = aisle.name === "Other";
-  const name = el("input", { type: "text", value: aisle.name, maxLength: 40, enterKeyHint: "done", disabled: other });
+  if (!aisle) return allAisles();
+  const fixed = aisle.name === "Other";
+  const name = el("input", { type: "text", value: aisle.name, maxLength: 40, enterKeyHint: "done", disabled: fixed });
   name.onchange = () => {
     const ok = renameAisle(aisle, name.value);
     const now = current({ ...aisle, name: ok ? name.value.trim().replace(/\s+/g, " ") : aisle.name });
@@ -142,19 +155,26 @@ function openAisle(stale: Aisle): void {
   const at = state.aisles.indexOf(aisle);
   const n = inAisle(aisle);
   const step = (by: -1 | 1) => () => (shiftAisle(stale, by), openAisle(stale));
+  const other = state.categories.find((c) => c.name === "Other");
+  const category = select(
+    state.categories.map((c): [string, string] => [c.id, c.name]),
+    aisle.categoryId ?? other?.id ?? "",
+    (id) => setAisleCategory(stale, id === other?.id ? null : id),
+  );
   open(
     aisle.name,
     field("Name", name),
+    ...(state.categories.length ? [field("Category", category)] : []),
     el("p", { className: "count" }, `${at + 1} of ${state.aisles.length} in the store walk`),
     Object.assign(button("wide", step(-1), "Earlier in the store"), { disabled: at === 0 }),
     Object.assign(button("wide", step(1), "Later in the store"), { disabled: at === state.aisles.length - 1 }),
-    ...(other
+    ...(fixed
       ? []
       : [
-          button("wide danger", () => (deleteAisle(stale), openAisles()), "Delete aisle"),
+          button("wide danger", () => (deleteAisle(stale), allAisles()), "Delete aisle"),
           el("p", { className: "count" }, n ? `${n === 1 ? "Its one thing goes" : `Its ${n} things go`} to Other.` : "Nothing in it."),
         ]),
-    button("link back", openAisles, "All aisles"),
+    button("link back", allAisles, "All aisles"),
   );
 }
 
@@ -171,6 +191,8 @@ function itemFields(item: ItemFacts, reopen: () => void = close): HTMLElement[] 
     dialog.querySelector("h3")!.textContent = next;
   };
   const aisle = el("div", { className: "field" }, el("span", {}, "Aisle"), button("link", () => openAislePicker(item, reopen), item.aisle, `Aisle: ${item.aisle}. Change`));
+  const kind = categoryOf(item);
+  const category = el("div", { className: "field" }, el("span", {}, "Category"), button("link", () => openCategoryPicker(item, reopen), kind, `Category: ${kind}. Change`));
   const store = select(
     [["", "Any store"], ...state.lists.map((l): [string, string] => [l.id, l.name])],
     item.usualListId ?? "",
@@ -183,6 +205,7 @@ function itemFields(item: ItemFacts, reopen: () => void = close): HTMLElement[] 
   return [
     field("Name", name),
     aisle,
+    ...(state.categories.length ? [category] : []),
     field("Usually from", store),
     el("div", { className: "field" }, el("span", {}, "Usually get"), usual),
     field("Keep in Pantry", keep),
@@ -223,6 +246,228 @@ export function openEntrySheet(entry: Entry): void {
     closing("Remove from list", () => removeEntry(entry), "danger"),
   );
 }
+
+/** The category an item shows under: its own, else its aisle's, else Other. */
+function categoryOf(item: { itemId: string; aisle: string; categoryId?: string | null }): string {
+  const own = item.categoryId ?? state.pantry.find((s) => s.id === item.itemId)?.categoryId;
+  const id = own ?? state.aisles.find((a) => a.name === item.aisle)?.categoryId;
+  return state.categories.find((c) => c.id === id)?.name ?? "Other";
+}
+
+/** Pick an item's category, or let it follow its aisle again. */
+export function openCategoryPicker(item: ItemFacts, back: () => void = close): void {
+  const own = item.categoryId ?? state.pantry.find((s) => s.id === item.itemId)?.categoryId ?? null;
+  const aisle = state.aisles.find((a) => a.name === item.aisle);
+  const fromAisle = state.categories.find((c) => c.id === aisle?.categoryId)?.name ?? "Other";
+  const pick = (id: string | null): void => {
+    if (id !== own) editItem(item.itemId, item, { categoryId: id });
+    item.categoryId = id;
+    back();
+  };
+  const rows = [
+    el("li", {}, Object.assign(button("choice", () => pick(null), `Same as ${item.aisle} (${fromAisle})`), { ariaPressed: String(own === null) })),
+    ...state.categories.map((c) => el("li", {}, Object.assign(button("choice", () => pick(c.id), c.name), { ariaPressed: String(c.id === own) }))),
+  ];
+  const form = newNameForm("New category", (name) => {
+    const made = newCategory(name);
+    if (made) pick(made.id);
+  });
+  open(`Category for ${item.name}`, el("ul", { className: "choices" }, ...rows), form);
+}
+
+const inCategory = (c: Category): number => state.pantry.filter((s) => s.category === c.name).length;
+
+/** Every category in Pantry order; tap one to rename, move or delete it. */
+export function openCategories(back?: () => void): void {
+  const again = (): void => openCategories(back);
+  const rows = state.categories.map((c) => {
+    const n = inCategory(c);
+    return el("li", {}, button("choice", () => openCategory(c, again), c.name, `${c.name}, ${n} in the Pantry`), el("span", { className: "n" }, n ? String(n) : ""));
+  });
+  open(
+    "Categories",
+    el("p", { className: "count" }, "What kind of thing, whatever the store"),
+    el("ul", { className: "choices" }, ...rows),
+    newNameForm("New category", (name) => (newCategory(name), again())),
+    ...(back ? [button("link back", back, "Settings")] : []),
+  );
+}
+
+function openCategory(stale: Category, back: () => void): void {
+  const category = currentCategory(stale);
+  if (!category) return back();
+  const fixed = category.name === "Other";
+  const name = el("input", { type: "text", value: category.name, maxLength: 40, enterKeyHint: "done", disabled: fixed });
+  name.onchange = () => {
+    if (renameCategory(category, name.value)) {
+      dialog.querySelector("h3")!.textContent = category.name;
+    } else name.value = category.name;
+  };
+  const at = state.categories.indexOf(category);
+  const n = inCategory(category);
+  const aisles = state.aisles.filter((a) => a.categoryId === category.id).map((a) => a.name);
+  const step = (by: -1 | 1) => () => (shiftCategory(category, by), openCategory(category, back));
+  open(
+    category.name,
+    field("Name", name),
+    el("p", { className: "count" }, `${at + 1} of ${state.categories.length} in the Pantry`),
+    ...(aisles.length ? [el("p", { className: "review" }, el("small", {}, "From the aisles: " + aisles.join(", ")))] : []),
+    Object.assign(button("wide", step(-1), "Earlier in the Pantry"), { disabled: at === 0 }),
+    Object.assign(button("wide", step(1), "Later in the Pantry"), { disabled: at === state.categories.length - 1 }),
+    ...(fixed
+      ? []
+      : [
+          button("wide danger", () => (deleteCategory(category), back()), "Delete category"),
+          el("p", { className: "count" }, n ? `${n === 1 ? "Its one thing goes" : `Its ${n} things go`} to Other.` : "Nothing in it."),
+        ]),
+    button("link back", back, "All categories"),
+  );
+}
+
+/** A text box and an Add button. */
+function newNameForm(placeholder: string, done: (name: string) => void): HTMLFormElement {
+  const name = el("input", { type: "text", maxLength: 40, placeholder, enterKeyHint: "done", autocapitalize: "words" });
+  const form = el("form", { className: "newaisle" }, name, el("button", { className: "link" }, "Add"));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (name.value.trim()) done(name.value);
+  };
+  return form;
+}
+
+/** The store tabs: which this phone shows, which is the main one, and their order. */
+export function openStores(back?: () => void): void {
+  const again = (): void => openStores(back);
+  const rows = state.lists.map((l) => {
+    const hidden = state.settings.hiddenStores.includes(l.id);
+    const tag = l.main ? "Main" : hidden ? "Hidden" : "";
+    return el("li", {}, button("choice", () => openStore(l, again), l.name, l.name + (tag ? `, ${tag.toLowerCase()}` : "")), el("span", { className: "n" }, tag));
+  });
+  open(
+    "Stores",
+    el("p", { className: "count" }, "In the order of the tabs"),
+    el("ul", { className: "choices" }, ...rows),
+    newNameForm("New store", (name) => (newStore(name), again())),
+    ...(back ? [button("link back", back, "Settings")] : []),
+  );
+}
+
+function openStore(stale: ListSummary, back: () => void): void {
+  const store = currentStore(stale);
+  if (!store) return back();
+  const name = el("input", { type: "text", value: store.name, maxLength: 40, enterKeyHint: "done", autocapitalize: "words" });
+  name.onchange = () => {
+    if (renameStore(store, name.value)) dialog.querySelector("h3")!.textContent = store.name;
+    else name.value = store.name;
+  };
+  const shown = el("input", { type: "checkbox", checked: !state.settings.hiddenStores.includes(store.id), role: "switch" });
+  shown.onchange = () => toggleStoreShown(store.id);
+  const at = state.lists.indexOf(store);
+  const open_ = (state.entries[store.id] ?? []).filter((e) => !e.checked).length;
+  const main = mainStore();
+  const step = (by: -1 | 1) => () => (shiftStore(store, by), openStore(store, back));
+  open(
+    store.name,
+    field("Name", name),
+    field("Show on this phone", shown),
+    el("p", { className: "count" }, `Tab ${at + 1} of ${state.lists.length}`),
+    Object.assign(button("wide", step(-1), "Earlier"), { disabled: at === 0 }),
+    Object.assign(button("wide", step(1), "Later"), { disabled: at === state.lists.length - 1 }),
+    ...(store.main
+      ? [el("p", { className: "review" }, el("small", {}, "Main store. Voice and Out taps land here unless a thing has its own usual store."))]
+      : [
+          button("wide", () => (makeMain(store), openStore(store, back)), "Make this the main store"),
+          button("wide danger", () => (deleteStore(store), back()), "Delete store"),
+          el("p", { className: "count" }, open_ ? `${open_ === 1 ? "Its one thing goes" : `Its ${open_} things go`} to ${main?.name ?? "the main store"}.` : "Nothing on it."),
+        ]),
+    button("link back", back, "All stores"),
+  );
+}
+
+/** A switch row for one of this phone's on/off settings. */
+function toggle(label: string, key: { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]): HTMLLabelElement {
+  const box = el("input", { type: "checkbox", checked: state.settings[key], role: "switch" });
+  box.onchange = () => setSetting(key, box.checked);
+  return field(label, box);
+}
+
+function ago(ms: number): string {
+  if (!ms) return "Not yet";
+  const mins = Math.round((Date.now() - ms) / 60_000);
+  return mins < 1 ? "Just now" : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : new Date(ms).toLocaleDateString();
+}
+
+/** A row that opens another sheet, with a count at the end. */
+const opener = (label: string, count: string, go: () => void): HTMLLIElement =>
+  el("li", {}, button("choice", go, label, `${label}, ${count}`), el("span", { className: "n" }, count));
+
+/** This phone's choices, the household's stores, aisles and categories, and the data. */
+export function openSettings(): void {
+  const again = (): void => openSettings();
+  const me = el("input", { type: "text", value: state.me ?? "", maxLength: 30, placeholder: "Your name", enterKeyHint: "done", autocapitalize: "words" });
+  me.onchange = () => setMe(me.value);
+  const theme = select([["system", "Match phone"], ["light", "Light"], ["dark", "Dark"]], state.settings.theme, (v) => setSetting("theme", v as Settings["theme"]));
+  const size = select([["standard", "Standard"], ["large", "Large"]], state.settings.textSize, (v) => setSetting("textSize", v as Settings["textSize"]));
+  const openTo = select([["last", "Where I left off"], ["list", "List"], ["pantry", "Pantry"]], state.settings.openTo, (v) => setSetting("openTo", v as Settings["openTo"]));
+  const group = select([["az", "A to Z"], ["aisle", "Aisle"], ["category", "Category"]], state.pantrySort, (v) => sortPantry(v as PantrySort));
+  const waiting = state.queue.length;
+  const syncLine = el("p", { className: "count" }, !state.online ? `Offline${waiting ? ` · ${waiting} to send` : ""}` : waiting ? `${waiting} to send` : `Synced ${ago(state.syncedAt).toLowerCase()}`);
+  const syncNow = button("wide", () => {
+    syncLine.textContent = "Syncing…";
+    void sync().then(() => {
+      syncLine.textContent = state.online ? (state.queue.length ? `${state.queue.length} to send` : "Synced just now") : "Offline";
+    });
+  }, "Sync now");
+  const reset = Object.assign(
+    button("wide danger", () => {
+      for (const key of Object.keys(localStorage)) if (key.startsWith("k2:") && key !== "k2:settings" && key !== "k2:me") localStorage.removeItem(key);
+      location.reload();
+    }, "Reload everything from the server"),
+    { disabled: waiting > 0 },
+  );
+  const shownCount = state.lists.length - state.settings.hiddenStores.filter((id) => state.lists.some((l) => l.id === id)).length;
+  open(
+    "Settings",
+    el("h4", {}, "This phone"),
+    field("Your name", me),
+    el("h4", {}, "Look"),
+    field("Theme", theme),
+    field("Text size", size),
+    el("h4", {}, "List"),
+    field("Open to", openTo),
+    toggle("Keep screen on", "keepAwake"),
+    toggle("Show who added things", "showWho"),
+    toggle("Suggest low things to grab", "showPickups"),
+    toggle("Remind me what's usually due", "showDue"),
+    el("h4", {}, "Pantry"),
+    field("Group by", group),
+    toggle("Show aisle under names", "showAisle"),
+    el("h4", {}, "Household"),
+    el("p", { className: "count" }, "Shared with the other phone"),
+    el(
+      "ul",
+      { className: "choices" },
+      opener("Stores", shownCount === state.lists.length ? String(state.lists.length) : `${shownCount} of ${state.lists.length}`, () => openStores(again)),
+      opener("Aisles", String(state.aisles.length), () => openAisles(again)),
+      opener("Categories", String(state.categories.length), () => openCategories(again)),
+    ),
+    el("h4", {}, "Data"),
+    syncLine,
+    syncNow,
+    el("a", { className: "wide", href: "/api/v1/export", download: "kitchen-export.json" }, "Download a copy of everything"),
+    reset,
+    ...(waiting ? [el("p", { className: "count" }, "Reload waits until changes are sent.")] : []),
+    button("link back", () => {
+      state.settings = { ...DEFAULTS, hiddenStores: state.settings.hiddenStores };
+      setSetting("theme", "system");
+      again();
+    }, "Reset this phone's settings"),
+    el("p", { className: "count about" }, `Kitchen Brain · ${BUILD}`),
+  );
+}
+
+declare const BUILD_ID: string;
+const BUILD = typeof BUILD_ID === "string" ? BUILD_ID : "dev";
 
 export function openStapleSheet(staple: Staple): void {
   open(
@@ -293,11 +538,7 @@ export function openKitchen(): void {
       : el("p", { className: "lead" }, "Save a list as a set to add it again in one tap."),
   );
 
-  const me = el("input", { type: "text", value: state.me ?? "", maxLength: 30, placeholder: "Your name", enterKeyHint: "done" });
-  me.onchange = () => setMe(me.value);
-  body.push(el("h4", {}, "Aisles"), button("link", openAisles, "Add, rename or reorder aisles"));
-  body.push(el("h4", {}, "This phone"), field("Name", me));
-  body.push(el("a", { className: "wide", href: "/api/v1/export", download: "kitchen-export.json" }, "Download a copy of everything"));
+  body.push(button("wide", openSettings, "Settings"));
   open("Kitchen", ...body);
 }
 

@@ -10,9 +10,16 @@
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #111113; --raised: #1c1c1f; --ink: #f4f4f5; --soft: #a1a1aa; --line: #2e2e33; --control: #6e6e76;
+  :root:not([data-theme="light"]) { --bg: #111113; --raised: #1c1c1f; --ink: #f4f4f5; --soft: #a1a1aa; --line: #2e2e33; --control: #6e6e76;
     --accent: #7da2ff; --on-accent: #0b1030; --warn: #f2b655; --danger: #ff8a7a; }
 }
+/* Settings can pin the theme either way. */
+:root[data-theme="dark"] { --bg: #111113; --raised: #1c1c1f; --ink: #f4f4f5; --soft: #a1a1aa; --line: #2e2e33; --control: #6e6e76;
+  --accent: #7da2ff; --on-accent: #0b1030; --warn: #f2b655; --danger: #ff8a7a; color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-text="large"] body { font-size: 20px; }
+:root[data-text="large"] .text small, :root[data-text="large"] .lead { font-size: 15px !important; }
+:root[data-text="large"] .body { min-height: 54px; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { background: var(--bg); overscroll-behavior-y: none; }
 ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -29,7 +36,9 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 14px var(--gutter) 0; }
 .bar { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 #head { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-#kitchen { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; color: var(--soft); }
+#kitchen, #settings { display: grid; place-items: center; width: 44px; height: 44px; color: var(--soft); }
+#kitchen { margin-right: -8px; }
+#settings { margin-right: -10px; }
 h1, [role="tab"] { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
 [role="tablist"] { display: flex; gap: 22px; }
 [role="tab"] { min-height: 44px; color: var(--soft); border-bottom: 2px solid transparent; white-space: nowrap; }
@@ -52,7 +61,8 @@ h1, [role="tab"] { margin: 0; font-size: 24px; font-weight: 700; letter-spacing:
 #aisles .jumps::-webkit-scrollbar { display: none; }
 #aisles button { flex: none; min-height: 40px; font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--soft); white-space: nowrap; border-bottom: 2px solid transparent; }
 #aisles button[aria-current="true"] { color: var(--ink); border-color: var(--accent); }
-#aisles .sort { padding-right: 14px; color: var(--accent); border-right: 1px solid var(--line); border-bottom-color: transparent; }
+#aisles .sort { display: flex; align-items: center; gap: 2px; padding-right: 10px; color: var(--accent); border-right: 1px solid var(--line); border-bottom-color: transparent; }
+#aisles .caret svg { width: 16px; height: 16px; stroke-width: 2; }
 #aisles.letters .jumps { gap: 0; padding-left: 6px; }
 #aisles.letters .jumps button { min-width: 30px; text-align: center; letter-spacing: 0; font-size: 14px; }
 .found { margin-top: 6px; }
@@ -78,16 +88,24 @@ h2 .link { padding-left: 0; text-transform: none; letter-spacing: 0; }
 ul { list-style: none; margin: 0 calc(-1 * var(--gutter)); padding: 0; }
 li { position: relative; display: flex; align-items: center; overflow: hidden; touch-action: pan-y; }
 li::after { content: ""; position: absolute; inset: auto var(--gutter) 0; height: 1px; background: var(--line); pointer-events: none; z-index: 2; }
-.swiped::after { opacity: 0; }
 .body { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 46px;
   padding: 6px var(--gutter); background: var(--bg); transition: background-color .2s, transform .25s var(--out); }
 button.body:active { background-color: color-mix(in srgb, var(--ink) 7%, var(--bg)); transition: transform .25s var(--out); }
 li > .link { padding-right: var(--gutter); }
-/* Swiping a row left shows what's behind it. */
-.tray { position: absolute; inset: 0; display: flex; justify-content: flex-end; }
-.swipe { width: 76px; transition: width .15s var(--out); display: grid; place-items: center; font: 700 13px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--bg); background: var(--soft); }
-.swipe.danger { background: var(--danger); color: #fff; }
-.far .swipe:last-child { width: 100%; }
+/* The ··· at the end of a row opens its other actions. */
+li:has(> .more) > .body { padding-right: 4px; }
+.more { flex: none; display: grid; place-items: center; align-self: stretch; width: 44px; margin-right: calc(var(--gutter) - 10px); color: var(--soft); transition: opacity .15s; }
+.more:active, .more[aria-expanded="true"] { color: var(--ink); }
+.more svg { width: 22px; height: 22px; fill: currentColor; stroke: none; }
+.done .more { opacity: .6; }
+/* The menu it opens: rows on hairlines, like everything else. */
+.menu { position: fixed; z-index: 7; min-width: 196px; max-width: calc(100vw - 16px); padding: 2px 0; border: 1px solid var(--control); border-radius: 4px; background: var(--bg); }
+.menu .item { display: flex; align-items: center; width: 100%; min-height: 46px; padding: 0 16px; font-size: 16px; white-space: nowrap; }
+.menu .item + .item { border-top: 1px solid var(--line); }
+.menu .item:active, .menu .item:focus-visible { background: var(--tint); outline: 0; }
+.menu .item.danger { color: var(--danger); }
+.menu [aria-checked="true"] { color: var(--accent); font-weight: 600; }
+.menu [aria-checked="true"]::after { content: ""; flex: none; margin: 0 2px 4px auto; width: 6px; height: 12px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .link, [role="tab"], #places button { transition: opacity .15s; }
 .link:active, [role="tab"]:active, #places button:active { opacity: .5; transition: none; }
@@ -159,6 +177,11 @@ a.wide { display: grid; place-items: center; margin-top: 24px; color: inherit; t
 .newaisle input { flex: 1; min-width: 0; height: 46px; padding: 0 0 0 14px; border: 0; background: none; outline: 0; font: 400 16px var(--mono); }
 .newaisle .link { padding: 0 14px; }
 .link.back { display: block; margin: 18px auto 0; }
+#sheet h4:first-of-type { margin-top: 8px; }
+#sheet .choices + .newaisle, #sheet h4 + .count { margin-top: 2px; }
+#sheet .count + .wide, #sheet .wide + .wide { margin-top: 10px; }
+.about { margin-top: 18px; text-align: center; }
+#sheet a.wide { margin-top: 10px; }
 .wide:disabled { opacity: .4; }
 #suggest .trail { font-size: 14px; color: var(--soft); }
 

@@ -1,15 +1,15 @@
 // Draws the two places (List, Pantry) from the saved state.
 import {
-  addItem, addSet, find, keepInPantry, sortPantry, parseQuantity, bought, clearCart, dismissHint, haveTheRest, moveEntry, otherList, pickUp, removeEntry,
+  addItem, addSet, find, keepInPantry, sortPantry, parseQuantity, bought, clearCart, haveTheRest, moveEntry, pickUp, removeEntry,
   setStock, show, showOnly, tapStaple, toggle,
 } from "./actions";
 import { button, el, icon } from "./dom";
 import { exact, score } from "./find";
 import { dueHere, keepsRunningOut, listed } from "./insight";
-import { askSetName, openAisles, openEntrySheet, openKitchen, openReview, openStapleSheet } from "./sheet";
-import { currentEntries, isTemp, other, state } from "./state";
-import { busy, swipeable, type SwipeAction } from "./swipe";
-import type { Entry, Staple, StockState, View } from "./types";
+import { busy, holdable, moreButton, openMenu, type MenuAction } from "./menu";
+import { askSetName, openAisles, openCategories, openEntrySheet, openKitchen, openReview, openSettings, openStapleSheet } from "./sheet";
+import { currentEntries, isTemp, other, shownLists, state } from "./state";
+import type { Entry, PantrySort, Staple, StockState, View } from "./types";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const head = $("head");
@@ -21,6 +21,9 @@ const input = $<HTMLInputElement>("item");
 const kitchen = $("kitchen");
 kitchen.append(icon("kitchen"));
 kitchen.onclick = openKitchen;
+const settingsButton = $("settings");
+settingsButton.append(icon("settings"));
+settingsButton.onclick = openSettings;
 const suggestBox = $("suggest");
 const finder = $<HTMLFormElement>("find");
 const query = $<HTMLInputElement>("q");
@@ -44,9 +47,9 @@ interface Row {
   action?: Node;
   /** Drawn at the end of the row's body (after the trail). */
   end?: Node;
-  /** Behind the row, shown by swiping left. The last one also runs on a long swipe. */
-  swipe?: SwipeAction[];
-  /** Long press, or the screen reader's Details button. */
+  /** Behind the row's ··· button. */
+  more?: () => MenuAction[];
+  /** Long press. */
   details?: () => void;
 }
 
@@ -59,8 +62,8 @@ function row(r: Row): HTMLLIElement {
   const li = el("li", { className: r.cls ?? "" }, body);
   li.dataset.key = r.key;
   if (r.action) li.append(r.action);
-  if (r.details) li.append(button("sr", r.details, "Details", "Details for " + r.title));
-  if (r.swipe || r.details) swipeable(li, body, r.swipe ?? [], r.details);
+  if (r.more) li.append(moreButton(r.title, r.more));
+  if (r.details) holdable(body, r.details);
   return li;
 }
 
@@ -91,6 +94,16 @@ function byAisle<T extends { aisle: string; aislePos: number; name: string }>(ro
   return [...groups].flatMap(([aisle, drawn]) => section(aisle, drawn));
 }
 
+/** By what kind of thing it is, whatever store it comes from; A to Z inside each. */
+function byCategory(rows: Staple[], draw: (row: Staple) => Node): Node[] {
+  const sorted = [...rows].sort(
+    (a, b) => (a.categoryPos ?? 999) - (b.categoryPos ?? 999) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+  );
+  const groups = new Map<string, Node[]>();
+  for (const r of sorted) groups.set(r.category ?? "Other", [...(groups.get(r.category ?? "Other") ?? []), draw(r)]);
+  return [...groups].flatMap(([category, drawn]) => section(category, drawn));
+}
+
 const empty = (words: string): HTMLElement => el("p", { className: "empty" }, words);
 
 // A checked row stays where it is while more are being tapped, then they all move together.
@@ -119,7 +132,6 @@ const isNew = (entry: Entry): boolean =>
   !entry.checked && !!other(entry.addedBy) && Date.parse(entry.addedAt ?? "") > (state.seenAt[state.list ?? ""] ?? Infinity);
 
 function entryRow(entry: Entry): HTMLLIElement {
-  const elsewhere = otherList(state.list ?? undefined);
   const li: HTMLLIElement = row({
     key: entry.name.toLowerCase(),
     title: entry.name,
@@ -131,9 +143,9 @@ function entryRow(entry: Entry): HTMLLIElement {
       toggle(entry);
       tick(li, entry.checked);
     },
-    swipe: [
+    more: () => [
       { label: "Edit", act: () => openEntrySheet(entry) },
-      ...(elsewhere && !entry.checked ? [{ label: "Move", act: () => moveEntry(entry) }] : []),
+      ...(entry.checked ? [] : shownLists().filter((l) => l.id !== state.list).map((l) => ({ label: "Move to " + l.name, act: () => moveEntry(entry, l.id) }))),
       { label: "Remove", act: () => removeEntry(entry), cls: "danger" },
     ],
     details: () => openEntrySheet(entry),
@@ -160,10 +172,11 @@ function stapleRow(staple: Staple, hint?: Hint, where = false): HTMLLIElement {
     cls: staple.state.toLowerCase() + (hint ? " hinted" : ""),
     tap: () => tapStaple(staple),
     label: staple.name + (word ? ", " + word.toLowerCase() : "") + ". Tap for " + (staple.state === "OUT" ? "have" : "out"),
-    swipe: [
+    more: () => [
       { label: "Edit", act: () => openStapleSheet(staple) },
-      { label: low ? "Have" : "Low", act: () => setStock(staple, low ? "STOCKED" : "LOW") },
-      { label: "Bought", act: () => bought(staple.id) },
+      staple.state === "OUT" ? { label: "We have it", act: () => setStock(staple, "STOCKED") } : { label: "We're out", act: () => setStock(staple, "OUT") },
+      { label: low ? "Not low" : "Running low", act: () => setStock(staple, low ? "STOCKED" : "LOW") },
+      { label: "Just bought it", act: () => bought(staple.id) },
     ],
     details: () => openStapleSheet(staple),
   });
@@ -197,7 +210,10 @@ function pickupRow(staple: Staple): HTMLLIElement {
       pickUp(staple.name);
     },
     label: staple.name + ", low. Tap when it's in the cart.",
-    swipe: [{ label: "Need it", act: () => addItem(staple.name) }],
+    more: () => [
+      { label: "Need it", act: () => addItem(staple.name) },
+      { label: "Edit", act: () => openStapleSheet(staple) },
+    ],
     details: () => openStapleSheet(staple),
   });
   return li;
@@ -210,15 +226,14 @@ function listView(): Node[] {
   const entries = currentEntries();
   const open = entries.filter((e) => !e.checked);
   const done = entries.filter((e) => e.checked);
-  const extra = pickups();
+  const extra = state.settings.showPickups ? pickups() : [];
   const out: Node[] = [];
   for (const s of state.shopping.filter((s) => other(s.who))) {
     const mins = Math.round((Date.now() - Date.parse(s.since)) / 60_000);
     out.push(lead(`${s.who} is at ${s.list}` + (mins >= 2 ? ` · ${mins} min` : ""), undefined, "shopper"));
   }
-  const due = dueHere(state.list);
+  const due = state.settings.showDue ? dueHere(state.list) : [];
   if (due.length) out.push(lead(due.length === 1 ? "One usual thing due" : `${due.length} usual things due`, button("link", () => openReview(due), "Review")));
-  if (!state.hinted && open.length) out.push(lead("Swipe a row for more. Hold it for details.", button("link", dismissHint, "Got it")));
   if (done.length) {
     const meter = el("progress", { max: entries.length, value: done.length });
     out.push(el("p", { className: "progress" }, `${done.length} of ${entries.length} in the cart`, meter));
@@ -235,15 +250,16 @@ function pantryView(): Node[] {
   const hints = pantryHints();
   if (state.find.trim()) return foundView(hints);
   if (!state.pantry.length) return [empty("Nothing in the Pantry yet.")];
-  const az = state.pantrySort === "az";
-  // A to Z shows each thing's aisle under it, so where it lives is learned by looking.
-  const draw = (s: Staple): Node => stapleRow(s, hints.get(s.id), az);
-  const group = (rows: Staple[]): Node[] => (az ? byLetter(rows, draw) : byAisle(rows, draw));
+  const sort = state.pantrySort;
+  // A to Z and by category show each thing's aisle under it, so where it lives is learned by looking.
+  const draw = (s: Staple): Node => stapleRow(s, hints.get(s.id), sort !== "aisle" && state.settings.showAisle);
+  const group = (rows: Staple[]): Node[] => (sort === "az" ? byLetter(rows, draw) : sort === "category" ? byCategory(rows, draw) : byAisle(rows, draw));
   if (state.pantryOnly) return group(state.pantry.filter((s) => s.state === state.pantryOnly));
   const kept = state.pantry.filter((s) => s.staple !== false);
   const unmarked = kept.filter((s) => s.state === "UNKNOWN").length;
   const setup = unmarked ? [lead(`${unmarked} not marked yet`, button("link", haveTheRest, "We have them"))] : [];
-  return [...setup, ...group(state.pantry), lead("", button("link", openAisles, "Edit aisles"), "foot")];
+  const editor = sort === "category" ? button("link", () => openCategories(), "Edit categories") : button("link", () => openAisles(), "Edit aisles");
+  return [...setup, ...group(state.pantry), lead("", editor, "foot")];
 }
 
 /** What the find box turned up, best first, with each row's aisle; and a way to add what isn't there. */
@@ -255,7 +271,7 @@ function foundView(hints: Map<string, Hint>): Node[] {
     .filter((h): h is { s: Staple; rank: number } => h.rank !== undefined)
     .sort((a, b) => a.rank - b.rank || a.s.aislePos - b.s.aislePos || a.s.name.localeCompare(b.s.name));
   const out: Node[] = [];
-  if (hits.length) out.push(el("ul", { className: "found" }, ...hits.map((h) => stapleRow(h.s, hints.get(h.s.id), true))));
+  if (hits.length) out.push(el("ul", { className: "found" }, ...hits.map((h) => stapleRow(h.s, hints.get(h.s.id), state.settings.showAisle))));
   else if (state.pantryOnly) out.push(empty(`Nothing ${WORD[state.pantryOnly].toLowerCase()} matches.`));
   // Offer to add it when nothing matched, or when it's a known thing that just isn't kept yet.
   const known = state.names.find((n) => exact(typed, n));
@@ -275,17 +291,26 @@ function foundView(hints: Map<string, Hint>): Node[] {
   return out;
 }
 
-/** Across the top of the Pantry: how it's sorted (tap to switch), then letters or aisles
- *  to jump to. The one on screen is underlined. */
+const SORTS: [PantrySort, string, string][] = [
+  ["az", "A–Z", "A to Z"],
+  ["aisle", "Aisles", "By aisle"],
+  ["category", "Categories", "By category"],
+];
+
+/** Across the top of the Pantry: how it's grouped (tap to choose), then letters, aisles or
+ *  categories to jump to. The one on screen is underlined. */
 function drawAisleBar(): void {
   const on = state.view === "pantry" && !state.find.trim() && state.lists.length > 0;
   const heads = on ? [...view.querySelectorAll<HTMLElement>("h2[data-jump]")] : [];
   aisleBar.hidden = !heads.length;
   if (aisleBar.hidden) return void aisleBar.replaceChildren();
   const az = state.pantrySort === "az";
-  const sort = Object.assign(button("sort", () => sortPantry(az ? "aisle" : "az"), az ? "A–Z" : "Aisles"), {
-    ariaLabel: az ? "Sorted A to Z. Sort by aisle" : "Sorted by aisle. Sort A to Z",
-  });
+  const [, short, long] = SORTS.find(([k]) => k === state.pantrySort) ?? SORTS[0]!;
+  const sort: HTMLButtonElement = Object.assign(
+    button("sort", () => openMenu(sort, SORTS.map(([k, , words]) => ({ label: words, on: k === state.pantrySort, act: () => sortPantry(k) })), "Group the Pantry"), short),
+    { ariaLabel: `${long}. Change`, ariaHasPopup: "menu" },
+  );
+  sort.append(el("span", { className: "caret", innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>' }));
   aisleBar.classList.toggle("letters", az);
   const jumps = el(
     "div",
@@ -339,7 +364,7 @@ function title(): Node {
   if (!state.lists.length) return el("i", { className: "skel-title" });
   if (state.view === "list") {
     const open = (id: string): number => (state.entries[id] ?? []).filter((e) => !e.checked).length;
-    return tabs("Stores", state.lists.map((l) => ({ name: l.name, count: open(l.id), on: l.id === state.list, pick: () => show("list", l.id) })));
+    return tabs("Stores", shownLists().map((l) => ({ name: l.name, count: open(l.id), on: l.id === state.list, pick: () => show("list", l.id) })));
   }
   const count = (s: StockState): number => state.pantry.filter((p) => p.state === s).length;
   const filters = (["LOW", "OUT"] as const).filter((s) => count(s));
@@ -428,8 +453,8 @@ export function render(): void {
     later = window.setTimeout(render, wait);
     return;
   }
-  const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, hinted, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, hinted, online, queue.length, note?.text, state.find, state.pantrySort]);
+  const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue, notice: note } = state;
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
   const here = `${place} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort}`;

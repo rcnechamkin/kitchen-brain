@@ -2,7 +2,7 @@
 import { notify } from "./notice";
 import { currentEntries, save, state } from "./state";
 import { sync } from "./sync";
-import type { Aisle, Entry, EntryPatch, ItemPatch, ItemSet, Op, Staple, StockChange, StockState, View } from "./types";
+import type { Aisle, Category, Entry, EntryPatch, ItemPatch, ItemSet, ListSummary, Op, PantrySort, Settings, Staple, StockChange, StockState, View } from "./types";
 
 let redraw: () => void = () => {};
 export function onAction(fn: () => void): void {
@@ -11,6 +11,7 @@ export function onAction(fn: () => void): void {
 
 function commit(...ops: Op[]): void {
   state.queue.push(...ops);
+  recategorize();
   save();
   redraw();
   void sync();
@@ -254,6 +255,7 @@ export function editItem(itemId: string, current: { name: string; aisle: string;
     if (patch.name) row.name = patch.name;
     if (patch.usualListId !== undefined) row.usualListId = patch.usualListId;
   }
+  if (patch.categoryId !== undefined) for (const s of staples) s.categoryId = patch.categoryId;
   if (aisle) {
     for (const e of entries) Object.assign(e, { aisle: aisle.name, aislePos: walkPos(aisle.position) });
     for (const s of staples) Object.assign(s, { aisle: aisle.name, aislePos: aisle.position });
@@ -391,13 +393,7 @@ export function setMe(name: string): void {
   redraw();
 }
 
-export function dismissHint(): void {
-  state.hinted = true;
-  save();
-  redraw();
-}
-
-export function sortPantry(by: "az" | "aisle"): void {
+export function sortPantry(by: PantrySort): void {
   state.pantrySort = by;
   save();
   scrollTo(0, 0);
@@ -430,4 +426,176 @@ export function show(view: View, list = state.list): void {
   scrollTo(0, 0);
   redraw();
   void sync();
+}
+
+const tmpId = (): string => "tmp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const clean = (raw: string): string => raw.trim().replace(/\s+/g, " ").slice(0, 40);
+
+/** Each Pantry row's category: its own, else its aisle's, else Other. */
+function recategorize(): void {
+  if (!state.categories.length) return;
+  const byId = new Map(state.categories.map((c) => [c.id, c]));
+  const aisles = new Map(state.aisles.map((a) => [a.name, a]));
+  const other = state.categories.find((c) => c.name === "Other");
+  for (const s of state.pantry) {
+    const c = (s.categoryId && byId.get(s.categoryId)) || byId.get(aisles.get(s.aisle)?.categoryId ?? "") || other;
+    if (c) Object.assign(s, { category: c.name, categoryPos: c.position });
+  }
+}
+
+// ---- This phone's settings ----
+
+export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
+  state.settings = { ...state.settings, [key]: value };
+  save();
+  redraw();
+}
+
+export function toggleStoreShown(listId: string): void {
+  const hidden = state.settings.hiddenStores;
+  setSetting("hiddenStores", hidden.includes(listId) ? hidden.filter((id) => id !== listId) : [...hidden, listId]);
+}
+
+// ---- Categories ----
+
+const sortCategories = (): void => void state.categories.sort((a, b) => a.position - b.position);
+
+export const currentCategory = (c: Category): Category | undefined =>
+  state.categories.find((x) => x.id === c.id) ?? state.categories.find((x) => x.name === c.name);
+
+/** A new category, just before Other. Returns the existing one if the name is taken. */
+export function newCategory(raw: string, at?: number, items: string[] = []): Category | undefined {
+  const name = clean(raw);
+  if (!name) return undefined;
+  const taken = state.categories.find((c) => same(c.name, name));
+  if (taken) return taken;
+  const position = at ?? state.categories.find((c) => c.name === "Other")?.position ?? state.categories.length;
+  for (const c of state.categories) if (c.position >= position) c.position++;
+  const category: Category = { id: tmpId(), name, position };
+  state.categories.push(category);
+  sortCategories();
+  for (const s of state.pantry) if (items.includes(s.id)) s.categoryId = category.id;
+  commit({ op: "catNew", tmp: category.id, name, ...(at === undefined ? {} : { position: at, items }) });
+  return category;
+}
+
+export function renameCategory(stale: Category, raw: string): boolean {
+  const category = currentCategory(stale);
+  const name = clean(raw);
+  if (!category || !name || name === category.name) return false;
+  if (category.name === "Other" || state.categories.some((c) => c !== category && same(c.name, name))) {
+    notify(category.name === "Other" ? "Other can't be renamed." : `There's already a category called ${name}.`);
+    return false;
+  }
+  category.name = name;
+  commit({ op: "catEdit", id: category.id, name });
+  return true;
+}
+
+export function shiftCategory(stale: Category, step: -1 | 1): void {
+  const category = currentCategory(stale);
+  if (!category) return;
+  sortCategories();
+  const neighbour = state.categories[state.categories.indexOf(category) + step];
+  if (!neighbour) return;
+  [category.position, neighbour.position] = [neighbour.position, category.position];
+  sortCategories();
+  commit({ op: "catEdit", id: category.id, shift: step });
+}
+
+/** Its things fall back to Other; the notice can put it all back. */
+export function deleteCategory(stale: Category): void {
+  const category = currentCategory(stale);
+  if (!category || category.name === "Other") return;
+  const ids = state.pantry.filter((s) => s.category === category.name).map((s) => s.id);
+  const { name, position } = category;
+  state.categories = state.categories.filter((c) => c !== category);
+  for (const a of state.aisles) if (a.categoryId === category.id) a.categoryId = null;
+  for (const s of state.pantry) if (s.categoryId === category.id) s.categoryId = null;
+  commit({ op: "catDel", id: category.id });
+  notify(`Deleted ${name}.` + (ids.length ? ` ${ids.length === 1 ? "One thing" : ids.length + " things"} moved to Other.` : ""), () => {
+    newCategory(name, position, ids);
+  });
+}
+
+/** Which category an aisle's things go in (null = Other). */
+export function setAisleCategory(stale: Aisle, categoryId: string | null): void {
+  const aisle = current(stale);
+  if (!aisle) return;
+  aisle.categoryId = categoryId;
+  commit({ op: "aisleEdit", id: aisle.id, categoryId });
+}
+
+// ---- Stores ----
+
+export const currentStore = (l: ListSummary): ListSummary | undefined =>
+  state.lists.find((x) => x.id === l.id) ?? state.lists.find((x) => x.name === l.name);
+
+export const mainStore = (): ListSummary | undefined => state.lists.find((l) => l.main) ?? state.lists[0];
+
+/** A new store tab, at the end (or back where a deleted one was). */
+export function newStore(raw: string, at?: number): ListSummary | undefined {
+  const name = clean(raw);
+  if (!name) return undefined;
+  const taken = state.lists.find((l) => same(l.name, name));
+  if (taken) {
+    notify(`There's already a store called ${taken.name}.`);
+    return undefined;
+  }
+  const store: ListSummary = { id: tmpId(), name, main: false };
+  state.lists.splice(at === undefined ? state.lists.length : Math.min(at, state.lists.length), 0, store);
+  state.entries[store.id] = [];
+  commit({ op: "storeNew", tmp: store.id, name, ...(at === undefined ? {} : { position: at }) });
+  return store;
+}
+
+export function renameStore(stale: ListSummary, raw: string): boolean {
+  const store = currentStore(stale);
+  const name = clean(raw);
+  if (!store || !name || name === store.name) return false;
+  if (state.lists.some((l) => l !== store && same(l.name, name))) {
+    notify(`There's already a store called ${name}.`);
+    return false;
+  }
+  store.name = name;
+  commit({ op: "storeEdit", id: store.id, name });
+  return true;
+}
+
+/** One tab earlier (-1) or later (+1). */
+export function shiftStore(stale: ListSummary, step: -1 | 1): void {
+  const store = currentStore(stale);
+  if (!store) return;
+  const at = state.lists.indexOf(store);
+  const to = at + step;
+  if (to < 0 || to >= state.lists.length) return;
+  [state.lists[at], state.lists[to]] = [state.lists[to]!, store];
+  commit({ op: "storeEdit", id: store.id, shift: step });
+}
+
+/** Where voice and Pantry "out" taps go when no store is named. */
+export function makeMain(stale: ListSummary): void {
+  const store = currentStore(stale);
+  if (!store || store.main) return;
+  for (const l of state.lists) l.main = l === store;
+  commit({ op: "storeEdit", id: store.id, main: true });
+}
+
+/** Its unbought lines go to the main store. Undo brings the tab back (the lines stay put). */
+export function deleteStore(stale: ListSummary): void {
+  const store = currentStore(stale);
+  const main = mainStore();
+  if (!store || !main || store === main) return;
+  const at = state.lists.indexOf(store);
+  const target = (state.entries[main.id] ??= []);
+  const open = (state.entries[store.id] ?? []).filter((e) => !e.checked && !target.some((t) => same(t.name, e.name)));
+  target.push(...open);
+  delete state.entries[store.id];
+  state.lists = state.lists.filter((l) => l !== store);
+  for (const s of state.pantry) if (s.usualListId === store.id) s.usualListId = null;
+  if (state.list === store.id) state.list = main.id;
+  state.settings.hiddenStores = state.settings.hiddenStores.filter((id) => id !== store.id);
+  commit({ op: "storeDel", id: store.id });
+  const moved = open.length ? ` ${open.length === 1 ? "One thing" : open.length + " things"} moved to ${main.name}.` : "";
+  notify(`Deleted ${store.name}.${moved}`, () => void newStore(store.name, at));
 }

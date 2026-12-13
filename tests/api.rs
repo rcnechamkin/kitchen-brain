@@ -729,3 +729,90 @@ async fn aisles_can_be_made_renamed_moved_and_deleted(pool: PgPool) {
     let (status, _) = call(&app, "PATCH", &format!("/api/v1/aisles/{other}"), Some(json!({ "name": "Misc" }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[sqlx::test]
+async fn stores_can_be_added_renamed_reordered_and_deleted(pool: PgPool) {
+    let app = app(pool);
+    let (_, lists) = call(&app, "GET", "/api/v1/lists", None).await;
+    let names: Vec<&str> = lists.as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Fred Meyer", "Costco", "Target", "Natural Grocers"]);
+    assert_eq!(lists[0]["main"], true);
+
+    let (status, made) = call(&app, "POST", "/api/v1/lists", Some(json!({ "name": " Safeway " }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(made["name"], "Safeway");
+    let (status, _) = call(&app, "POST", "/api/v1/lists", Some(json!({ "name": "target" }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "names are unique ignoring case");
+    let id = made["id"].as_str().unwrap().to_string();
+    let (_, renamed) = call(&app, "PATCH", &format!("/api/v1/lists/{id}"), Some(json!({ "name": "Safeway Mill Plain", "shift": -1 }))).await;
+    assert_eq!(renamed["name"], "Safeway Mill Plain");
+    let (_, lists) = call(&app, "GET", "/api/v1/lists", None).await;
+    assert_eq!(lists[3]["name"], "Safeway Mill Plain");
+
+    // Renaming the main store keeps voice working: it goes by the flag, not the name.
+    let fred = list_id(&app, "Fred Meyer").await;
+    call(&app, "PATCH", &format!("/api/v1/lists/{fred}"), Some(json!({ "name": "Freddy's" }))).await;
+    let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs" }))).await;
+    assert_eq!(added["list"], "Freddy's");
+    let (status, _) = call(&app, "DELETE", &format!("/api/v1/lists/{fred}"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the main store stays");
+
+    // Deleting a store moves what's still to buy to the main store.
+    let target = list_id(&app, "Target").await;
+    call(&app, "POST", &format!("/api/v1/lists/{target}/items"), Some(json!({ "item": "paper towels" }))).await;
+    let (status, gone) = call(&app, "DELETE", &format!("/api/v1/lists/{target}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(gone["movedTo"], "Freddy's");
+    assert_eq!(gone["moved"], 1);
+    assert_eq!(open_names(&app, "Freddy's").await, vec!["Eggs", "Paper Towels"]);
+
+    // A new main store.
+    let costco = list_id(&app, "Costco").await;
+    let (_, now) = call(&app, "PATCH", &format!("/api/v1/lists/{costco}"), Some(json!({ "main": true }))).await;
+    assert_eq!(now["main"], true);
+    let (_, lists) = call(&app, "GET", "/api/v1/lists", None).await;
+    assert_eq!(lists.as_array().unwrap().iter().filter(|l| l["main"] == true).count(), 1);
+}
+
+#[sqlx::test]
+async fn things_have_categories_from_their_aisle_or_their_own(pool: PgPool) {
+    let app = app(pool);
+    let staple = |stock: &Value, name: &str| stock.as_array().unwrap().iter().find(|s| s["name"] == name).unwrap().clone();
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    assert_eq!(staple(&stock, "Laundry Detergent")["category"], "Cleaning & laundry");
+    assert_eq!(staple(&stock, "Toilet Paper")["category"], "Paper goods");
+
+    let (_, cats) = call(&app, "GET", "/api/v1/categories", None).await;
+    let cat = |n: &str| cats.as_array().unwrap().iter().find(|c| c["name"] == n).unwrap()["id"].as_str().unwrap().to_string();
+    let id = stock_id(&app, "Toilet Paper").await;
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/items/{id}"), Some(json!({ "categoryId": cat("Health & body") }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    assert_eq!(staple(&stock, "Toilet Paper")["category"], "Health & body");
+    call(&app, "PATCH", &format!("/api/v1/items/{id}"), Some(json!({ "categoryId": null }))).await;
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    assert_eq!(staple(&stock, "Toilet Paper")["category"], "Paper goods", "null follows the aisle again");
+
+    let (status, made) = call(&app, "POST", "/api/v1/categories", Some(json!({ "name": "Garage" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, all) = call(&app, "GET", "/api/v1/categories", None).await;
+    let order: Vec<&str> = all.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(&order[order.len() - 2..], ["Garage", "Other"]);
+    let garage = made["id"].as_str().unwrap();
+    call(&app, "PATCH", &format!("/api/v1/categories/{garage}"), Some(json!({ "shift": -1 }))).await;
+
+    // An aisle's category moves everything in it that didn't pick its own.
+    let (_, aisles) = call(&app, "GET", "/api/v1/aisles", None).await;
+    let its_aisle = staple(&stock, "Laundry Detergent")["aisle"].clone();
+    let laundry = aisles.as_array().unwrap().iter().find(|a| a["name"] == its_aisle).unwrap()["id"].as_str().unwrap().to_string();
+    call(&app, "PATCH", &format!("/api/v1/aisles/{laundry}"), Some(json!({ "categoryId": garage }))).await;
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    assert_eq!(staple(&stock, "Laundry Detergent")["category"], "Garage");
+
+    let (_, gone) = call(&app, "DELETE", &format!("/api/v1/categories/{garage}"), None).await;
+    assert!(!gone["moved"].as_array().unwrap().is_empty());
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    assert_eq!(staple(&stock, "Laundry Detergent")["category"], "Other");
+    let (status, _) = call(&app, "DELETE", &format!("/api/v1/categories/{}", cat("Other")), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}

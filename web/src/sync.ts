@@ -21,6 +21,7 @@ export function onSyncChange(fn: () => void): void {
 async function send(op: Op): Promise<void> {
   switch (op.op) {
     case "add": {
+      if (isTemp(op.listId)) return; // its store was never made
       const { item: real, known } = await api.add(op.listId, op.item, op.quantity);
       if (!known && real.itemId) onGuess(real.itemId, real.name, real.aisle);
       const list = state.entries[op.listId] ?? [];
@@ -37,7 +38,7 @@ async function send(op: Op): Promise<void> {
       if (!isTemp(op.id)) await api.updateEntry(op.id, op.patch);
       return;
     case "item":
-      if (isTemp(op.id) || (op.patch.aisleId && isTemp(op.patch.aisleId))) return;
+      if (isTemp(op.id) || (op.patch.aisleId && isTemp(op.patch.aisleId)) || (op.patch.categoryId && isTemp(op.patch.categoryId))) return;
       await api.updateItem(op.id, op.patch);
       return;
     case "baseline":
@@ -73,7 +74,53 @@ async function send(op: Op): Promise<void> {
       return;
     }
     case "aisleEdit":
-      if (!isTemp(op.id)) await api.updateAisle(op.id, { name: op.name, shift: op.shift });
+      if (isTemp(op.id) || (op.categoryId && isTemp(op.categoryId))) return;
+      await api.updateAisle(op.id, { name: op.name, shift: op.shift, ...(op.categoryId === undefined ? {} : { categoryId: op.categoryId }) });
+      return;
+    case "catNew": {
+      const real = await api.createCategory(op.name, op.position, op.items?.filter((id) => !isTemp(id)));
+      const local = state.categories.find((c) => c.id === op.tmp);
+      if (local) local.id = real.id;
+      for (const s of state.pantry) if (s.categoryId === op.tmp) s.categoryId = real.id;
+      for (const a of state.aisles) if (a.categoryId === op.tmp) a.categoryId = real.id;
+      for (const later of state.queue) {
+        if (later.op === "item" && later.patch.categoryId === op.tmp) later.patch.categoryId = real.id;
+        if (later.op === "aisleEdit" && later.categoryId === op.tmp) later.categoryId = real.id;
+        if ((later.op === "catEdit" || later.op === "catDel") && later.id === op.tmp) later.id = real.id;
+      }
+      return;
+    }
+    case "catEdit":
+      if (!isTemp(op.id)) await api.updateCategory(op.id, { name: op.name, shift: op.shift });
+      return;
+    case "catDel":
+      if (!isTemp(op.id)) await api.deleteCategory(op.id);
+      return;
+    case "storeNew": {
+      const real = await api.createStore(op.name, op.position);
+      const swap = (id: string): string => (id === op.tmp ? real.id : id);
+      const local = state.lists.find((l) => l.id === op.tmp);
+      if (local) local.id = real.id;
+      if (state.entries[op.tmp]) {
+        state.entries[real.id] = state.entries[op.tmp]!;
+        delete state.entries[op.tmp];
+      }
+      state.list = state.list && swap(state.list);
+      state.settings.hiddenStores = state.settings.hiddenStores.map(swap);
+      for (const s of state.pantry) if (s.usualListId === op.tmp) s.usualListId = real.id;
+      for (const later of state.queue) {
+        if (later.op === "add") later.listId = swap(later.listId);
+        if (later.op === "entry" && later.patch.listId) later.patch.listId = swap(later.patch.listId);
+        if (later.op === "item" && later.patch.usualListId) later.patch.usualListId = swap(later.patch.usualListId);
+        if ((later.op === "storeEdit" || later.op === "storeDel") && later.id === op.tmp) later.id = real.id;
+      }
+      return;
+    }
+    case "storeEdit":
+      if (!isTemp(op.id)) await api.updateStore(op.id, { name: op.name, shift: op.shift, main: op.main });
+      return;
+    case "storeDel":
+      if (!isTemp(op.id)) await api.deleteStore(op.id);
       return;
     case "aisleDel":
       if (!isTemp(op.id)) await api.deleteAisle(op.id);
@@ -92,7 +139,7 @@ async function send(op: Op): Promise<void> {
 
 /** What a change the server turned down was about, in a few words. */
 function refused(op: Op, e: HttpError): string | null {
-  if (op.op === "del" || op.op === "check" || op.op === "unset" || op.op === "done" || op.op === "aisleDel") return null; // already done elsewhere; nothing lost
+  if (op.op === "del" || op.op === "check" || op.op === "unset" || op.op === "done" || op.op === "aisleDel" || op.op === "catDel" || op.op === "storeDel") return null; // already done elsewhere; nothing lost
   if (e.status === 404) return "Not saved. It was taken off on the other phone.";
   return e.detail ? `Not saved. ${e.detail.charAt(0).toUpperCase() + e.detail.slice(1)}.` : "Not saved.";
 }
@@ -114,11 +161,12 @@ export async function sync(): Promise<void> {
       save();
     }
     const lists = await api.lists();
-    const [details, pantry, stats, aisles, rhythm, sets, shopping] = await Promise.all([
+    const [details, pantry, stats, aisles, categories, rhythm, sets, shopping] = await Promise.all([
       Promise.all(lists.map((l) => api.list(l.id))),
       api.pantry(),
       api.stats(),
       api.aisles(),
+      api.categories(),
       api.rhythm(),
       api.sets(),
       api.shopping(),
@@ -129,6 +177,7 @@ export async function sync(): Promise<void> {
       state.pantry = pantry;
       state.stats = stats;
       state.aisles = aisles;
+      state.categories = categories;
       state.rhythm = rhythm;
       state.sets = sets;
       state.shopping = shopping;

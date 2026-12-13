@@ -73,6 +73,8 @@ struct ItemBody {
     #[serde(default, deserialize_with = "present")]
     usual_list_id: Option<Option<Uuid>>,
     usual_quantity: Option<i32>,
+    #[serde(default, deserialize_with = "present")]
+    category_id: Option<Option<Uuid>>,
 }
 
 #[derive(Deserialize)]
@@ -101,8 +103,10 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
     let web = ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true);
     Router::new()
         .route("/healthz", get(healthz))
-        .route("/api/v1/lists", get(lists))
-        .route("/api/v1/lists/{id}", get(list))
+        .route("/api/v1/lists", get(lists).post(create_list))
+        .route("/api/v1/lists/{id}", get(list).patch(update_list).delete(delete_list))
+        .route("/api/v1/categories", get(categories).post(create_category))
+        .route("/api/v1/categories/{id}", patch(update_category).delete(delete_category))
         .route("/api/v1/lists/{id}/items", post(add_to_list))
         .route("/api/v1/voice/add", post(voice_add))
         .route("/api/v1/voice/have", post(voice_have))
@@ -183,7 +187,7 @@ async fn named_list(app: &App, name: Option<&str>) -> AppResult<Option<store::Li
 }
 
 async fn default_list(app: &App) -> AppResult<store::ListSummary> {
-    store::list_by_name(&app.db, &app.cfg.default_list).await
+    store::main_list(&app.db, &app.cfg.default_list).await
 }
 
 /// Voice / NFC / buttons: "I'm out of X", optionally naming a list.
@@ -265,7 +269,7 @@ async fn add_to_list(
     Json(body): Json<AddBody>,
 ) -> AppResult<Json<store::Added>> {
     let detail = store::list(&app.db, id).await?;
-    let target = store::ListSummary { id: detail.id, name: detail.name };
+    let target = store::ListSummary { id: detail.id, name: detail.name, main: false };
     Ok(Json(store::add(&app.db, Some(&target), &target, clean(&body.item)?, body.quantity, Source::App, &who(&headers)).await?))
 }
 
@@ -291,6 +295,7 @@ async fn update_item(State(app): State<App>, Path(id): Path<Uuid>, Json(body): J
         staple: body.staple,
         usual_list_id: body.usual_list_id,
         usual_quantity: body.usual_quantity,
+        category_id: body.category_id,
     };
     store::update_item(&app.db, id, patch).await?;
     Ok(Json(json!({ "ok": true })))
@@ -301,6 +306,7 @@ async fn aisles(State(app): State<App>) -> AppResult<Json<Vec<store::Aisle>>> {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct AisleBody {
     name: Option<String>,
     /// Where to put it (only to put a deleted aisle back); else just before Other.
@@ -310,6 +316,9 @@ struct AisleBody {
     items: Vec<Uuid>,
     /// -1 earlier in the store, +1 later.
     shift: Option<i32>,
+    /// The category its things are in (null = Other).
+    #[serde(default, deserialize_with = "present")]
+    category_id: Option<Option<Uuid>>,
 }
 
 async fn create_aisle(State(app): State<App>, Json(body): Json<AisleBody>) -> AppResult<Json<store::Aisle>> {
@@ -318,7 +327,51 @@ async fn create_aisle(State(app): State<App>, Json(body): Json<AisleBody>) -> Ap
 }
 
 async fn update_aisle(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<AisleBody>) -> AppResult<Json<store::Aisle>> {
+    if let Some(category) = body.category_id {
+        store::set_aisle_category(&app.db, id, category).await?;
+    }
     Ok(Json(store::update_aisle(&app.db, id, body.name.as_deref(), body.shift).await?))
+}
+
+#[derive(Deserialize)]
+struct StoreBody {
+    name: Option<String>,
+    /// Only to put a deleted store back where it was.
+    position: Option<i32>,
+    /// -1 one tab earlier, +1 later.
+    shift: Option<i32>,
+    /// true makes it the main store.
+    main: Option<bool>,
+}
+
+async fn create_list(State(app): State<App>, Json(body): Json<StoreBody>) -> AppResult<Json<store::ListSummary>> {
+    let name = body.name.as_deref().ok_or(AppError::Invalid("store name must be 1-40 characters"))?;
+    Ok(Json(store::create_list(&app.db, name, body.position).await?))
+}
+
+async fn update_list(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<StoreBody>) -> AppResult<Json<store::ListSummary>> {
+    Ok(Json(store::update_list(&app.db, id, body.name.as_deref(), body.shift, body.main).await?))
+}
+
+async fn delete_list(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<store::DeletedList>> {
+    Ok(Json(store::delete_list(&app.db, id, &app.cfg.default_list).await?))
+}
+
+async fn categories(State(app): State<App>) -> AppResult<Json<Vec<store::Category>>> {
+    Ok(Json(store::categories(&app.db).await?))
+}
+
+async fn create_category(State(app): State<App>, Json(body): Json<AisleBody>) -> AppResult<Json<store::Category>> {
+    let name = body.name.as_deref().ok_or(AppError::Invalid("category name must be 1-40 characters"))?;
+    Ok(Json(store::create_category(&app.db, name, body.position, &body.items).await?))
+}
+
+async fn update_category(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<AisleBody>) -> AppResult<Json<store::Category>> {
+    Ok(Json(store::update_category(&app.db, id, body.name.as_deref(), body.shift).await?))
+}
+
+async fn delete_category(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<store::Deleted>> {
+    Ok(Json(store::delete_category(&app.db, id).await?))
 }
 
 async fn delete_aisle(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<store::Deleted>> {

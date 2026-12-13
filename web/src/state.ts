@@ -1,6 +1,6 @@
 // Everything on screen comes from here, and all of it is saved on the phone,
 // so the app opens instantly and works with no signal.
-import type { Aisle, Entry, ItemSet, ItemStats, ListSummary, Op, Rhythm, Shopper, Staple, StockState, View } from "./types";
+import type { Aisle, Category, Entry, ItemSet, ItemStats, ListSummary, Op, PantrySort, Rhythm, Settings, Shopper, Staple, StockState, View } from "./types";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -13,10 +13,26 @@ function load<T>(key: string, fallback: T): T {
 
 const saved = load<View | "trends">("view", "list");
 
+export const DEFAULTS: Settings = {
+  theme: "system",
+  textSize: "standard",
+  openTo: "last",
+  keepAwake: true,
+  showPickups: true,
+  showDue: true,
+  showWho: true,
+  showAisle: true,
+  hiddenStores: [],
+};
+const settings: Settings = { ...DEFAULTS, ...load<Partial<Settings>>("settings", {}) };
+const opening = settings.openTo === "last" ? (saved === "trends" ? "list" : saved) : settings.openTo;
+
 export const state = {
   lists: load<ListSummary[]>("lists", []),
   aisles: load<Aisle[]>("aisles", []),
-  view: (saved === "trends" ? "list" : saved) as View,
+  categories: load<Category[]>("categories", []),
+  view: opening as View,
+  settings,
   /** The store list showing in the List place. */
   list: load<string | null>("list", null),
   entries: load<Record<string, Entry[]>>("entries", {}),
@@ -34,10 +50,8 @@ export const state = {
   seenAt: load<Record<string, number>>("seenAt", {}),
   /** "Not now" in the review: item id -> the last trip it was put off until after. */
   snoozed: load<Record<string, string>>("snoozed", {}),
-  /** The Pantry in A to Z order (nothing to remember) or by aisle. */
-  pantrySort: load<"az" | "aisle">("pantrySort", "az"),
-  /** The one-time hint about swiping and holding rows has been seen. */
-  hinted: load<boolean>("hinted", false),
+  /** The Pantry in A to Z order (nothing to remember), by aisle or by category. */
+  pantrySort: load<PantrySort>("pantrySort", "az"),
   online: true,
   /** Lines cleared on this phone that the server has not been told about yet. */
   hidden: new Set<string>(),
@@ -50,8 +64,8 @@ export const state = {
 };
 
 const SAVED = [
-  "lists", "aisles", "view", "list", "entries", "pantry", "stats", "rhythm", "sets", "shopping",
-  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "hinted", "pantrySort",
+  "lists", "aisles", "categories", "view", "list", "entries", "pantry", "stats", "rhythm", "sets", "shopping",
+  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "pantrySort", "settings",
 ] as const;
 
 export function save(): void {
@@ -65,4 +79,8 @@ export function currentEntries(): Entry[] {
 export const isTemp = (id: string): boolean => id.startsWith("tmp");
 
 /** Someone else's name, if a row was added or ticked by them. */
-export const other = (who?: string): string => (who && who !== state.me ? who : "");
+export const other = (who?: string): string => (state.settings.showWho && who && who !== state.me ? who : "");
+
+/** Store tabs this phone shows: all but the hidden ones, unless something is still on them. */
+export const shownLists = (): ListSummary[] =>
+  state.lists.filter((l) => !state.settings.hiddenStores.includes(l.id) || l.id === state.list || (state.entries[l.id] ?? []).some((e) => !e.checked));

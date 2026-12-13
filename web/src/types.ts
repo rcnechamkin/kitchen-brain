@@ -1,9 +1,20 @@
 export interface ListSummary {
   id: string;
   name: string;
+  /** The main store: voice and Pantry "out" taps go here when no store is named. */
+  main?: boolean;
 }
 
 export interface Aisle {
+  id: string;
+  name: string;
+  position: number;
+  /** The category its things are in unless they pick their own; null = Other. */
+  categoryId?: string | null;
+}
+
+/** What kind of thing ("Cleaning & laundry"), whatever store it comes from. */
+export interface Category {
   id: string;
   name: string;
   position: number;
@@ -35,6 +46,10 @@ export interface Staple {
   name: string;
   aisle: string;
   aislePos: number;
+  category?: string;
+  categoryPos?: number;
+  /** Set when it picked its own category instead of following its aisle. */
+  categoryId?: string | null;
   state: StockState;
   usualListId?: string | null;
   /** Kept in the Pantry; a low item that isn't is still listed. */
@@ -105,6 +120,8 @@ export interface ItemPatch {
   staple?: boolean;
   usualListId?: string | null;
   usualQuantity?: number;
+  /** null = follow its aisle's category again. */
+  categoryId?: string | null;
 }
 
 export interface EntryPatch {
@@ -127,11 +144,39 @@ export type Op =
   | { op: "done" }
   | { op: "keep"; tmp: string; item: string }
   | { op: "aisleNew"; tmp: string; name: string; position?: number; items?: string[] }
-  | { op: "aisleEdit"; id: string; name?: string; shift?: number }
-  | { op: "aisleDel"; id: string };
+  | { op: "aisleEdit"; id: string; name?: string; shift?: number; categoryId?: string | null }
+  | { op: "aisleDel"; id: string }
+  | { op: "catNew"; tmp: string; name: string; position?: number; items?: string[] }
+  | { op: "catEdit"; id: string; name?: string; shift?: number }
+  | { op: "catDel"; id: string }
+  | { op: "storeNew"; tmp: string; name: string; position?: number }
+  | { op: "storeEdit"; id: string; name?: string; shift?: number; main?: boolean }
+  | { op: "storeDel"; id: string };
 
 /** UNKNOWN only undoes a tap; HAVE is "we have it" said on purpose. */
 export type StockChange = "UNKNOWN" | "STOCKED" | "LOW" | "OUT" | "BOUGHT" | "HAVE";
 
 /** The places in the bottom bar. */
 export type View = "list" | "pantry";
+
+/** How the Pantry is grouped. */
+export type PantrySort = "az" | "aisle" | "category";
+
+/** This phone's own choices, from Settings. */
+export interface Settings {
+  theme: "system" | "light" | "dark";
+  textSize: "standard" | "large";
+  /** Which place the app opens to: the last one used, or always the same. */
+  openTo: "last" | "list" | "pantry";
+  keepAwake: boolean;
+  /** "If you're there": low things worth grabbing. */
+  showPickups: boolean;
+  /** "N usual things due · Review". */
+  showDue: boolean;
+  /** Who added or ticked a line, under it. */
+  showWho: boolean;
+  /** Each Pantry row's aisle under its name. */
+  showAisle: boolean;
+  /** Stores this phone doesn't show as tabs (still shown while something is on them). */
+  hiddenStores: string[];
+}

@@ -7,7 +7,22 @@ import { state } from "./state";
 import { notify } from "./notice";
 import { loadNames, onGuessed, onSyncChange, sync } from "./sync";
 
-onAction(render);
+/** Theme and text size from Settings; the screen stays on only if asked. */
+function applySettings(): void {
+  const root = document.documentElement;
+  const { theme, textSize, keepAwake: awake } = state.settings;
+  if (theme === "system") delete root.dataset.theme;
+  else root.dataset.theme = theme;
+  if (textSize === "large") root.dataset.text = "large";
+  else delete root.dataset.text;
+  if (awake) void keepAwake();
+  else void lock?.release().catch(() => {});
+}
+
+onAction(() => {
+  applySettings();
+  render();
+});
 onNotice(render);
 onSyncChange(() => {
   render();
@@ -23,7 +38,7 @@ onGuessed((itemId, name, aisle) =>
 // Keep the screen on while the list is open in the store.
 let lock: WakeLockSentinel | null = null;
 async function keepAwake(): Promise<void> {
-  if (lock || document.visibilityState !== "visible" || !("wakeLock" in navigator)) return;
+  if (!state.settings.keepAwake || lock || document.visibilityState !== "visible" || !("wakeLock" in navigator)) return;
   try {
     lock = await navigator.wakeLock.request("screen");
     lock.addEventListener("release", () => (lock = null));
@@ -59,7 +74,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").cat
 // Ask the phone not to throw the saved list away when it is short on space.
 void navigator.storage?.persist?.();
 
+applySettings();
 render();
 void sync();
 void loadNames();
-void keepAwake();

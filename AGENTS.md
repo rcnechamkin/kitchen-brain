@@ -30,7 +30,7 @@ consumption, scans barcodes or types quantities.
   nobody measured. LOW means some is left: it takes the item off the lists and
   the list shows it under "If you're there" (on its usual store's list, or on
   every list if it has none). A Pantry tap goes Have/Low/Unknown to Out and Out
-  to Have; Low is a swipe action.
+  to Have; Low is in the row's ··· menu.
 - Changing your mind within 10 minutes (Out, Low or Have, then something else)
   is a correction: the fresh OUT/LOW/HAVE row is deleted before the new state
   is applied (`forget_fresh_mark`). UNKNOWN is only ever an undo.
@@ -89,12 +89,28 @@ consumption, scans barcodes or types quantities.
 
 ## Phone app design
 - Two places in the bottom bar: List and Pantry. Stores are text tabs inside
-  List. The add box sits at the top so the keyboard never covers it. The clock
-  button in the header opens the Kitchen sheet: rhythm, what runs out, how
-  often, saved sets, this phone's name, and a download of everything.
-- A tap does the row's main thing (tick it, change its stock). Swiping left
-  shows Edit and the row's second action; a long swipe runs the last one
-  (Remove, with undo). A long press opens the details. No "···" buttons.
+  List (Fred Meyer, Costco, Target, Natural Grocers to start; each phone can
+  hide tabs it doesn't use, and a hidden tab still shows while something is
+  on it). The add box sits at the top so the keyboard never covers it. The
+  clock button in the header opens the Kitchen sheet: rhythm, what runs out,
+  how often, saved sets. The sliders button opens Settings: this phone's name,
+  theme, text size, where the app opens, keep screen on, what the list shows,
+  Pantry grouping; the household's Stores, Aisles and Categories editors; sync,
+  a download of everything, and a reload from the server.
+- Settings are per phone (`state.settings`, localStorage), except Stores,
+  Aisles and Categories, which are the household's (server). The main store
+  is `lists.is_default`: voice and Pantry Out taps go there when no store is
+  named, so renaming a store never breaks voice. Deleting a store moves its
+  unbought lines to the main store; the main store can't be deleted.
+- Categories are what kind of thing it is (Fresh, Fridge & freezer, Dry goods,
+  Cleaning & laundry…), whatever the store. Each aisle names a category; an
+  item can pick its own (`items.category_id`), else it follows its aisle, else
+  Other. The Pantry groups A to Z, by aisle or by category (menu on the first
+  button of the jump bar, remembered per phone).
+- A tap does the row's main thing (tick it, change its stock). The ··· at the
+  end of the row opens a small menu of its other actions (Edit, Move to each
+  other store, Remove; in the Pantry Out/Have, Low, Bought). A long press
+  opens the details. No swiping: the owner asked for ··· instead (2026-12-12).
 - Rows on hairlines, never cards or boxes in boxes. No pills, shadows,
   gradients, shimmer, emoji or decorative icons. The only floating message is
   the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
@@ -137,7 +153,7 @@ consumption, scans barcodes or types quantities.
   the Kitchen sheet and the foot of the Pantry open the Aisles editor. An open
   sheet hosts the notice so its Undo stays tappable.
 - All drawing goes through `row()` and `section()` in `web/src/render.ts`;
-  swipe and long press live in `web/src/swipe.ts`.
+  the ··· menu and long press live in `web/src/menu.ts`.
 - History shows where it is used, in sentences: "N usual things due · Review"
   at the top of a list (one card at a time: Need it, Have it, Not now),
   "Probably due" (at most three) and "Keeps running out" under Pantry rows, and

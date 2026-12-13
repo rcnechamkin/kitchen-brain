@@ -22,6 +22,9 @@ use crate::names;
 pub struct ListSummary {
     pub id: Uuid,
     pub name: String,
+    /// The main store: where voice adds and Pantry "out" taps go when no store is named.
+    #[sqlx(default)]
+    pub main: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -47,7 +50,19 @@ pub struct Entry {
 }
 
 #[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
 pub struct Aisle {
+    pub id: Uuid,
+    pub name: String,
+    pub position: i32,
+    /// The category its things are in unless they pick their own; None = Other.
+    #[sqlx(default)]
+    pub category_id: Option<Uuid>,
+}
+
+/// What kind of thing ("Cleaning & laundry"), whatever store it comes from.
+#[derive(Serialize, FromRow)]
+pub struct Category {
     pub id: Uuid,
     pub name: String,
     pub position: i32,
@@ -61,6 +76,8 @@ pub struct ItemPatch {
     pub staple: Option<bool>,
     pub usual_list_id: Option<Option<Uuid>>,
     pub usual_quantity: Option<i32>,
+    /// Some(None) = follow its aisle's category again.
+    pub category_id: Option<Option<Uuid>>,
 }
 
 /// How long after listing something a removal still counts as "oops".
@@ -80,6 +97,10 @@ pub struct Staple {
     pub name: String,
     pub aisle: String,
     pub aisle_pos: i32,
+    pub category: String,
+    pub category_pos: i32,
+    /// Set when the item picked its own category rather than following its aisle.
+    pub category_id: Option<Uuid>,
     pub state: String,
     pub usual_list_id: Option<Uuid>,
     /// Kept in the Pantry (a low item that is not a staple is listed too).
@@ -234,7 +255,238 @@ async fn require(tx: &mut PgConnection, table: &str, id: Uuid, missing: &'static
 }
 
 pub async fn lists(db: &PgPool) -> AppResult<Vec<ListSummary>> {
-    Ok(sqlx::query_as("SELECT id, name FROM lists ORDER BY position, name").fetch_all(db).await?)
+    Ok(sqlx::query_as("SELECT id, name, is_default AS main FROM lists ORDER BY position, name").fetch_all(db).await?)
+}
+
+/// The main store; before one is marked, the one named in the config, else the first.
+pub async fn main_list(db: &PgPool, configured: &str) -> AppResult<ListSummary> {
+    sqlx::query_as(
+        "SELECT id, name, is_default AS main FROM lists
+         ORDER BY is_default DESC, lower(name) = lower($1) DESC, position LIMIT 1",
+    )
+    .bind(configured.trim())
+    .fetch_optional(db)
+    .await?
+    .ok_or(AppError::NotFound("no such list"))
+}
+
+fn store_name(raw: &str) -> AppResult<&str> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err(AppError::Invalid("store name must be 1-40 characters"));
+    }
+    Ok(name)
+}
+
+async fn name_free(tx: &mut PgConnection, table: &str, name: &str, except: Option<Uuid>, taken: &'static str) -> AppResult<()> {
+    let found: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM {table} WHERE lower(name) = lower($1) AND id IS DISTINCT FROM $2)"
+    ))
+    .bind(name)
+    .bind(except)
+    .fetch_one(&mut *tx)
+    .await?;
+    if found { Err(AppError::Invalid(taken)) } else { Ok(()) }
+}
+
+/// Swap a row with the one before (-1) or after (+1) it in `position` order.
+async fn shift_row(tx: &mut PgConnection, table: &str, id: Uuid, step: i32) -> AppResult<()> {
+    if step == 0 {
+        return Ok(());
+    }
+    let at: i32 = sqlx::query_scalar(&format!("SELECT position FROM {table} WHERE id = $1")).bind(id).fetch_one(&mut *tx).await?;
+    let (cmp, order) = if step < 0 { ("<", "DESC") } else { (">", "ASC") };
+    let neighbour: Option<(Uuid, i32)> = sqlx::query_as(&format!(
+        "SELECT id, position FROM {table} WHERE position {cmp} $1 OR (position = $1 AND id {cmp} $2)
+         ORDER BY position {order}, id {order} LIMIT 1"
+    ))
+    .bind(at)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((other, theirs)) = neighbour {
+        let mine = if theirs == at { at + step.signum() } else { theirs };
+        sqlx::query(&format!("UPDATE {table} SET position = $2 WHERE id = $1")).bind(other).bind(at).execute(&mut *tx).await?;
+        sqlx::query(&format!("UPDATE {table} SET position = $2 WHERE id = $1")).bind(id).bind(mine).execute(&mut *tx).await?;
+    }
+    Ok(())
+}
+
+/// A new store, at the end (or at `position`, to put a deleted one back).
+pub async fn create_list(db: &PgPool, raw: &str, position: Option<i32>) -> AppResult<ListSummary> {
+    let name = store_name(raw)?;
+    let mut tx = db.begin().await?;
+    name_free(&mut tx, "lists", name, None, "there is already a store with that name").await?;
+    let at: i32 = match position {
+        Some(p) => {
+            sqlx::query("UPDATE lists SET position = position + 1 WHERE position >= $1").bind(p).execute(&mut *tx).await?;
+            p
+        }
+        None => sqlx::query_scalar("SELECT COALESCE(max(position), -1) + 1 FROM lists").fetch_one(&mut *tx).await?,
+    };
+    let list = sqlx::query_as("INSERT INTO lists (name, position) VALUES ($1, $2) RETURNING id, name, is_default AS main")
+        .bind(name)
+        .bind(at)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(list)
+}
+
+/// Rename a store, move it one tab earlier (-1) or later (+1), or make it the main one.
+pub async fn update_list(db: &PgPool, id: Uuid, name: Option<&str>, shift: Option<i32>, main: Option<bool>) -> AppResult<ListSummary> {
+    let mut tx = db.begin().await?;
+    require(&mut tx, "lists", id, "no such list").await?;
+    if let Some(raw) = name {
+        let name = store_name(raw)?;
+        name_free(&mut tx, "lists", name, Some(id), "there is already a store with that name").await?;
+        sqlx::query("UPDATE lists SET name = $2 WHERE id = $1").bind(id).bind(name).execute(&mut *tx).await?;
+    }
+    if let Some(step) = shift {
+        shift_row(&mut tx, "lists", id, step.signum()).await?;
+    }
+    if main == Some(true) {
+        sqlx::query("UPDATE lists SET is_default = false WHERE is_default AND id <> $1").bind(id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE lists SET is_default = true WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    }
+    let list = sqlx::query_as("SELECT id, name, is_default AS main FROM lists WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(list)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedList {
+    pub name: String,
+    pub position: i32,
+    /// Where its unbought lines went.
+    pub moved_to: String,
+    pub moved: i64,
+}
+
+/// Delete a store. Its unbought lines go to the main store; the main store can't go.
+pub async fn delete_list(db: &PgPool, id: Uuid, configured: &str) -> AppResult<DeletedList> {
+    let main = main_list(db, configured).await?;
+    let mut tx = db.begin().await?;
+    let (name, position): (String, i32) = sqlx::query_as("SELECT name, position FROM lists WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound("no such list"))?;
+    if main.id == id {
+        return Err(AppError::Invalid("the main store can't be deleted; make another store the main one first"));
+    }
+    let moved = sqlx::query(
+        "UPDATE list_entries e SET list_id = $2 WHERE e.list_id = $1 AND NOT e.checked
+           AND NOT EXISTS (SELECT 1 FROM list_entries x WHERE x.list_id = $2 AND x.item_id = e.item_id)",
+    )
+    .bind(id)
+    .bind(main.id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected() as i64;
+    sqlx::query("DELETE FROM lists WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(DeletedList { name, position, moved_to: main.name, moved })
+}
+
+pub async fn categories(db: &PgPool) -> AppResult<Vec<Category>> {
+    Ok(sqlx::query_as("SELECT id, name, position FROM categories ORDER BY position, name").fetch_all(db).await?)
+}
+
+fn category_name(raw: &str) -> AppResult<&str> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err(AppError::Invalid("category name must be 1-40 characters"));
+    }
+    Ok(name)
+}
+
+/// The category everything falls back to: what `OTHER` is for aisles.
+const EFFECTIVE_CATEGORY: &str = "COALESCE(i.category_id, a.category_id, (SELECT id FROM categories WHERE name = 'Other'))";
+
+/// A new category, just before Other (or at `position`, with `items` in it, to undo a delete).
+pub async fn create_category(db: &PgPool, raw: &str, position: Option<i32>, items: &[Uuid]) -> AppResult<Category> {
+    let name = category_name(raw)?;
+    let mut tx = db.begin().await?;
+    name_free(&mut tx, "categories", name, None, "there is already a category with that name").await?;
+    let at: i32 = match position {
+        Some(p) => p,
+        None => sqlx::query_scalar(
+            "SELECT COALESCE((SELECT position FROM categories WHERE name = $1), (SELECT COALESCE(max(position), -1) + 1 FROM categories))",
+        )
+        .bind(OTHER)
+        .fetch_one(&mut *tx)
+        .await?,
+    };
+    sqlx::query("UPDATE categories SET position = position + 1 WHERE position >= $1").bind(at).execute(&mut *tx).await?;
+    let category: Category = sqlx::query_as("INSERT INTO categories (name, position) VALUES ($1, $2) RETURNING id, name, position")
+        .bind(name)
+        .bind(at)
+        .fetch_one(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE items SET category_id = $1 WHERE id = ANY($2)").bind(category.id).bind(items).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(category)
+}
+
+pub async fn update_category(db: &PgPool, id: Uuid, name: Option<&str>, shift: Option<i32>) -> AppResult<Category> {
+    let mut tx = db.begin().await?;
+    let current: Category = sqlx::query_as("SELECT id, name, position FROM categories WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound("no such category"))?;
+    if let Some(raw) = name {
+        let name = category_name(raw)?;
+        if current.name == OTHER && name != OTHER {
+            return Err(AppError::Invalid("Other can't be renamed"));
+        }
+        name_free(&mut tx, "categories", name, Some(id), "there is already a category with that name").await?;
+        sqlx::query("UPDATE categories SET name = $2 WHERE id = $1").bind(id).bind(name).execute(&mut *tx).await?;
+    }
+    if let Some(step) = shift {
+        shift_row(&mut tx, "categories", id, step.signum()).await?;
+    }
+    let category = sqlx::query_as("SELECT id, name, position FROM categories WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(category)
+}
+
+/// Delete a category: its things fall back to Other. `moved` is everything that was in it,
+/// so the delete can be undone.
+pub async fn delete_category(db: &PgPool, id: Uuid) -> AppResult<Deleted> {
+    let mut tx = db.begin().await?;
+    let gone: Category = sqlx::query_as("SELECT id, name, position FROM categories WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound("no such category"))?;
+    if gone.name == OTHER {
+        return Err(AppError::Invalid("Other can't be deleted"));
+    }
+    let moved: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT i.id FROM items i JOIN aisles a ON a.id = i.aisle_id WHERE {EFFECTIVE_CATEGORY} = $1"
+    ))
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM categories WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Deleted { name: gone.name, position: gone.position, moved })
+}
+
+/// Which category an aisle's things are in (None = Other).
+pub async fn set_aisle_category(db: &PgPool, aisle_id: Uuid, category_id: Option<Uuid>) -> AppResult<()> {
+    let set = sqlx::query(
+        "UPDATE aisles SET category_id = $2 WHERE id = $1 AND ($2 IS NULL OR EXISTS (SELECT 1 FROM categories WHERE id = $2))",
+    )
+    .bind(aisle_id)
+    .bind(category_id)
+    .execute(db)
+    .await?
+    .rows_affected();
+    if set == 0 { Err(AppError::NotFound("no such aisle or category")) } else { Ok(()) }
 }
 
 pub async fn list(db: &PgPool, list_id: Uuid) -> AppResult<ListDetail> {
@@ -259,7 +511,7 @@ pub async fn list_by_name(db: &PgPool, name: &str) -> AppResult<ListSummary> {
 }
 
 pub async fn aisles(db: &PgPool) -> AppResult<Vec<Aisle>> {
-    Ok(sqlx::query_as("SELECT id, name, position FROM aisles ORDER BY position").fetch_all(db).await?)
+    Ok(sqlx::query_as("SELECT id, name, position, category_id FROM aisles ORDER BY position").fetch_all(db).await?)
 }
 
 /// The aisle everything falls back to. It can't be renamed or deleted.
@@ -613,9 +865,11 @@ pub async fn keep(db: &PgPool, raw: &str) -> AppResult<Staple> {
     Ok(staple)
 }
 
-const STAPLE: &str = "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_pos, i.stock_state AS state, i.usual_list_id,
-        i.is_staple AS staple, i.usual_quantity
- FROM items i JOIN aisles a ON a.id = i.aisle_id";
+const STAPLE: &str = "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_pos,
+        COALESCE(c.name, 'Other') AS category, COALESCE(c.position, 999) AS category_pos, i.category_id,
+        i.stock_state AS state, i.usual_list_id, i.is_staple AS staple, i.usual_quantity
+ FROM items i JOIN aisles a ON a.id = i.aisle_id
+ LEFT JOIN categories c ON c.id = COALESCE(i.category_id, a.category_id, (SELECT id FROM categories WHERE name = 'Other'))";
 
 /// The words of a name as the guess sees them: lower case, plural "s" off, filler dropped.
 fn guess_words(raw: &str) -> Vec<String> {
@@ -903,6 +1157,19 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
             .bind(quantity)
             .execute(&mut *tx)
             .await?;
+    }
+    if let Some(category) = patch.category_id {
+        let set = sqlx::query(
+            "UPDATE items SET category_id = $2 WHERE id = $1 AND ($2 IS NULL OR EXISTS (SELECT 1 FROM categories WHERE id = $2))",
+        )
+        .bind(item_id)
+        .bind(category)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if set == 0 {
+            return Err(AppError::NotFound("no such category"));
+        }
     }
     if let Some(usual) = patch.usual_list_id {
         let set = sqlx::query(
@@ -1209,6 +1476,7 @@ pub async fn export(db: &PgPool) -> AppResult<String> {
         "SELECT json_build_object(
             'exportedAt', now(),
             'aisles', (SELECT json_agg(a ORDER BY position) FROM aisles a),
+            'categories', (SELECT json_agg(c ORDER BY position) FROM categories c),
             'lists', (SELECT json_agg(l ORDER BY position) FROM lists l),
             'items', (SELECT json_agg(i ORDER BY name) FROM items i),
             'entries', (SELECT json_agg(e ORDER BY added_at) FROM list_entries e),
