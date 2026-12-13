@@ -84,9 +84,13 @@ consumption, scans barcodes or types quantities.
 - Speech-to-text on the puck is Parakeet (`ha/parakeet`, a small Wyoming server;
   container `parakeet` on Avrana, 127.0.0.1:10301, ~0.5 s a command). It hears
   any words, so the server matches heard item and store names loosely
-  (`names::closest`, voice only; typed names stay exact). speech-to-phrase and
-  its phrase-file sync stay installed for rollback: set the "Kern HQ Local"
-  pipeline's speech-to-text back to speech-to-phrase.
+  (`names::closest`, voice only; typed names stay exact). speech-to-phrase is
+  retired but kept for rollback: its container is stopped, its HA entry
+  disabled and its phrase-file cron commented out; restart all three and set
+  the "Kern HQ Local" pipeline's speech-to-text back to speech-to-phrase.
+- The puck runs custom firmware (`ha/voice-pe`) with a "Hey Jimmy" wake word
+  trained on Avrana (`ha/wakeword`). HA's stock firmware update is hidden, since
+  it would drop Hey Jimmy; rebuild from `puck.yaml` instead.
 - Avrana and NetBox (user cody) have each other's SSH keys: `ssh avrana`
   from NetBox, `ssh netbox` from Avrana.
 - One row per real thing in `items`; lists and the pantry both point at it.

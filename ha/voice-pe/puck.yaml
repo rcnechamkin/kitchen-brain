@@ -1,0 +1,16 @@
+# The kitchen puck (Home Assistant Voice PE): the official factory firmware plus
+# a "Hey Jimmy" wake word. Keeps the official name, Wi-Fi (set over Bluetooth)
+# and the API key Home Assistant set, so it stays paired. The stock update check
+# is hidden so Home Assistant never offers firmware that would drop Hey Jimmy.
+# Build and flash from Avrana; see README.md.
+packages:
+  voice_pe: github://esphome/home-assistant-voice-pe/home-assistant-voice.factory.yaml@26.11.0
+
+update:
+  - id: !extend update_http_request
+    internal: true
+
+micro_wake_word:
+  models:
+    - model: hey_jimmy/hey_jimmy.json
+      id: hey_jimmy
