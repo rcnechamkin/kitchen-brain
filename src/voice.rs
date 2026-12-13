@@ -65,6 +65,38 @@ pub fn read_list(list: &str, open: &[String]) -> String {
     }
 }
 
+/// "Do we have X?" Worded so the item name never needs "is" or "are".
+pub fn check(found: Option<(&str, &str, Option<&str>)>, asked: &str) -> String {
+    let Some((name, state, on_list)) = found else {
+        return format!("I don't know {asked} yet.");
+    };
+    let name = name.to_lowercase();
+    let listed = on_list.map(|l| format!(" Already on the {l} list.")).unwrap_or_default();
+    match state {
+        "STOCKED" => format!("Yes, we have {name}.{listed}"),
+        "LOW" => format!("We're running low on {name}.{listed}"),
+        "OUT" => format!("No, we're out of {name}.{listed}"),
+        _ if on_list.is_some() => format!("Not sure.{listed}"),
+        _ => format!("Not sure. Nobody has marked {name} yet."),
+    }
+}
+
+/// "What's running low?"
+pub fn running_low(low: &[String], out: &[String]) -> String {
+    const MOST: usize = 8;
+    let say = |names: &[String]| {
+        let words: Vec<String> = names.iter().take(MOST).map(|n| n.to_lowercase()).collect();
+        let more = names.len().saturating_sub(MOST);
+        if more > 0 { format!("{}, and {more} more", words.join(", ")) } else { join(&words) }
+    };
+    match (low.is_empty(), out.is_empty()) {
+        (true, true) => "Nothing's marked as running low.".to_string(),
+        (false, true) => format!("Running low: {}.", say(low)),
+        (true, false) => format!("Nothing's running low. Out of {}.", say(out)),
+        (false, false) => format!("Running low: {}. Out of {}.", say(low), say(out)),
+    }
+}
+
 /// Words for "the list" that name no store in particular.
 pub const ANY_LIST: [&str; 3] = ["shopping", "grocery", "groceries"];
 
@@ -122,6 +154,10 @@ intents:
           - "(take|remove) {{shop_item}} (off|from) [the|my] [shopping|grocery] list"
           - "what's on [the|my] {{shop_list}} list"
           - "what do (I|we) need [(from|at) {{shop_list}}]"
+          - "do (I|we) [still] have [any] {{shop_item}}"
+          - "(are|am) (we|I) out of {{shop_item}}"
+          - "what's running low"
+          - "what are (we|I) (running|getting) low on"
 lists:
   shop_list:
     values:
@@ -144,6 +180,12 @@ mod tests {
         assert_eq!(low(Some("Eggs"), "eggs"), "Okay, marked eggs as running low.");
         assert_eq!(bought(Some("Eggs"), "eggs"), "Okay, logged eggs as bought.");
         assert_eq!(read_list("Costco", &[]), "Nothing on the Costco list.");
+        assert_eq!(check(Some(("Eggs", "STOCKED", None)), "eggs"), "Yes, we have eggs.");
+        assert_eq!(check(Some(("Eggs", "OUT", Some("Costco"))), "eggs"), "No, we're out of eggs. Already on the Costco list.");
+        assert_eq!(check(Some(("Eggs", "UNKNOWN", None)), "eggs"), "Not sure. Nobody has marked eggs yet.");
+        assert_eq!(check(None, "kumquats"), "I don't know kumquats yet.");
+        assert_eq!(running_low(&[], &[]), "Nothing's marked as running low.");
+        assert_eq!(running_low(&names(&["Rice"]), &names(&["Eggs", "Milk"])), "Running low: rice. Out of eggs and milk.");
         assert_eq!(read_list("Costco", &names(&["Eggs", "Oat Milk"])), "2 things on the Costco list: eggs and oat milk.");
     }
 

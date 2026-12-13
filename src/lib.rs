@@ -114,6 +114,8 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/voice/bought", post(voice_bought))
         .route("/api/v1/voice/remove", post(voice_remove))
         .route("/api/v1/voice/list", post(voice_list))
+        .route("/api/v1/voice/check", post(voice_check))
+        .route("/api/v1/voice/running-low", post(voice_running_low))
         .route("/api/v1/voice/sentences.yaml", get(voice_sentences))
         .route("/api/v1/aisles", get(aisles).post(create_aisle))
         .route("/api/v1/aisles/{id}", patch(update_aisle).delete(delete_aisle))
@@ -264,6 +266,22 @@ async fn voice_list(State(app): State<App>, headers: HeaderMap, Json(body): Json
     let detail = store::list(&app.db, target.id).await?;
     let open: Vec<String> = detail.items.into_iter().filter(|e| !e.checked).map(|e| e.name).collect();
     Ok(Json(json!({ "list": detail.name, "items": open, "speech": voice::read_list(&detail.name, &open) })))
+}
+
+/// Voice: "do we have X?" Changes nothing.
+async fn voice_check(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let asked = clean(&body.item)?;
+    let look = store::look_by_name(&app.db, asked).await?;
+    let speech = voice::check(look.as_ref().map(|l| (l.name.as_str(), l.state.as_str(), l.on_list.as_deref())), asked);
+    Ok(Json(json!({ "found": look.is_some(), "state": look.as_ref().map(|l| l.state.clone()), "speech": speech })))
+}
+
+/// Voice: "what's running low?" Changes nothing.
+async fn voice_running_low(State(app): State<App>, headers: HeaderMap) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let (low, out) = store::low_and_out(&app.db).await?;
+    Ok(Json(json!({ "low": low, "out": out, "speech": voice::running_low(&low, &out) })))
 }
 
 /// Phrase file for the speech recognizer, rebuilt from the current catalog.

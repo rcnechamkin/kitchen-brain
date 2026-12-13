@@ -1300,6 +1300,40 @@ async fn item_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(Uuid, String)
     Ok(find_heard(&mut conn, raw).await?.map(|(id, name, _)| (id, name)))
 }
 
+/// What voice "do we have X?" needs: the item's name, its stock state, and the
+/// first list it is waiting on (if any). Read-only. None if it is not in the catalog.
+pub struct Look {
+    pub name: String,
+    pub state: String,
+    pub on_list: Option<String>,
+}
+
+pub async fn look_by_name(db: &PgPool, raw: &str) -> AppResult<Option<Look>> {
+    let mut conn = db.acquire().await?;
+    let Some((id, name, _)) = find_heard(&mut conn, raw).await? else {
+        return Ok(None);
+    };
+    let state: String = sqlx::query_scalar("SELECT stock_state FROM items WHERE id = $1").bind(id).fetch_one(&mut *conn).await?;
+    let on_list: Option<String> = sqlx::query_scalar(
+        "SELECT l.name FROM list_entries e JOIN lists l ON l.id = e.list_id
+         WHERE e.item_id = $1 AND NOT e.checked ORDER BY l.position, l.name LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(Some(Look { name, state, on_list }))
+}
+
+/// Voice "what's running low?": names marked Low, and names marked Out, A-Z.
+pub async fn low_and_out(db: &PgPool) -> AppResult<(Vec<String>, Vec<String>)> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, stock_state FROM items WHERE stock_state IN ('LOW', 'OUT') ORDER BY lower(name)")
+            .fetch_all(db)
+            .await?;
+    let pick = |state: &str| rows.iter().filter(|(_, s)| s == state).map(|(n, _)| n.clone()).collect();
+    Ok((pick("LOW"), pick("OUT")))
+}
+
 /// Voice "take X off the list". Returns (name, whether anything was removed).
 pub async fn remove_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(String, bool)>> {
     let mut tx = db.begin().await?;

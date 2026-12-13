@@ -42,6 +42,21 @@ intents:
       - sentences:
           - "what do (I|we) need"
           - "(what's|what is|whats) on [the|my] list"
+  KitchenCheckItem:
+    data:
+      - sentences:
+          - "(do|did) (I|we) [still] have [any] {shop_item} [left]"
+          - "(are|am) (we|I) out of {shop_item}"
+          - "is there [any] {shop_item} [left]"
+          - "how are we (on|for) {shop_item}"
+          - "(have|got) (we|I) got [any] {shop_item} [left]"
+  KitchenRunningLow:
+    data:
+      - sentences:
+          - "(what's|what is|whats|what are) [we] running low [on]"
+          - "what are (we|I) (running|getting) low on"
+          - "what are (we|I) out of"
+          - "what's low"
 lists:
   shop_item:
     wildcard: true

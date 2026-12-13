@@ -6,6 +6,7 @@ items need no retraining.
 """
 import argparse
 import asyncio
+import json
 import logging
 import re
 import time
@@ -21,6 +22,33 @@ from wyoming.server import AsyncEventHandler, AsyncServer
 
 log = logging.getLogger("parakeet")
 MODEL = "nemo-parakeet-tdt-0.6b-v2"
+# One line per request. The puck only streams audio after its wake word fires,
+# so this is also the wake log: an empty or garbled line is almost always a
+# false wake. ha/wake-report.py tallies it. Stays on Avrana, trimmed to 90 days.
+HEARD = "/data/heard.jsonl"
+KEEP_DAYS = 90
+
+
+def remember(audio_s: float, text: str) -> None:
+    try:
+        with open(HEARD, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "audio_s": round(audio_s, 2), "text": text}) + "\n")
+    except OSError as e:
+        log.warning("could not write %s: %s", HEARD, e)
+
+
+def trim() -> None:
+    """Drop lines older than KEEP_DAYS (run at startup)."""
+    try:
+        with open(HEARD, encoding="utf-8") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        return
+    cutoff = time.strftime("%Y-%m-%d", time.localtime(time.time() - KEEP_DAYS * 86400))
+    kept = [l for l in lines if l[7:17] >= cutoff]
+    if len(kept) != len(lines):
+        with open(HEARD, "w", encoding="utf-8") as f:
+            f.writelines(kept)
 
 
 def clean(text: str) -> str:
@@ -50,6 +78,7 @@ class Handler(AsyncEventHandler):
                 text = await asyncio.get_running_loop().run_in_executor(None, self.model.recognize, wave)
             text = clean(text)
             log.info("%.2fs audio -> %.2fs: %s", len(wave) / 16000, time.monotonic() - started, text)
+            remember(len(wave) / 16000, text)
             await self.write_event(Transcript(text=text).event())
             return False
         elif not Transcribe.is_type(event.type):
@@ -65,6 +94,7 @@ async def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
+    trim()
     started = time.monotonic()
     model = onnx_asr.load_model(MODEL, quantization=args.quantization)
     model.recognize(np.zeros(16000, dtype=np.float32))  # warm up

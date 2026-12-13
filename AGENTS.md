@@ -91,6 +91,16 @@ consumption, scans barcodes or types quantities.
 - The puck runs custom firmware (`ha/voice-pe`) with a "Hey Jimmy" wake word
   trained on Avrana (`ha/wakeword`). HA's stock firmware update is hidden, since
   it would drop Hey Jimmy; rebuild from `puck.yaml` instead.
+- Voice questions change nothing: "do we have X?" (`/voice/check`) and
+  "what's running low?" (`/voice/running-low`).
+- Parakeet writes one line per request to `parakeet-data/heard.jsonl` on
+  Avrana (90 days). The puck only streams audio after its wake word, so it is
+  also the wake log: `python3 wake-report.py parakeet-data/heard.jsonl` lists
+  likely false wakes, to tune Hey Jimmy's cutoff.
+- Database backups: `ops/backup-db.sh`, nightly from cron on NetBox at 03:30
+  UTC, to `~/kitchen/backups` and a copy in Avrana's `~/backups/kitchen-brain`,
+  30 days each. Restoring is tested.
+- Moving HA to its own box: `docs/smart-home-box-migration.md`.
 - Avrana and NetBox (user cody) have each other's SSH keys: `ssh avrana`
   from NetBox, `ssh netbox` from Avrana.
 - One row per real thing in `items`; lists and the pantry both point at it.

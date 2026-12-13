@@ -103,3 +103,30 @@ intent_script:
       - stop: ""
         response_variable: kb
     speech: *kitchen_speech
+
+  KitchenCheckItem:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "check"
+          item: "{{ shop_item | default('') }}"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech
+
+  KitchenRunningLow:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "running-low"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech

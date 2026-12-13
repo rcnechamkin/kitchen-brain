@@ -842,3 +842,27 @@ async fn spoken_items_that_sound_nearly_right_are_found(pool: PgPool) {
     let (_, typed) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "xylophone" }))).await;
     assert_eq!(typed["known"], false);
 }
+
+#[sqlx::test]
+async fn voice_answers_stock_questions_without_changing_anything(pool: PgPool) {
+    let app = app(pool);
+    let (_, unknown) = call(&app, "POST", "/api/v1/voice/check", Some(json!({ "item": "kumquats" }))).await;
+    assert_eq!(unknown["speech"], "I don't know kumquats yet.");
+
+    call(&app, "POST", "/api/v1/voice/have", Some(json!({ "item": "eggs" }))).await;
+    let (_, have) = call(&app, "POST", "/api/v1/voice/check", Some(json!({ "item": "eggs" }))).await;
+    assert_eq!(have["speech"], "Yes, we have eggs.");
+
+    call(&app, "POST", "/api/v1/voice/low", Some(json!({ "item": "rice" }))).await;
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk", "list": "costco" }))).await;
+    let (_, out) = call(&app, "POST", "/api/v1/voice/check", Some(json!({ "item": "milk" }))).await;
+    assert!(out["speech"].as_str().unwrap().ends_with("Already on the Costco list."), "{}", out["speech"]);
+
+    let before = kinds(&app, "Rice").await;
+    let (status, low) = call(&app, "POST", "/api/v1/voice/running-low", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(low["low"].as_array().unwrap().iter().any(|n| n == "Rice"), "{low}");
+    assert!(low["speech"].as_str().unwrap().starts_with("Running low: "), "{}", low["speech"]);
+    call(&app, "POST", "/api/v1/voice/check", Some(json!({ "item": "rice" }))).await;
+    assert_eq!(kinds(&app, "Rice").await, before);
+}
