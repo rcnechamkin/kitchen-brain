@@ -71,8 +71,94 @@ pub fn spoken_plural(spoken: &str) -> Option<String> {
     })
 }
 
+/// A rough "how it sounds" key: spoken letters, no spaces, doubled letters once
+/// ("Za'atar" -> "zatar", "Fred Meyer" -> "fredmeyer").
+fn sound(text: &str) -> String {
+    let mut out = String::new();
+    for c in spoken(text).chars().filter(|c| *c != ' ') {
+        if !out.ends_with(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn edits(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let here = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(here + 1);
+            prev = here;
+        }
+    }
+    row[b.len()]
+}
+
+/// For speech: the one name that sounds nearly like what was heard ("Zatter" ->
+/// "Za'atar", "Fred Mayer" -> "Fred Meyer"). Short names must be within one letter,
+/// longer ones two; a tie or nothing close enough gives None.
+pub fn closest(heard: &str, names: &[String]) -> Option<usize> {
+    let wanted = sound(heard);
+    let first = wanted.chars().next()?;
+    let allowed = match wanted.len() {
+        0..=4 => return None,
+        5..=9 => 1,
+        _ => 2,
+    };
+    let mut best: Option<(usize, usize)> = None;
+    let mut tie = false;
+    for (at, name) in names.iter().enumerate() {
+        let key = sound(name);
+        if !key.starts_with(first) {
+            continue;
+        }
+        let d = edits(&wanted, &key).min(edits(wanted.trim_end_matches('s'), key.trim_end_matches('s')));
+        if d > allowed {
+            continue;
+        }
+        match best {
+            Some((_, b)) if d > b => {}
+            Some((_, b)) if d == b => tie = true,
+            _ => {
+                best = Some((at, d));
+                tie = false;
+            }
+        }
+    }
+    if !tie && best.is_some() {
+        return best.map(|(at, _)| at);
+    }
+    // Speech gets vowels wrong more than consonants ("Zoter" for Za'atar): the one
+    // name with the same consonants, if there are at least three of them.
+    let bones = |s: &str| -> String { sound(s).chars().filter(|c| !"aeiouy".contains(*c)).collect() };
+    let wanted = bones(heard);
+    if wanted.len() < 3 {
+        return None;
+    }
+    let same: Vec<usize> = names.iter().enumerate().filter(|(_, n)| bones(n) == wanted).map(|(at, _)| at).collect();
+    if same.len() == 1 { Some(same[0]) } else { None }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn near_names_are_found_when_heard_slightly_wrong() {
+        let names: Vec<String> = ["Za'atar", "Butter", "Fred Meyer", "Natural Grocers", "Target", "Eggs"].map(String::from).to_vec();
+        let at = |heard: &str| super::closest(heard, &names).map(|i| names[i].as_str());
+        assert_eq!(at("Zatter"), Some("Za'atar"));
+        assert_eq!(at("Zoter"), Some("Za'atar"));
+        assert_eq!(at("Sadder"), None);
+        assert_eq!(at("Fred Mayer"), Some("Fred Meyer"));
+        assert_eq!(at("natural groceries"), Some("Natural Grocers"));
+        assert_eq!(at("paprika"), None);
+        assert_eq!(at("egg"), None);
+        assert_eq!(at("costco"), None);
+    }
+
     use super::*;
 
     #[test]

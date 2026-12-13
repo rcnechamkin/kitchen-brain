@@ -636,6 +636,18 @@ async fn find_item(tx: &mut PgConnection, raw: &str) -> AppResult<Option<(Uuid, 
     .await?)
 }
 
+/// Like `find_item`, but for speech: if nothing is named exactly that, the one
+/// catalog item that sounds nearly like it ("Zatter" -> Za'atar).
+async fn find_heard(tx: &mut PgConnection, raw: &str) -> AppResult<Option<(Uuid, String, Option<Uuid>)>> {
+    if let Some(found) = find_item(&mut *tx, raw).await? {
+        return Ok(Some(found));
+    }
+    let all: Vec<(Uuid, String, Option<Uuid>)> =
+        sqlx::query_as("SELECT id, name, usual_list_id FROM items").fetch_all(&mut *tx).await?;
+    let names: Vec<String> = all.iter().map(|(_, name, _)| name.clone()).collect();
+    Ok(names::closest(raw, &names).map(|at| all[at].clone()))
+}
+
 /// Make the coarse state agree with the newest event (or UNKNOWN if there is none).
 async fn state_from_log(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()> {
     sqlx::query(
@@ -819,7 +831,7 @@ pub async fn add(
     }
     let variants = names::variants(raw);
     let mut tx = db.begin().await?;
-    let found = find_item(&mut tx, raw).await?;
+    let found = if matches!(source, Source::Voice) { find_heard(&mut tx, raw).await? } else { find_item(&mut tx, raw).await? };
     let known = found.is_some();
     let usual: Option<ListSummary> = match (named, &found) {
         (None, Some((_, _, Some(usual_id)))) => {
@@ -1285,13 +1297,13 @@ pub async fn bought_by_name(db: &PgPool, raw: &str) -> AppResult<Option<String>>
 
 async fn item_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(Uuid, String)>> {
     let mut conn = db.acquire().await?;
-    Ok(find_item(&mut conn, raw).await?.map(|(id, name, _)| (id, name)))
+    Ok(find_heard(&mut conn, raw).await?.map(|(id, name, _)| (id, name)))
 }
 
 /// Voice "take X off the list". Returns (name, whether anything was removed).
 pub async fn remove_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(String, bool)>> {
     let mut tx = db.begin().await?;
-    let Some((id, name, _)) = find_item(&mut tx, raw).await? else {
+    let Some((id, name, _)) = find_heard(&mut tx, raw).await? else {
         return Ok(None);
     };
     let removed = sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked")

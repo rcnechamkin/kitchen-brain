@@ -81,6 +81,12 @@ consumption, scans barcodes or types quantities.
   Meyers"-style plurals and shopping/grocery), HA's sentences take any words
   as `{shop_list}`, and `named_list` in `lib.rs` matches them loosely; an
   unknown or generic name goes where it would with no store named.
+- Speech-to-text on the puck is Parakeet (`ha/parakeet`, a small Wyoming server;
+  container `parakeet` on Avrana, 127.0.0.1:10301, ~0.5 s a command). It hears
+  any words, so the server matches heard item and store names loosely
+  (`names::closest`, voice only; typed names stay exact). speech-to-phrase and
+  its phrase-file sync stay installed for rollback: set the "Kern HQ Local"
+  pipeline's speech-to-text back to speech-to-phrase.
 - Avrana and NetBox (user cody) have each other's SSH keys: `ssh avrana`
   from NetBox, `ssh netbox` from Avrana.
 - One row per real thing in `items`; lists and the pantry both point at it.

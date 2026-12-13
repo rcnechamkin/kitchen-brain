@@ -193,7 +193,11 @@ async fn named_list(app: &App, name: Option<&str>) -> AppResult<Option<store::Li
     }
     let lists = store::lists(&app.db).await?;
     let bare = |s: &str| s.trim_end_matches('s').to_string();
-    let found = lists.iter().position(|l| key(&l.name) == asked).or_else(|| lists.iter().position(|l| bare(&key(&l.name)) == bare(&asked)));
+    let found = lists
+        .iter()
+        .position(|l| key(&l.name) == asked)
+        .or_else(|| lists.iter().position(|l| bare(&key(&l.name)) == bare(&asked)))
+        .or_else(|| names::closest(&asked, &lists.iter().map(|l| key(&l.name)).collect::<Vec<_>>()));
     match found {
         Some(at) => Ok(lists.into_iter().nth(at)),
         None => Ok(None),

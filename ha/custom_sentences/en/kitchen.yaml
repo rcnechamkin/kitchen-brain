@@ -2,16 +2,19 @@
 # With no store named (or "shopping"/"grocery"), an item goes to its usual store,
 # else the main store. Store names are free text: Kitchen Brain matches them to
 # its stores, so a store added in the app works by voice with no change here
-# (the speech recognizer learns its name from the generated phrase file).
+# (Parakeet hears any words; the speech-to-phrase phrase file is kept for rollback).
 language: "en"
 intents:
   KitchenAddItem:
     data:
       - sentences:
-          - "add {shop_item} to [the|my] {shop_list} list"
+          - "(add|put) {shop_item} (to|on) [the|my] {shop_list} list"
+      - sentences:
+          - "(add|put) {shop_item} (to|on) [the|my] list"
       - sentences:
           - "(I'm|I am|we're|we are) [all] out of {shop_item}"
           - "(I|we) ran out of {shop_item}"
+          - "(I've|we've|I have|we have) run out of {shop_item}"
           - "(I|we) need [more] {shop_item}"
   KitchenHaveItem:
     data:
@@ -20,12 +23,13 @@ intents:
   KitchenBoughtItem:
     data:
       - sentences:
-          - "(I|we) (bought|picked up|grabbed) [more] {shop_item}"
+          - "(I|we) [just] (bought|picked up|grabbed) [more|some] {shop_item}"
   KitchenLowItem:
     data:
       - sentences:
           - "(I'm|I am|we're|we are) (running|getting) low on {shop_item}"
           - "(I'm|I am|we're|we are) almost out of {shop_item}"
+          - "(I'm|I am|we're|we are) low on {shop_item}"
   KitchenRemoveItem:
     data:
       - sentences:
@@ -33,10 +37,11 @@ intents:
   KitchenReadList:
     data:
       - sentences:
-          - "what's on [the|my] {shop_list} list"
-          - "what do (I|we) need (from|at) {shop_list}"
+          - "(what's|what is|whats) on [the|my] {shop_list} list"
+          - "what do (I|we) need (from|at) [the] {shop_list}"
       - sentences:
           - "what do (I|we) need"
+          - "(what's|what is|whats) on [the|my] list"
 lists:
   shop_item:
     wildcard: true

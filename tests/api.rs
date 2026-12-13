@@ -823,11 +823,22 @@ async fn things_have_categories_from_their_aisle_or_their_own(pool: PgPool) {
 async fn spoken_store_names_are_matched_loosely(pool: PgPool) {
     let app = app(pool);
     let to = |list: &str| json!({ "item": "paper towels", "list": list });
-    for (said, store) in [("the target", "Target"), ("Fred Meyers", "Fred Meyer"), ("natural grocers", "Natural Grocers"), ("costcos", "Costco"), ("shopping", "Fred Meyer")] {
+    for (said, store) in [("the target", "Target"), ("Fred Meyers", "Fred Meyer"), ("natural grocers", "Natural Grocers"), ("costcos", "Costco"), ("shopping", "Fred Meyer"), ("Fred Mayer", "Fred Meyer"), ("natural groceries", "Natural Grocers")] {
         let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(to(said))).await;
         assert_eq!(added["list"], store, "{said}");
         call(&app, "POST", "/api/v1/voice/remove", Some(json!({ "item": "paper towels" }))).await;
     }
     let (_, read) = call(&app, "POST", "/api/v1/voice/list", Some(json!({ "list": "natural grocers" }))).await;
     assert_eq!(read["speech"], "Nothing on the Natural Grocers list.");
+}
+
+#[sqlx::test]
+async fn spoken_items_that_sound_nearly_right_are_found(pool: PgPool) {
+    let app = app(pool);
+    let (_, first) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "dishwashing soap" }))).await;
+    let (_, heard) = call(&app, "POST", "/api/v1/voice/remove", Some(json!({ "item": "dishwashing sope" }))).await;
+    assert_eq!(heard["speech"], format!("Okay, took {} off the list.", first["item"]["name"].as_str().unwrap().to_lowercase()));
+    // Nothing close: a new thing.
+    let (_, typed) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "xylophone" }))).await;
+    assert_eq!(typed["known"], false);
 }
