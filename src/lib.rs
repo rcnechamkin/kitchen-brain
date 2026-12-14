@@ -135,6 +135,7 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/sets/{id}", delete(delete_set))
         .route("/api/v1/shopping", get(shopping).delete(done_shopping))
         .route("/api/v1/export", get(export))
+        .route("/api/v1/inventory", get(inventory_look).post(inventory_change))
         .fallback_service(web)
         .with_state(App { db, cfg: Arc::new(cfg) })
 }
@@ -526,4 +527,76 @@ async fn export(State(app): State<App>) -> AppResult<impl IntoResponse> {
         ],
         store::export(&app.db).await?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChangeBody {
+    request_id: String,
+    action: store::Action,
+    item: Option<String>,
+    item_id: Option<Uuid>,
+    list: Option<String>,
+    quantity: Option<i32>,
+    #[serde(default)]
+    create: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LookQuery {
+    item: Option<String>,
+    item_id: Option<Uuid>,
+}
+
+/// A request id: 8-100 letters, digits and `-_.:` (a UUID is fine).
+fn request_id(raw: &str) -> AppResult<&str> {
+    let ok = (8..=100).contains(&raw.len()) && raw.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c));
+    if ok { Ok(raw) } else { Err(AppError::Invalid("requestId must be 8-100 letters, digits or -_.:")) }
+}
+
+/// For other programs (Kern's assistant): "we're out of / low on / have / bought X",
+/// once per request id. Needs the API key when one is set. See `store::apply_change`.
+async fn inventory_change(State(app): State<App>, headers: HeaderMap, Json(raw): Json<Value>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let body: ChangeBody = serde_json::from_value(raw.clone()).map_err(|_| {
+        AppError::Invalid("body must be {requestId, action: out|low|have|bought, item or itemId, list?, quantity?, create?}")
+    })?;
+    let id = request_id(&body.request_id)?;
+    let item = body.item.as_deref().map(clean).transpose()?;
+    if body.action != store::Action::Out && (body.list.is_some() || body.quantity.is_some() || body.create) {
+        return Err(AppError::Invalid("list, quantity and create only go with out"));
+    }
+    let named = match body.list.as_deref() {
+        Some(name) => {
+            let found = named_list(&app, Some(name)).await?;
+            if found.is_none() && !voice::ANY_LIST.contains(&names::key(name).as_str()) {
+                return Err(AppError::Invalid("no such store"));
+            }
+            found
+        }
+        None => None,
+    };
+    let fallback = default_list(&app).await?;
+    let who = who(&headers);
+    let change = store::Change {
+        request_id: id,
+        request: &raw,
+        action: body.action,
+        item_id: body.item_id,
+        item,
+        list: named.as_ref(),
+        default_list: &fallback,
+        quantity: body.quantity,
+        create: body.create,
+        who: &who,
+    };
+    Ok(Json(store::apply_change(&app.db, change).await?))
+}
+
+/// For other programs: where one item stands, by `item` (name) or `itemId`. Changes nothing.
+async fn inventory_look(State(app): State<App>, headers: HeaderMap, Query(q): Query<LookQuery>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let item = q.item.as_deref().map(clean).transpose()?;
+    Ok(Json(store::look_up(&app.db, q.item_id, item).await?))
 }

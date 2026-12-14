@@ -11,7 +11,8 @@
 //! what the buying-frequency and run-out numbers are computed from.
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -197,6 +198,8 @@ pub enum Source {
     Voice,
     App,
     Pantry,
+    /// Another program on the household's behalf (Kern's assistant), through `apply_change`.
+    Assistant,
 }
 
 impl Source {
@@ -205,6 +208,7 @@ impl Source {
             Source::Voice => "voice",
             Source::App => "app",
             Source::Pantry => "pantry",
+            Source::Assistant => "assistant",
         }
     }
 }
@@ -1211,30 +1215,35 @@ pub async fn pantry(db: &PgPool) -> AppResult<Vec<Staple>> {
 /// to the history (Out then straight back to Have leaves no run-out). UNKNOWN is only an undo.
 pub async fn set_stock(db: &PgPool, item_id: Uuid, state: Stock, default_list: &ListSummary, who: &str) -> AppResult<()> {
     let mut tx = db.begin().await?;
+    set_stock_in(&mut tx, item_id, state, default_list.id, Source::Pantry, who).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn set_stock_in(tx: &mut PgConnection, item_id: Uuid, state: Stock, default_list: Uuid, source: Source, who: &str) -> AppResult<()> {
     let found: Option<(Option<Uuid>,)> =
         sqlx::query_as("SELECT usual_list_id FROM items WHERE id = $1").bind(item_id).fetch_optional(&mut *tx).await?;
     let Some((usual,)) = found else {
         return Err(AppError::NotFound("no such item"));
     };
-    if forget_fresh_mark(&mut tx, item_id).await? {
-        state_from_log(&mut tx, item_id).await?;
+    if forget_fresh_mark(&mut *tx, item_id).await? {
+        state_from_log(&mut *tx, item_id).await?;
     }
     if state != Stock::Out {
         sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
     }
     match state {
         Stock::Out => {
-            put_on_list(&mut tx, usual.unwrap_or(default_list.id), item_id, Source::Pantry, who, None).await?;
+            put_on_list(&mut *tx, usual.unwrap_or(default_list), item_id, source, who, None).await?;
         }
         Stock::Stocked | Stock::Low => {
-            if set_state(&mut tx, item_id, state).await? {
+            if set_state(&mut *tx, item_id, state).await? {
                 let kind = if state == Stock::Low { "LOW" } else { "HAVE" };
-                record(&mut tx, item_id, kind, Source::Pantry, None, who).await?;
+                record(&mut *tx, item_id, kind, source, None, who).await?;
             }
         }
         Stock::Unknown => {}
     }
-    tx.commit().await?;
     Ok(())
 }
 
@@ -1242,9 +1251,15 @@ pub async fn set_stock(db: &PgPool, item_id: Uuid, state: Stock, default_list: &
 /// or "we have it" said on purpose (it resets the item's clock even if it was already Have).
 /// A repeat within minutes is the same one.
 pub async fn restock(db: &PgPool, item_id: Uuid, how: Restock, source: Source, who: &str) -> AppResult<()> {
-    let kind = if how == Restock::Bought { "BOUGHT" } else { "HAVE" };
     let mut tx = db.begin().await?;
-    require(&mut tx, "items", item_id, "no such item").await?;
+    restock_in(&mut tx, item_id, how, source, who).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn restock_in(tx: &mut PgConnection, item_id: Uuid, how: Restock, source: Source, who: &str) -> AppResult<()> {
+    let kind = if how == Restock::Bought { "BOUGHT" } else { "HAVE" };
+    require(&mut *tx, "items", item_id, "no such item").await?;
     sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
     let repeat: bool = sqlx::query_scalar(&format!(
         "SELECT COALESCE((SELECT kind = $2 AND at > now() - interval '{UNDO_WINDOW}'
@@ -1255,11 +1270,10 @@ pub async fn restock(db: &PgPool, item_id: Uuid, how: Restock, source: Source, w
     .fetch_one(&mut *tx)
     .await?;
     if !repeat {
-        forget_fresh_out(&mut tx, item_id).await?;
-        set_state(&mut tx, item_id, Stock::Stocked).await?;
-        record(&mut tx, item_id, kind, source, None, who).await?;
+        forget_fresh_out(&mut *tx, item_id).await?;
+        set_state(&mut *tx, item_id, Stock::Stocked).await?;
+        record(&mut *tx, item_id, kind, source, None, who).await?;
     }
-    tx.commit().await?;
     Ok(())
 }
 
@@ -1615,4 +1629,240 @@ pub async fn export(db: &PgPool) -> AppResult<String> {
     )
     .fetch_one(db)
     .await?)
+}
+
+// ---------------------------------------------------------------------------
+// Changes asked for by other programs (Kern's assistant, a Shortcut).
+//
+// A program sends what a person said ("we're out of oat milk") as one change
+// with a request id it chose. The name has to match a catalog item exactly
+// (plural forms allowed); anything looser comes back as a question with the
+// nearest items and changes nothing, so a guess is never applied. The change
+// itself goes through the same rules as the voice routes. The same request id
+// again returns the first reply and changes nothing.
+// ---------------------------------------------------------------------------
+
+/// What happened, in the household's words.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    /// "We're out of X": it goes on a list and shows Out (as voice "add").
+    Out,
+    /// "We're running low on X" (as voice "low").
+    Low,
+    /// "We have X" (as voice "have").
+    Have,
+    /// "We bought X" (as voice "bought").
+    Bought,
+}
+
+pub struct Change<'a> {
+    pub request_id: &'a str,
+    /// The body as received, kept to refuse the same id with a different change.
+    pub request: &'a Value,
+    pub action: Action,
+    /// Catalog id, when the caller already knows it (say, after asking the person).
+    pub item_id: Option<Uuid>,
+    /// Name as said, when it does not.
+    pub item: Option<&'a str>,
+    /// Out only: the store named, else the item's usual store, else `default_list`.
+    pub list: Option<&'a ListSummary>,
+    pub default_list: &'a ListSummary,
+    pub quantity: Option<i32>,
+    /// Out only: if no item has exactly this name, make one (aisle guessed as for a typed add).
+    pub create: bool,
+    pub who: &'a str,
+}
+
+/// An item as it stands: its coarse state and the lists it is waiting on.
+#[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemNow {
+    pub id: Uuid,
+    pub name: String,
+    pub state: String,
+    pub staple: bool,
+    pub lists: Vec<String>,
+}
+
+const ITEM_NOW: &str = "SELECT i.id, i.name, i.stock_state AS state, i.is_staple AS staple,
+        ARRAY(SELECT l.name FROM list_entries e JOIN lists l ON l.id = e.list_id
+              WHERE e.item_id = i.id AND NOT e.checked ORDER BY l.position, l.name) AS lists
+     FROM items i";
+
+const MAX_CANDIDATES: usize = 5;
+
+enum Found {
+    Item(Uuid),
+    /// Not exact; these are near.
+    Ask(Vec<ItemNow>),
+    Unknown,
+}
+
+async fn item_now(tx: &mut PgConnection, id: Uuid) -> AppResult<ItemNow> {
+    Ok(sqlx::query_as(&format!("{ITEM_NOW} WHERE i.id = $1")).bind(id).fetch_one(tx).await?)
+}
+
+/// Exact name (or plural form) first. Otherwise the nearest names, for the caller to
+/// ask about: the one that sounds nearly the same, then names whose words all appear
+/// in what was said or that contain every word said ("milk" -> Milk, Oat Milk).
+async fn match_name(tx: &mut PgConnection, raw: &str) -> AppResult<Found> {
+    if let Some((id, _, _)) = find_item(&mut *tx, raw).await? {
+        return Ok(Found::Item(id));
+    }
+    let all: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM items ORDER BY lower(name)").fetch_all(&mut *tx).await?;
+    let names: Vec<String> = all.iter().map(|(_, name)| name.clone()).collect();
+    let stem = |w: &str| w.trim_end_matches('s').to_string();
+    let words = |s: &str| -> Vec<String> { names::spoken(s).split(' ').filter(|w| !w.is_empty()).map(stem).collect() };
+    let asked = words(raw);
+    let mut picks: Vec<usize> = names::closest(raw, &names).into_iter().collect();
+    if !asked.is_empty() {
+        for (at, name) in names.iter().enumerate() {
+            let have = words(name);
+            let near = asked.iter().all(|w| have.contains(w)) || (!have.is_empty() && have.iter().all(|w| asked.contains(w)));
+            if near && !picks.contains(&at) {
+                picks.push(at);
+            }
+        }
+    }
+    picks.truncate(MAX_CANDIDATES);
+    if picks.is_empty() {
+        return Ok(Found::Unknown);
+    }
+    let mut out = Vec::with_capacity(picks.len());
+    for at in picks {
+        out.push(item_now(&mut *tx, all[at].0).await?);
+    }
+    Ok(Found::Ask(out))
+}
+
+/// Read only: where an item stands, by id or by name (exact, else the nearest to ask about).
+pub async fn look_up(db: &PgPool, item_id: Option<Uuid>, raw: Option<&str>) -> AppResult<Value> {
+    let mut conn = db.acquire().await?;
+    let found = match (item_id, raw) {
+        (Some(id), _) => {
+            require(&mut conn, "items", id, "no such item").await?;
+            Found::Item(id)
+        }
+        (None, Some(raw)) => match_name(&mut conn, raw).await?,
+        (None, None) => return Err(AppError::Invalid("item or itemId is required")),
+    };
+    Ok(match found {
+        Found::Item(id) => json!({ "outcome": "found", "item": item_now(&mut conn, id).await?, "candidates": [] }),
+        Found::Ask(near) => json!({ "outcome": "ask", "item": null, "candidates": near }),
+        Found::Unknown => json!({ "outcome": "unknown", "item": null, "candidates": [] }),
+    })
+}
+
+async fn events_for(tx: &mut PgConnection, item_id: Uuid) -> AppResult<i64> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM item_events WHERE item_id = $1").bind(item_id).fetch_one(tx).await?)
+}
+
+/// Make one change, once. Replies:
+///   outcome "applied": done. `changed` is false when the item was already that way.
+///     `logged` is the net change in history rows: a purchase or change of mind within
+///     10 minutes replaces the fresh mark rather than adding one, so it can be 0 or -1.
+///   outcome "ask": no item has exactly that name; `candidates` are the nearest. Nothing changed.
+///   outcome "unknown": nothing like it in the catalog. Nothing changed.
+/// `replayed` is true when this request id was seen before: the reply is the first one
+/// and nothing changed this time. Errors are not remembered, so a failed request can be retried.
+pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
+    if c.quantity.is_some_and(|q| !(1..=99).contains(&q)) {
+        return Err(AppError::Invalid("quantity must be 1-99"));
+    }
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM applied_requests WHERE at < now() - interval '30 days'").execute(&mut *tx).await?;
+    // A second request with the same id waits here for the first to finish.
+    let claimed = sqlx::query(
+        "INSERT INTO applied_requests (request_id, request, reply) VALUES ($1, $2::jsonb, '{}')
+         ON CONFLICT (request_id) DO NOTHING",
+    )
+    .bind(c.request_id)
+    .bind(c.request.to_string())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if !claimed {
+        let (request, reply): (String, String) =
+            sqlx::query_as("SELECT request::text, reply::text FROM applied_requests WHERE request_id = $1")
+                .bind(c.request_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        let request: Value = serde_json::from_str(&request).unwrap_or(Value::Null);
+        if request != *c.request {
+            return Err(AppError::Conflict("request id was already used for a different change"));
+        }
+        let mut reply: Value = serde_json::from_str(&reply).unwrap_or_else(|_| json!({}));
+        reply["replayed"] = json!(true);
+        return Ok(reply);
+    }
+
+    let found = match (c.item_id, c.item) {
+        (Some(id), _) => {
+            require(&mut tx, "items", id, "no such item").await?;
+            Found::Item(id)
+        }
+        (None, Some(raw)) => match_name(&mut tx, raw).await?,
+        (None, None) => return Err(AppError::Invalid("item or itemId is required")),
+    };
+    let mut created = false;
+    let item_id = match (found, c.item) {
+        (Found::Item(id), _) => Some(id),
+        (_, Some(raw)) if c.create && c.action == Action::Out => {
+            created = true;
+            Some(new_item(&mut tx, raw, &names::variants(raw)[0]).await?)
+        }
+        (Found::Ask(near), _) => {
+            let reply = json!({ "requestId": c.request_id, "replayed": false, "outcome": "ask", "action": c.action,
+                                "item": null, "candidates": near });
+            return keep_reply(tx, c.request_id, reply).await;
+        }
+        _ => None,
+    };
+    let Some(item_id) = item_id else {
+        let reply = json!({ "requestId": c.request_id, "replayed": false, "outcome": "unknown", "action": c.action,
+                            "item": null, "candidates": [] });
+        return keep_reply(tx, c.request_id, reply).await;
+    };
+
+    let before = item_now(&mut tx, item_id).await?;
+    let logged_before = events_for(&mut tx, item_id).await?;
+    let mut list = None;
+    match c.action {
+        Action::Out => {
+            let usual: Option<ListSummary> = match c.list {
+                Some(_) => None,
+                None => sqlx::query_as("SELECT l.id, l.name FROM lists l JOIN items i ON i.usual_list_id = l.id WHERE i.id = $1")
+                    .bind(item_id)
+                    .fetch_optional(&mut *tx)
+                    .await?,
+            };
+            let target = c.list.or(usual.as_ref()).unwrap_or(c.default_list);
+            put_on_list(&mut tx, target.id, item_id, Source::Assistant, c.who, c.quantity).await?;
+            list = Some(target.name.clone());
+        }
+        Action::Low => set_stock_in(&mut tx, item_id, Stock::Low, c.default_list.id, Source::Assistant, c.who).await?,
+        Action::Have => set_stock_in(&mut tx, item_id, Stock::Stocked, c.default_list.id, Source::Assistant, c.who).await?,
+        Action::Bought => restock_in(&mut tx, item_id, Restock::Bought, Source::Assistant, c.who).await?,
+    }
+    let logged = events_for(&mut tx, item_id).await? - logged_before;
+    let after = item_now(&mut tx, item_id).await?;
+    let changed = created || logged != 0 || after.state != before.state || after.lists != before.lists;
+    let reply = json!({
+        "requestId": c.request_id, "replayed": false, "outcome": "applied", "action": c.action,
+        "item": after, "before": before.state, "changed": changed, "created": created, "list": list,
+        "logged": logged, "candidates": [],
+    });
+    keep_reply(tx, c.request_id, reply).await
+}
+
+async fn keep_reply(mut tx: sqlx::Transaction<'_, sqlx::Postgres>, request_id: &str, reply: Value) -> AppResult<Value> {
+    sqlx::query("UPDATE applied_requests SET reply = $2::jsonb WHERE request_id = $1")
+        .bind(request_id)
+        .bind(reply.to_string())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(reply)
 }

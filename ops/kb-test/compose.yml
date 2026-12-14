@@ -1,0 +1,66 @@
+# Kitchen Brain TEST environment (synthetic data only) for Kern First Light.
+# Separate project, database volume and port from the household's Kitchen Brain.
+#   cd ops/kb-test && docker compose -p kb-test up -d --build && ./seed.sh
+# Full how-to: kern repo docs/phase-0.5/kb-test-env.md
+name: kb-test
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: brain
+      POSTGRES_PASSWORD: kb-test
+      POSTGRES_DB: kitchen_brain
+    volumes:
+      - kbtest-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brain -d kitchen_brain"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build:
+      context: ../..
+    image: kb-test-api:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://brain:kb-test@db:5432/kitchen_brain
+      DEFAULT_LIST: Fred Meyer
+      # Required: POST/GET /api/v1/inventory and the voice routes need it in X-API-Key.
+      BRAIN_API_KEY: ${KB_TEST_API_KEY:?put KB_TEST_API_KEY in ops/kb-test/.env}
+    ports:
+      - "127.0.0.1:8611:8600"
+      - "10.0.0.144:8611:8600"
+
+  # docker compose -p kb-test --profile test run --rm test
+  # Each test makes and drops its own database on this project's Postgres.
+  # The cargo caches are shared with the kitchen-brain-dev test service (caches only, no data).
+  test:
+    profiles: ["test"]
+    image: rust:1-bookworm
+    working_dir: /src
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://brain:kb-test@db:5432/kitchen_brain
+      CARGO_TARGET_DIR: /target
+    volumes:
+      - ../..:/src
+      - kb-cargo:/usr/local/cargo/registry
+      - kb-target:/target
+    command: cargo test
+
+volumes:
+  kbtest-pgdata:
+  kb-cargo:
+    external: true
+    name: kitchen-brain-dev_kb-cargo
+  kb-target:
+    external: true
+    name: kitchen-brain-dev_kb-target

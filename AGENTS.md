@@ -91,6 +91,18 @@ consumption, scans barcodes or types quantities.
 - The puck runs custom firmware (`ha/voice-pe`) with a "Hey Jimmy" wake word
   trained on Avrana (`ha/wakeword`). HA's stock firmware update is hidden, since
   it would drop Hey Jimmy; rebuild from `puck.yaml` instead.
+- Other programs (Kern's assistant) change stock through one route,
+  POST /api/v1/inventory {requestId, action: out|low|have|bought, item or
+  itemId, list?, quantity?, create?}, and read it through GET
+  /api/v1/inventory?item= (or itemId=). Both need the API key when one is set.
+  Each action follows the voice route of the same name. The name must match
+  exactly (plural forms allowed); anything looser comes back as
+  outcome "ask" with up to five candidates and changes nothing, because a model
+  or a program never gets to guess. Unknown names are only made with
+  create (out only). The request id makes it happen once: the same id again
+  returns the first reply with replayed true and adds no history; the same id
+  with another body is 409. Errors are not remembered. Replies are kept 30
+  days (`applied_requests`). History rows say source `assistant`.
 - Voice questions change nothing: "do we have X?" (`/voice/check`) and
   "what's running low?" (`/voice/running-low`).
 - "Move X to the Y list" (`/voice/move`) and "clear the Y list" (`/voice/clear`)
@@ -104,6 +116,9 @@ consumption, scans barcodes or types quantities.
   Avrana (90 days). The puck only streams audio after its wake word, so it is
   also the wake log: `python3 wake-report.py parakeet-data/heard.jsonl` lists
   likely false wakes, to tune Hey Jimmy's cutoff.
+- `ops/kb-test/` is a separate test copy for Kern (compose project `kb-test`,
+  port 8611, its own database, made-up data from `seed.sh`). It never holds
+  household data. How to run it: kern repo `docs/phase-0.5/kb-test-env.md`.
 - Database backups: `ops/backup-db.sh`, nightly from cron on NetBox at 03:30
   UTC, to `~/kitchen/backups` and a copy in Avrana's `~/backups/kitchen-brain`,
   30 days each. Restoring is tested. Each run reports to Home Assistant through
