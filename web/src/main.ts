@@ -1,5 +1,5 @@
 // Kitchen: offline-first shopping list and pantry.
-import { markSeen, onAction, whenShown } from "./actions";
+import { keyFromAddress, markSeen, onAction, whenShown } from "./actions";
 import { checkStatus, loadOrigin, onKernChange, pairFromAddress } from "./kern";
 import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
@@ -80,6 +80,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").cat
 void navigator.storage?.persist?.();
 
 applySettings();
+keyFromAddress();
 pairFromAddress();
 render();
 void sync();

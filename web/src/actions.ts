@@ -452,9 +452,22 @@ function recategorize(): void {
 
 // ---- This phone's settings ----
 
+/** Pasted keys often carry the .env line ("BRAIN_API_KEY=...") or spaces; keep only the key. */
+const cleanKey = (raw: string): string => raw.trim().replace(/^BRAIN_API_KEY\s*=\s*/i, "").replace(/\s+/g, "");
+
+/** Opened from the key QR (ops/key-qr.sh) with `#household-key=…`: keep the key, then take it out of the address bar. */
+export function keyFromAddress(): void {
+  const m = /^#household-key=(.+)$/.exec(location.hash);
+  if (!m) return;
+  state.key = cleanKey(decodeURIComponent(m[1]!));
+  state.locked = false;
+  save();
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
 /** The household key (BRAIN_API_KEY) for this phone; anything waiting is sent with it. */
 export function setKey(raw: string): void {
-  state.key = raw.trim();
+  state.key = cleanKey(raw);
   state.locked = false;
   save();
   redraw();
