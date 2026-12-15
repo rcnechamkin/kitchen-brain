@@ -4,6 +4,13 @@
 # Run once after `up` on a fresh volume (re-running adds a little more history).
 set -euo pipefail
 BASE="${KB_TEST_URL:-http://127.0.0.1:8611}"
+BASE="${BASE%/}"
+# This writes made-up data. Only ever into kb-test on this machine (port 8611):
+# never kitchen-prod (8600), kitchen-brain-dev, or anything on another host.
+case "${BASE%/}" in
+  http://127.0.0.1:8611 | http://localhost:8611) ;;
+  *) echo "seed.sh: refusing to seed $BASE (only http://127.0.0.1:8611 or http://localhost:8611)" >&2; exit 2 ;;
+esac
 WHO="Seed"
 KEY="${KB_TEST_API_KEY:-$(sed -n 's/^KB_TEST_API_KEY=//p' "$(dirname "$0")/.env")}"
 H=(-sf -H 'content-type: application/json' -H "x-who: $WHO" -H "x-api-key: $KEY")

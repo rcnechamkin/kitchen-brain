@@ -103,11 +103,18 @@ consumption, scans barcodes or types quantities.
   Each action follows the voice route of the same name. The name must match
   exactly (plural forms allowed); anything looser comes back as
   outcome "ask" with up to five candidates and changes nothing, because a model
-  or a program never gets to guess. Unknown names are only made with
-  create (out only). The request id makes it happen once: the same id again
-  returns the first reply with replayed true and adds no history; the same id
+  or a program never gets to guess. Only a name that matches nothing at all is
+  made, and only with create (out only, with `item`): a near name with create
+  is still "ask". Send exactly one of `item` or `itemId` (both or neither is
+  400). The request id makes it happen once: the same id again returns the
+  first reply with replayed true and adds no history, and that includes "ask"
+  and "unknown" replies (answer a question with a new request id); the same id
   with another body is 409. Errors are not remembered. Replies are kept 30
-  days (`applied_requests`). History rows say source `assistant`.
+  days (`applied_requests`), after which an id can be used again. Quantity is
+  1-99; names are 1-120 characters with no control characters. History rows
+  say source `assistant`.
+- `ops/kb-test/seed.sh` refuses any target but http://127.0.0.1:8611 or
+  http://localhost:8611 (`ops/kb-test/seed-guard.test.sh` checks it).
 - Voice questions change nothing: "do we have X?" (`/voice/check`),
   "what's running low?" (`/voice/running-low`) and "what can we make tonight?"
   (`/voice/tonight`).

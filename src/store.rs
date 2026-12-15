@@ -1799,17 +1799,21 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
     }
 
     let found = match (c.item_id, c.item) {
-        (Some(id), _) => {
+        (Some(_), Some(_)) => return Err(AppError::BadRequest("send item or itemId, not both")),
+        (Some(id), None) => {
             require(&mut tx, "items", id, "no such item").await?;
             Found::Item(id)
         }
         (None, Some(raw)) => match_name(&mut tx, raw).await?,
-        (None, None) => return Err(AppError::Invalid("item or itemId is required")),
+        (None, None) => return Err(AppError::BadRequest("item or itemId is required")),
     };
     let mut created = false;
     let item_id = match (found, c.item) {
         (Found::Item(id), _) => Some(id),
-        (_, Some(raw)) if c.create && c.action == Action::Out => {
+        // Only a name that matches nothing at all is made. A near name is always a
+        // question first, even with create: "dishwashr pods" must not become a twin
+        // of Dishwasher Pods.
+        (Found::Unknown, Some(raw)) if c.create && c.action == Action::Out => {
             created = true;
             Some(new_item(&mut tx, raw, &names::variants(raw)[0]).await?)
         }

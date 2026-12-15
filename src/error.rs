@@ -8,6 +8,8 @@ pub enum AppError {
     NotFound(&'static str),
     Unauthorized,
     Invalid(&'static str),
+    /// The request contradicts itself (400), as opposed to a well-formed one we won't do (422).
+    BadRequest(&'static str),
     /// The same request id was sent before with a different change.
     Conflict(&'static str),
     Db(sqlx::Error),
@@ -25,6 +27,7 @@ impl IntoResponse for AppError {
             AppError::NotFound(what) => (StatusCode::NOT_FOUND, what.to_string()),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "bad api key".to_string()),
             AppError::Invalid(why) => (StatusCode::UNPROCESSABLE_ENTITY, why.to_string()),
+            AppError::BadRequest(why) => (StatusCode::BAD_REQUEST, why.to_string()),
             AppError::Conflict(why) => (StatusCode::CONFLICT, why.to_string()),
             AppError::Db(e) => {
                 eprintln!("database error: {e}");

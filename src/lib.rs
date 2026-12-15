@@ -206,6 +206,10 @@ fn clean(item: &str) -> AppResult<&str> {
     if item.is_empty() || item.chars().count() > 120 {
         return Err(AppError::Invalid("item must be 1-120 characters"));
     }
+    // NUL can't go in a Postgres text column (it was a 500); no other control characters either.
+    if item.chars().any(char::is_control) {
+        return Err(AppError::Invalid("item can't contain control characters"));
+    }
     Ok(item)
 }
 
@@ -630,7 +634,16 @@ async fn inventory_change(State(app): State<App>, headers: HeaderMap, Json(raw):
         AppError::Invalid("body must be {requestId, action: out|low|have|bought, item or itemId, list?, quantity?, create?}")
     })?;
     let id = request_id(&body.request_id)?;
+    // Exactly one of item / itemId, checked before anything is claimed or looked up.
+    match (&body.item, &body.item_id) {
+        (Some(_), Some(_)) => return Err(AppError::BadRequest("send item or itemId, not both")),
+        (None, None) => return Err(AppError::BadRequest("item or itemId is required")),
+        _ => {}
+    }
     let item = body.item.as_deref().map(clean).transpose()?;
+    if body.create && body.item.is_none() {
+        return Err(AppError::BadRequest("create needs item (a name), not itemId"));
+    }
     if body.action != store::Action::Out && (body.list.is_some() || body.quantity.is_some() || body.create) {
         return Err(AppError::Invalid("list, quantity and create only go with out"));
     }

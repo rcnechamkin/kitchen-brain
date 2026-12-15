@@ -1092,6 +1092,145 @@ async fn the_four_actions_follow_the_voice_rules(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_near_name_is_asked_about_even_with_create(pool: PgPool) {
+    let app = keyed_app(pool);
+    let (_, before) = call(&app, "GET", "/api/v1/items", None).await;
+    let (status, reply) = kern(&app, "POST", "/api/v1/inventory",
+        Some(json!({ "requestId": "kern-near-1", "action": "out", "item": "dishwashr pods", "create": true }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply["outcome"], "ask");
+    assert_eq!(reply["candidates"][0]["name"], "Dishwasher Pods");
+    // No twin was made, nothing went on a list, nothing was logged.
+    let (_, after) = call(&app, "GET", "/api/v1/items", None).await;
+    assert_eq!(before, after);
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+    assert_eq!(event_count(&app).await, 0);
+}
+
+#[sqlx::test]
+async fn item_and_item_id_must_not_both_be_sent(pool: PgPool) {
+    let app = keyed_app(pool);
+    let (_, found) = kern(&app, "GET", "/api/v1/inventory?item=oat%20milk", None).await;
+    let oat = found["item"]["id"].as_str().unwrap().to_string();
+    let send = |body: Value| kern(&app, "POST", "/api/v1/inventory", Some(body));
+
+    // Both: which one was meant is unknown, so neither is used.
+    let (status, said) = send(json!({ "requestId": "kern-both-1", "action": "out", "item": "paper towels", "itemId": oat })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+    // Neither.
+    let (status, _) = send(json!({ "requestId": "kern-both-2", "action": "out" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // create makes an item from a name, so it can't go with an id.
+    let (status, _) = send(json!({ "requestId": "kern-both-3", "action": "out", "itemId": oat, "create": true })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(event_count(&app).await, 0);
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+
+    // Refused before the id was claimed: it is still free for a good request.
+    let (status, ok) = send(json!({ "requestId": "kern-both-1", "action": "out", "itemId": oat })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ok["replayed"], false);
+    assert_eq!(ok["item"]["name"], "Oat Milk");
+}
+
+#[sqlx::test]
+async fn an_ask_is_kept_and_replayed_like_any_reply(pool: PgPool) {
+    let app = keyed_app(pool);
+    let body = json!({ "requestId": "kern-ask-1", "action": "low", "item": "dishwashr pods" });
+    let (_, first) = kern(&app, "POST", "/api/v1/inventory", Some(body.clone())).await;
+    assert_eq!(first["outcome"], "ask");
+    assert_eq!(first["replayed"], false);
+    // A retry of the same request gets the same question back, marked as a replay
+    // (the stored reply, not a fresh look), and still changes nothing.
+    let (status, again) = kern(&app, "POST", "/api/v1/inventory", Some(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["outcome"], "ask");
+    assert_eq!(again["candidates"], first["candidates"]);
+    // So is an unknown.
+    let unknown = json!({ "requestId": "kern-ask-2", "action": "out", "item": "Zorblax" });
+    let (_, u1) = kern(&app, "POST", "/api/v1/inventory", Some(unknown.clone())).await;
+    let (_, u2) = kern(&app, "POST", "/api/v1/inventory", Some(unknown)).await;
+    assert_eq!(u1["outcome"], "unknown");
+    assert_eq!((u2["outcome"].clone(), u2["replayed"].clone()), (json!("unknown"), json!(true)));
+    // Answering the question is a new request with a new id.
+    let id = first["candidates"][0]["id"].as_str().unwrap();
+    let (_, done) = kern(&app, "POST", "/api/v1/inventory",
+        Some(json!({ "requestId": "kern-ask-3", "action": "low", "itemId": id }))).await;
+    assert_eq!(done["outcome"], "applied");
+    assert_eq!(event_count(&app).await, 1);
+}
+
+#[sqlx::test]
+async fn request_ids_are_forgotten_after_thirty_days(pool: PgPool) {
+    let app = keyed_app(pool.clone());
+    let old = |id: &str, days: i32| {
+        let pool = pool.clone();
+        let id = id.to_string();
+        async move {
+            sqlx::query("INSERT INTO applied_requests (request_id, request, reply, at)
+                         VALUES ($1, '{\"requestId\":\"x\"}'::jsonb, '{}'::jsonb, now() - make_interval(days => $2))")
+                .bind(id).bind(days).execute(&pool).await.unwrap();
+        }
+    };
+    old("kern-old-31", 31).await;
+    old("kern-old-29", 29).await;
+    // Any change prunes the 31-day-old id...
+    let (status, _) = kern(&app, "POST", "/api/v1/inventory",
+        Some(json!({ "requestId": "kern-prune-1", "action": "out", "item": "eggs" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let left: Vec<String> = sqlx::query_scalar("SELECT request_id FROM applied_requests ORDER BY request_id")
+        .fetch_all(&pool).await.unwrap();
+    assert_eq!(left, vec!["kern-old-29", "kern-prune-1"]);
+    // ...so it can be used again (a different change, applied), while the 29-day one is still held.
+    let (status, reused) = kern(&app, "POST", "/api/v1/inventory",
+        Some(json!({ "requestId": "kern-old-31", "action": "out", "item": "bananas" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reused["outcome"], "applied");
+    assert_eq!(reused["replayed"], false);
+    let (status, _) = kern(&app, "POST", "/api/v1/inventory",
+        Some(json!({ "requestId": "kern-old-29", "action": "out", "item": "bananas" }))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[sqlx::test]
+async fn quantities_and_names_at_the_edges(pool: PgPool) {
+    let app = keyed_app(pool);
+    let send = |id: &str, extra: Value| {
+        let mut body = json!({ "requestId": id, "action": "out", "item": "paper towels" });
+        for (k, v) in extra.as_object().unwrap() { body[k] = v.clone(); }
+        kern(&app, "POST", "/api/v1/inventory", Some(body))
+    };
+    for (n, q) in [json!(0), json!(100), json!(-1), json!(1.5), json!("2")].into_iter().enumerate() {
+        let (status, _) = send(&format!("kern-q-bad-{n}"), json!({ "quantity": q })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "quantity {q}");
+    }
+    // A NUL or other control character in the name is refused, not a database error.
+    for (n, name) in ["oat\u{0}milk", "oat\nmilk", "   "].into_iter().enumerate() {
+        let (status, _) = kern(&app, "POST", "/api/v1/inventory",
+            Some(json!({ "requestId": format!("kern-name-{n}"), "action": "out", "item": name }))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "item {name:?}");
+    }
+    let long = "x".repeat(121);
+    let (status, _) = kern(&app, "POST", "/api/v1/inventory",
+        Some(json!({ "requestId": "kern-name-long", "action": "out", "item": long }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(event_count(&app).await, 0);
+
+    // 1 and 99 are fine.
+    let (status, one) = send("kern-q-1", json!({ "quantity": 1 })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(one["outcome"], "applied");
+    let (_, most) = kern(&app, "POST", "/api/v1/inventory",
+        Some(json!({ "requestId": "kern-q-99", "action": "out", "item": "eggs", "quantity": 99 }))).await;
+    assert_eq!(most["outcome"], "applied");
+    let id = list_id(&app, most["list"].as_str().unwrap()).await;
+    let (_, detail) = call(&app, "GET", &format!("/api/v1/lists/{id}"), None).await;
+    let eggs = detail["items"].as_array().unwrap().iter().find(|i| i["name"] == "Eggs").unwrap().clone();
+    assert_eq!(eggs["quantity"], 99);
+}
+
+#[sqlx::test]
 async fn looking_changes_nothing(pool: PgPool) {
     let app = keyed_app(pool);
     let (status, found) = kern(&app, "GET", "/api/v1/inventory?item=oat%20milks", None).await;
