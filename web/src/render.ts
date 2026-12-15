@@ -1,6 +1,6 @@
 // Draws the two places (List, Pantry) from the saved state.
 import {
-  addItem, addSet, find, keepInPantry, sortPantry, parseQuantity, bought, clearCart, haveTheRest, moveEntry, pickUp, removeEntry,
+  addItem, addSet, cartHere, find, keepInPantry, sortPantry, parseQuantity, bought, clearCart, haveTheRest, moveEntry, pickUp, removeEntry,
   setStock, show, showOnly, tapStaple, toggle,
 } from "./actions";
 import { button, el, icon } from "./dom";
@@ -10,6 +10,7 @@ import { canSend, kern, kernView, onFill, send } from "./kern";
 import { busy, holdable, moreButton, openMenu, type MenuAction } from "./menu";
 import { askSetName, openAisles, openCategories, openEntrySheet, openKitchen, openReview, openSettings, openStapleSheet } from "./sheet";
 import { currentEntries, isTemp, other, shownLists, state } from "./state";
+import { alsoHere, homeOf, sellsAt } from "./stores";
 import { tonightView } from "./tonight";
 import type { Entry, PantrySort, Staple, StockState, View } from "./types";
 
@@ -121,14 +122,17 @@ function tick(li: HTMLLIElement, on: boolean): void {
   li.querySelector(".body")?.setAttribute("aria-pressed", String(on));
 }
 
-/** Small print under a line: the note, the other store it's also on, who added or ticked it. */
+/** Small print under a line: the note, the store's list it's really on (a line shown here
+ *  from another store), the other store it's also on, who added or ticked it. */
 function entryNotes(entry: Entry): string {
   const here = state.list;
-  const twin = entry.checked
+  const home = homeOf(state.entries, entry);
+  const away = home && home !== here ? state.lists.find((l) => l.id === home) : undefined;
+  const twin = entry.checked || away
     ? undefined
     : state.lists.find((l) => l.id !== here && (state.entries[l.id] ?? []).some((e) => !e.checked && e.itemId && e.itemId === entry.itemId));
   const by = entry.checked ? other(entry.checkedBy) : other(entry.addedBy);
-  return [entry.note, twin && "Also on " + twin.name, by].filter(Boolean).join(" · ");
+  return [entry.note, away && "On " + away.name, twin && "Also on " + twin.name, by].filter(Boolean).join(" · ");
 }
 
 /** Added by the other person since this list was last looked at. */
@@ -149,7 +153,7 @@ function entryRow(entry: Entry): HTMLLIElement {
     },
     more: () => [
       { label: "Edit", act: () => openEntrySheet(entry) },
-      ...(entry.checked ? [] : shownLists().filter((l) => l.id !== state.list).map((l) => ({ label: "Move to " + l.name, act: () => moveEntry(entry, l.id) }))),
+      ...(entry.checked ? [] : shownLists().filter((l) => l.id !== homeOf(state.entries, entry)).map((l) => ({ label: "Move to " + l.name, act: () => moveEntry(entry, l.id) }))),
       { label: "Remove", act: () => removeEntry(entry), cls: "danger" },
     ],
     details: () => openEntrySheet(entry),
@@ -197,10 +201,10 @@ function pantryHints(): Map<string, Hint> {
   return hints;
 }
 
-/** Worth grabbing at this store: marked low and not on a list. */
+/** Worth grabbing at this store: marked low, sold here (any store, or one of its stores), and not on a list. */
 function pickups(): Staple[] {
   const waiting = listed();
-  return state.pantry.filter((s) => s.state === "LOW" && (!s.usualListId || s.usualListId === state.list) && !waiting.has(s.id));
+  return state.pantry.filter((s) => s.state === "LOW" && sellsAt(s, state.list) && !waiting.has(s.id));
 }
 
 function pickupRow(staple: Staple): HTMLLIElement {
@@ -227,9 +231,11 @@ function pickupRow(staple: Staple): HTMLLIElement {
 export const lead = (words: string, action?: Node, cls = ""): HTMLElement => el("p", { className: "lead " + cls }, words, ...(action ? [action] : []));
 
 function listView(): Node[] {
-  const entries = currentEntries();
-  const open = entries.filter((e) => !e.checked);
-  const done = entries.filter((e) => e.checked);
+  // This store's own lines, plus lines on other stores' lists that can be bought here too.
+  const own = currentEntries();
+  const open = [...own.filter((e) => !e.checked), ...(state.list ? alsoHere(state.entries, state.lists, state.list) : [])];
+  const done = state.list ? cartHere(state.list) : [];
+  const entries = [...open, ...done];
   const extra = state.settings.showPickups ? pickups() : [];
   const out: Node[] = [];
   for (const s of state.shopping.filter((s) => other(s.who))) {
@@ -369,7 +375,7 @@ function title(): Node {
   if (state.view === "kern") return el("h1", {}, "Kern");
   if (!state.lists.length) return el("i", { className: "skel-title" });
   if (state.view === "list") {
-    const open = (id: string): number => (state.entries[id] ?? []).filter((e) => !e.checked).length;
+    const open = (id: string): number => (state.entries[id] ?? []).filter((e) => !e.checked).length + alsoHere(state.entries, state.lists, id).length;
     return tabs("Stores", shownLists().map((l) => ({ name: l.name, count: open(l.id), on: l.id === state.list, pick: () => show("list", l.id) })));
   }
   const count = (s: StockState): number => state.pantry.filter((p) => p.state === s).length;
@@ -469,7 +475,7 @@ export function render(): void {
     return;
   }
   const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, kern.rev, kern.busy]);
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, kern.rev, kern.busy]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
   const here = `${place} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort}`;

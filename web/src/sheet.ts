@@ -10,6 +10,7 @@ import { kern, pairingForm, unpair } from "./kern";
 import { button, el } from "./dom";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
 import { DEFAULTS, isTemp, state } from "./state";
+import { flipStore, storesLabel, usualStores } from "./stores";
 import { sync } from "./sync";
 import type { Aisle, Category, Entry, ItemPatch, ItemStats, ListSummary, PantrySort, Settings, Staple } from "./types";
 
@@ -77,7 +78,8 @@ interface ItemFacts {
   aislePos: number;
   categoryId?: string | null;
   staple: boolean;
-  usualListId: string | null;
+  /** Its usual stores; [] = any store. */
+  usualListIds: string[];
   usualQuantity: number;
 }
 
@@ -121,6 +123,29 @@ export function openAislePicker(item: { itemId: string; name: string; aisle: str
 }
 
 const inAisle = (aisle: Aisle): number => state.pantry.filter((s) => s.aisle === aisle.name).length;
+
+/** Pick the stores a thing can be bought at: any store, or one or more. The first one
+ *  picked is where "out" files it; it shows on the others' lists too. */
+export function openStorePicker(item: ItemFacts, back: () => void = close): void {
+  const set = (ids: string[]): void => {
+    editItem(item.itemId, item, { usualListIds: ids });
+    item.usualListIds = ids;
+    openStorePicker(item, back);
+  };
+  const ids = item.usualListIds.filter((id) => state.lists.some((l) => l.id === id));
+  const choice = (label: string, on: boolean, act: () => void): HTMLLIElement =>
+    el("li", {}, Object.assign(button("choice", act, label), { ariaPressed: String(on) }));
+  const first = state.lists.find((l) => l.id === ids[0]);
+  open(
+    `${item.name} from`,
+    el("ul", { className: "choices" },
+      choice("Any store", !ids.length, () => set([])),
+      ...state.lists.map((l) => choice(l.name, ids.includes(l.id), () => set(flipStore(ids, l.id)))),
+    ),
+    el("p", { className: "count" }, first ? (ids.length > 1 ? `Goes on ${first.name}'s list. Shows at the others too.` : `Goes on ${first.name}'s list.`) : "Shows at every store."),
+    button("link back", back, "Done"),
+  );
+}
 
 /** Every aisle in store order; tap one to rename, move or delete it. */
 export function openAisles(back?: () => void): void {
@@ -195,11 +220,8 @@ function itemFields(item: ItemFacts, reopen: () => void = close): HTMLElement[] 
   const aisle = el("div", { className: "field" }, el("span", {}, "Aisle"), button("link", () => openAislePicker(item, reopen), item.aisle, `Aisle: ${item.aisle}. Change`));
   const kind = categoryOf(item);
   const category = el("div", { className: "field" }, el("span", {}, "Category"), button("link", () => openCategoryPicker(item, reopen), kind, `Category: ${kind}. Change`));
-  const store = select(
-    [["", "Any store"], ...state.lists.map((l): [string, string] => [l.id, l.name])],
-    item.usualListId ?? "",
-    (id) => patch({ usualListId: id || null }),
-  );
+  const where = storesLabel(item.usualListIds, state.lists);
+  const store = el("div", { className: "field" }, el("span", {}, "Usually from"), button("link", () => openStorePicker(item, reopen), where, `Usually from: ${where}. Change`));
   const keep = el("input", { type: "checkbox", checked: item.staple, role: "switch" });
   keep.onchange = () => patch({ staple: keep.checked });
   const usual = stepper(item.usualQuantity, (usualQuantity) => patch({ usualQuantity }), "usually");
@@ -208,7 +230,7 @@ function itemFields(item: ItemFacts, reopen: () => void = close): HTMLElement[] 
     field("Name", name),
     aisle,
     ...(state.categories.length ? [category] : []),
-    field("Usually from", store),
+    store,
     el("div", { className: "field" }, el("span", {}, "Usually get"), usual),
     field("Keep in Pantry", keep),
   ];
@@ -234,7 +256,7 @@ export function openEntrySheet(entry: Entry): void {
   const item =
     entry.itemId && !isTemp(entry.id)
       ? itemFields(
-          { ...entry, itemId: entry.itemId, staple: entry.staple ?? false, usualListId: entry.usualListId ?? null, usualQuantity: usualOf(entry.itemId) },
+          { ...entry, itemId: entry.itemId, staple: entry.staple ?? false, usualListIds: usualStores(entry), usualQuantity: usualOf(entry.itemId) },
           () => openEntrySheet(entry),
         )
       : [el("p", { className: "lead" }, "More once it's saved.")];
@@ -490,7 +512,7 @@ export function openStapleSheet(staple: Staple): void {
   open(
     staple.name,
     ...itemFields(
-      { ...staple, itemId: staple.id, staple: staple.staple ?? true, usualListId: staple.usualListId ?? null, usualQuantity: staple.usualQuantity ?? 1 },
+      { ...staple, itemId: staple.id, staple: staple.staple ?? true, usualListIds: usualStores(staple), usualQuantity: staple.usualQuantity ?? 1 },
       () => openStapleSheet(staple),
     ),
     closing("Bought", () => bought(staple.id)),

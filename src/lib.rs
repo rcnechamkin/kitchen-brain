@@ -89,6 +89,8 @@ struct EntryBody {
     quantity: Option<i32>,
     note: Option<String>,
     list_id: Option<Uuid>,
+    /// The store it was ticked in, for a line shown there from another store's list.
+    at: Option<Uuid>,
 }
 
 /// Tells "field left out" (None) from "field set to null" (Some(None)).
@@ -104,6 +106,9 @@ struct ItemBody {
     staple: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     usual_list_id: Option<Option<Uuid>>,
+    /// The set of usual stores (null or [] = any store).
+    #[serde(default, deserialize_with = "present")]
+    usual_list_ids: Option<Option<Vec<Uuid>>>,
     usual_quantity: Option<i32>,
     #[serde(default, deserialize_with = "present")]
     category_id: Option<Option<Uuid>>,
@@ -363,7 +368,9 @@ async fn voice_list(State(app): State<App>, headers: HeaderMap, Json(body): Json
         None => default_list(&app).await?,
     };
     let detail = store::list(&app.db, target.id).await?;
-    let open: Vec<String> = detail.items.into_iter().filter(|e| !e.checked).map(|e| e.name).collect();
+    // What can be bought there: its own lines, then ones on other lists that any store (or this one) sells.
+    let open: Vec<String> =
+        detail.items.into_iter().filter(|e| !e.checked).chain(detail.also_here).map(|e| e.name).collect();
     Ok(Json(json!({ "list": detail.name, "items": open, "speech": voice::read_list(&detail.name, &open) })))
 }
 
@@ -467,7 +474,7 @@ async fn update_entry(
         store::update_entry(&app.db, id, body.quantity, body.note.as_deref(), body.list_id).await?;
     }
     if let Some(checked) = body.checked {
-        store::set_checked(&app.db, id, checked, &who(&headers)).await?;
+        store::set_checked(&app.db, id, checked, &who(&headers), body.at).await?;
     }
     Ok(Json(json!({ "ok": true })))
 }
@@ -478,6 +485,7 @@ async fn update_item(State(app): State<App>, Path(id): Path<Uuid>, Json(body): J
         aisle_id: body.aisle_id,
         staple: body.staple,
         usual_list_id: body.usual_list_id,
+        usual_list_ids: body.usual_list_ids.map(Option::unwrap_or_default),
         usual_quantity: body.usual_quantity,
         category_id: body.category_id,
     };

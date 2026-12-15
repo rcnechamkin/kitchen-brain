@@ -42,7 +42,8 @@ export const api = {
   deleteStore: (id: string) => call<{ name: string; position: number; movedTo: string; moved: number }>("DELETE", `/lists/${id}`),
   deleteAisle: (id: string) => call<unknown>("DELETE", `/aisles/${id}`),
   add: (listId: string, item: string, quantity?: number) => call<Added>("POST", `/lists/${listId}/items`, { item, quantity }),
-  check: (entryId: string, checked: boolean) => call<unknown>("PATCH", `/entries/${entryId}`, { checked }),
+  /** `at`: the store it was ticked in, when the line is on another store's list. */
+  check: (entryId: string, checked: boolean, at?: string) => call<unknown>("PATCH", `/entries/${entryId}`, { checked, at }),
   updateEntry: (entryId: string, patch: EntryPatch) => call<unknown>("PATCH", `/entries/${entryId}`, patch),
   remove: (entryId: string) => call<unknown>("DELETE", `/entries/${entryId}`),
   updateItem: (itemId: string, patch: ItemPatch) => call<unknown>("PATCH", `/items/${itemId}`, patch),

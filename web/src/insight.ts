@@ -2,6 +2,7 @@
 // how often things get bought. Nothing is said without enough history to say it.
 import { snoozed } from "./actions";
 import { state } from "./state";
+import { sellsAt } from "./stores";
 import type { ItemStats } from "./types";
 
 const DAY = 86_400_000;
@@ -32,8 +33,8 @@ export const listed = (): Set<string | undefined> =>
   new Set(Object.values(state.entries).flat().filter((e) => !e.checked).map((e) => e.itemId));
 
 const atThisStore = (itemId: string, listId: string | null): boolean => {
-  const usual = state.pantry.find((s) => s.id === itemId)?.usualListId;
-  return !usual || usual === listId;
+  const staple = state.pantry.find((s) => s.id === itemId);
+  return !staple || sellsAt(staple, listId);
 };
 
 /** Things we usually need by now, best guesses first; not ones on a list or put off. */

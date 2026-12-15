@@ -882,7 +882,11 @@ async fn voice_answers_stock_questions_without_changing_anything(pool: PgPool) {
 #[sqlx::test]
 async fn voice_moves_removes_from_one_list_and_clears_a_list(pool: PgPool) {
     let app = app(pool);
-    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk", "list": "fred meyer" }))).await;
+    let (_, milk) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk", "list": "fred meyer" }))).await;
+    // Only ever bought at Costco (an any-store thing would be read out on every list).
+    let costco = list_id(&app, "Costco").await;
+    let item = milk["item"]["itemId"].as_str().unwrap().to_string();
+    call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListIds": [costco] }))).await;
     let (_, moved) = call(&app, "POST", "/api/v1/voice/move", Some(json!({ "item": "milk", "list": "costco" }))).await;
     assert_eq!(moved["speech"], "Okay, moved milk from Fred Meyer to Costco.");
     let (_, again) = call(&app, "POST", "/api/v1/voice/move", Some(json!({ "item": "milk", "list": "costco" }))).await;
@@ -1572,4 +1576,151 @@ async fn what_can_we_make_for_kern_uses_the_tonight_ranking(pool: PgPool) {
     assert_eq!(missed["hintMatched"], false);
     assert_eq!(order(&missed, "recipes"), vec!["Garlic pasta"]);
     assert_eq!(event_count(&app).await, before);
+}
+
+// ---- Usual stores: a set, empty = any store ----
+
+async fn detail_of(app: &Router, list: &str) -> Value {
+    let id = list_id(app, list).await;
+    call(app, "GET", &format!("/api/v1/lists/{id}"), None).await.1
+}
+
+fn names_in(lines: &Value) -> Vec<String> {
+    lines.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap().to_string()).collect()
+}
+
+#[sqlx::test]
+async fn any_store_things_show_at_every_store(pool: PgPool) {
+    let app = app(pool);
+    let (fm, target, costco) = (list_id(&app, "Fred Meyer").await, list_id(&app, "Target").await, list_id(&app, "Costco").await);
+    let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "arborio rice" }))).await;
+    assert_eq!(added["list"], "Fred Meyer");
+    assert_eq!(added["item"]["usualListIds"], json!([]));
+    let item = added["item"]["itemId"].as_str().unwrap().to_string();
+    let entry = added["item"]["id"].as_str().unwrap().to_string();
+
+    // Any store: on Fred Meyer's list, and shown at Target and Natural Grocers too, as the same line.
+    let shown = detail_of(&app, "Target").await;
+    assert!(names_in(&shown["items"]).is_empty());
+    assert_eq!(names_in(&shown["alsoHere"]), ["Arborio Rice"]);
+    assert_eq!(shown["alsoHere"][0]["id"], entry.as_str());
+    assert_eq!((shown["alsoHere"][0]["listId"].as_str(), shown["alsoHere"][0]["list"].as_str()), (Some(fm.as_str()), Some("Fred Meyer")));
+    assert_eq!(names_in(&detail_of(&app, "Natural Grocers").await["alsoHere"]), ["Arborio Rice"]);
+    assert!(names_in(&detail_of(&app, "Fred Meyer").await["alsoHere"]).is_empty(), "never twice on its own list");
+    let (_, read) = call(&app, "POST", "/api/v1/voice/list", Some(json!({ "list": "target" }))).await;
+    assert_eq!(read["speech"], "One thing on the Target list: arborio rice.");
+
+    // Costco and Fred Meyer only: not at Target any more; Out files it at the first one.
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListIds": [costco, fm, costco] }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let line = entry_named(&app, "Fred Meyer", "Arborio Rice").await;
+    assert_eq!((line["usualListIds"].clone(), line["usualListId"].clone()), (json!([costco, fm]), json!(costco)));
+    assert!(names_in(&detail_of(&app, "Target").await["alsoHere"]).is_empty());
+    assert_eq!(names_in(&detail_of(&app, "Costco").await["alsoHere"]), ["Arborio Rice"]);
+    let (_, read) = call(&app, "POST", "/api/v1/voice/list", Some(json!({ "list": "target" }))).await;
+    assert_eq!(read["items"], json!([]));
+    let (status, _) = call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListIds": [uuid_like()] }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Ticked at Target (one of its stores now): the real line on Fred Meyer's list is checked,
+    // the purchase is put down to Target, and nothing is duplicated.
+    call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListIds": [target, fm] }))).await;
+    let shown = detail_of(&app, "Target").await;
+    assert_eq!(shown["alsoHere"][0]["id"], entry.as_str());
+    let (status, _) = call_as(&app, "Cody", "PATCH", &format!("/api/v1/entries/{entry}"), Some(json!({ "checked": true, "at": target }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(entry_named(&app, "Fred Meyer", "Arborio Rice").await["checked"], true);
+    assert!(names_in(&detail_of(&app, "Target").await["items"]).is_empty());
+    assert!(names_in(&detail_of(&app, "Target").await["alsoHere"]).is_empty());
+    assert_eq!(state_of_any(&app, "Arborio Rice").await, "STOCKED");
+    let (_, events) = call(&app, "GET", "/api/v1/events", None).await;
+    let bought = events.as_array().unwrap().iter().find(|e| e["name"] == "Arborio Rice" && e["kind"] == "BOUGHT").unwrap();
+    assert_eq!(bought["list"], "Target");
+    let (_, shopping) = call(&app, "GET", "/api/v1/shopping", None).await;
+    assert_eq!(shopping[0]["list"], "Target");
+
+    // Out again files it at the first of its stores (Target).
+    let (_, again) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "arborio rice" }))).await;
+    assert_eq!(again["list"], "Target");
+
+    // Older clients send one store (exactly that one), or null (any store).
+    call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListId": costco }))).await;
+    assert_eq!(entry_named(&app, "Target", "Arborio Rice").await["usualListIds"], json!([costco]));
+    call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListId": null }))).await;
+    let line = entry_named(&app, "Target", "Arborio Rice").await;
+    assert_eq!((line["usualListIds"].clone(), line["usualListId"].clone()), (json!([]), Value::Null));
+    call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListIds": [costco] }))).await;
+    call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListIds": null }))).await;
+    assert_eq!(entry_named(&app, "Target", "Arborio Rice").await["usualListIds"], json!([]));
+}
+
+fn uuid_like() -> String {
+    "00000000-0000-4000-8000-000000000000".into()
+}
+
+async fn state_of_any(app: &Router, name: &str) -> String {
+    let (_, look) = call(app, "GET", &format!("/api/v1/inventory?item={}", name.replace(' ', "%20")), None).await;
+    look["item"]["state"].as_str().unwrap_or_default().to_string()
+}
+
+#[sqlx::test]
+async fn taking_an_any_store_thing_off_a_store_it_shows_at(pool: PgPool) {
+    let app = app(pool);
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "arborio rice" }))).await;
+    let (_, off) = call(&app, "POST", "/api/v1/voice/remove", Some(json!({ "item": "arborio rice", "list": "target" }))).await;
+    assert_eq!(off["removed"], true);
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+
+    // Kern's remove reads the list the same way.
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "arborio rice" }))).await;
+    let (_, gone) = call(&app, "POST", "/api/v1/lists/target/remove", Some(json!({ "requestId": "remove-rice-1", "items": ["Arborio Rice"] }))).await;
+    assert_eq!(gone["removed"], json!(["Arborio Rice"]));
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+}
+
+#[sqlx::test]
+async fn low_things_and_deleted_stores_follow_the_set(pool: PgPool) {
+    let app = app(pool);
+    let (target, costco) = (list_id(&app, "Target").await, list_id(&app, "Costco").await);
+    let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "arborio rice" }))).await;
+    let item = added["item"]["itemId"].as_str().unwrap().to_string();
+    call(&app, "PATCH", &format!("/api/v1/items/{item}"), Some(json!({ "usualListIds": [target, costco], "staple": true }))).await;
+
+    // A Pantry Out files it at the first of its stores.
+    call(&app, "POST", &format!("/api/v1/stock/{item}"), Some(json!({ "state": "STOCKED" }))).await;
+    call(&app, "POST", &format!("/api/v1/stock/{item}"), Some(json!({ "state": "OUT" }))).await;
+    assert_eq!(open_names(&app, "Target").await, ["Arborio Rice"]);
+
+    // Deleting Target drops it from the set; Costco is the usual store now.
+    let (status, _) = call(&app, "DELETE", &format!("/api/v1/lists/{target}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    let row = stock.as_array().unwrap().iter().find(|s| s["name"] == "Arborio Rice").unwrap();
+    assert_eq!((row["usualListIds"].clone(), row["usualListId"].clone()), (json!([costco]), json!(costco)));
+    // And deleting the last one leaves it at any store.
+    let (status, _) = call(&app, "DELETE", &format!("/api/v1/lists/{costco}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, stock) = call(&app, "GET", "/api/v1/stock", None).await;
+    let row = stock.as_array().unwrap().iter().find(|s| s["name"] == "Arborio Rice").unwrap();
+    assert_eq!((row["usualListIds"].clone(), row["usualListId"].clone()), (json!([]), Value::Null));
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_usual_store_becomes_a_set_of_one(pool: PgPool) {
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations = std::borrow::Cow::Owned(before.migrations.iter().filter(|m| m.version < 12).cloned().collect());
+    before.run(&pool).await.unwrap();
+    sqlx::query("UPDATE items SET usual_list_id = (SELECT id FROM lists WHERE name = 'Costco') WHERE name = 'Eggs'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    let sets: Vec<(String, Vec<sqlx::types::Uuid>, Option<sqlx::types::Uuid>)> = sqlx::query_as(
+        "SELECT name, usual_list_ids, usual_list_id FROM items WHERE name IN ('Eggs', 'Milk') ORDER BY name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let costco: sqlx::types::Uuid = sqlx::query_scalar("SELECT id FROM lists WHERE name = 'Costco'").fetch_one(&pool).await.unwrap();
+    assert_eq!(sets, vec![("Eggs".into(), vec![costco], Some(costco)), ("Milk".into(), vec![], None)]);
 }

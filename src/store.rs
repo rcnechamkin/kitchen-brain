@@ -41,8 +41,13 @@ pub struct Entry {
     pub aisle_pos: i32,
     /// Shown in the Pantry.
     pub staple: bool,
-    /// The list this item normally goes on, if one was chosen.
+    /// The list this item normally goes on, if one was chosen (the first of `usual_list_ids`).
     pub usual_list_id: Option<Uuid>,
+    /// The stores it can be bought at; empty = any store.
+    pub usual_list_ids: Vec<Uuid>,
+    /// The list this line is on, and its store's name.
+    pub list_id: Uuid,
+    pub list: String,
     /// The name the adding phone gave itself; empty for voice.
     pub added_by: String,
     pub checked_by: String,
@@ -75,7 +80,11 @@ pub struct ItemPatch {
     pub name: Option<String>,
     pub aisle_id: Option<Uuid>,
     pub staple: Option<bool>,
+    /// Older clients: one store (Some(None) = any store). Sets the whole set to just it.
     pub usual_list_id: Option<Option<Uuid>>,
+    /// The stores it can be bought at, first = where "out" files it; empty = any store.
+    /// Wins over `usual_list_id` when both are sent.
+    pub usual_list_ids: Option<Vec<Uuid>>,
     pub usual_quantity: Option<i32>,
     /// Some(None) = follow its aisle's category again.
     pub category_id: Option<Option<Uuid>>,
@@ -89,6 +98,10 @@ pub struct ListDetail {
     pub id: Uuid,
     pub name: String,
     pub items: Vec<Entry>,
+    /// Unbought lines on other stores' lists that can be bought here too (the item's
+    /// stores are any store, or include this one). Each is the real line on its own list.
+    #[serde(rename = "alsoHere")]
+    pub also_here: Vec<Entry>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -104,6 +117,7 @@ pub struct Staple {
     pub category_id: Option<Uuid>,
     pub state: String,
     pub usual_list_id: Option<Uuid>,
+    pub usual_list_ids: Vec<Uuid>,
     /// Kept in the Pantry (a low item that is not a staple is listed too).
     pub staple: bool,
     pub usual_quantity: i32,
@@ -243,11 +257,23 @@ pub enum Restock {
 /// The newest event of the item bound as $1.
 const LATEST: &str = "(SELECT id FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1)";
 
-/// Lines are ordered by the learned walk round that store (`aisle_walk`).
-const ENTRY: &str = "SELECT e.id, e.item_id, i.name, e.quantity, e.note, e.checked, a.name AS aisle, w.pos AS aisle_pos,
-            i.is_staple AS staple, i.usual_list_id, e.added_by, e.checked_by, e.added_at, e.checked_at
+/// Lines are ordered by the learned walk round a store (`aisle_walk`): `walk` is the
+/// store whose walk to use (`e.list_id` for a line's own store).
+fn entry_sql(walk: &str) -> String {
+    format!(
+        "SELECT e.id, e.item_id, i.name, e.quantity, e.note, e.checked, a.name AS aisle, w.pos AS aisle_pos,
+            i.is_staple AS staple, i.usual_list_id, i.usual_list_ids, e.list_id, l.name AS list,
+            e.added_by, e.checked_by, e.added_at, e.checked_at
      FROM list_entries e JOIN items i ON i.id = e.item_id JOIN aisles a ON a.id = i.aisle_id
-     JOIN aisle_walk w ON w.list_id = e.list_id AND w.aisle_id = i.aisle_id";
+     JOIN lists l ON l.id = e.list_id
+     JOIN aisle_walk w ON w.list_id = {walk} AND w.aisle_id = i.aisle_id"
+    )
+}
+
+/// The item `i` can be bought at the store bound as `$n`: any store, or one of its stores.
+fn sold_at(n: u8) -> String {
+    format!("(cardinality(i.usual_list_ids) = 0 OR ${n} = ANY(i.usual_list_ids))")
+}
 
 /// How long ticking something keeps you down as "in the store".
 const SHOPPING_FOR: &str = "1 hour";
@@ -389,6 +415,14 @@ pub async fn delete_list(db: &PgPool, id: Uuid, configured: &str) -> AppResult<D
     .execute(&mut *tx)
     .await?
     .rows_affected() as i64;
+    // Out of every item's set of stores; the next one becomes the usual (none left = any store).
+    sqlx::query(
+        "UPDATE items SET usual_list_ids = array_remove(usual_list_ids, $1), usual_list_id = (array_remove(usual_list_ids, $1))[1]
+         WHERE $1 = ANY(usual_list_ids)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM lists WHERE id = $1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(DeletedList { name, position, moved_to: main.name, moved })
@@ -499,11 +533,26 @@ pub async fn list(db: &PgPool, list_id: Uuid) -> AppResult<ListDetail> {
         .fetch_optional(db)
         .await?
         .ok_or(AppError::NotFound("no such list"))?;
-    let items = sqlx::query_as(&format!("{ENTRY} WHERE e.list_id = $1 ORDER BY e.added_at"))
+    let items = sqlx::query_as(&format!("{} WHERE e.list_id = $1 ORDER BY e.added_at", entry_sql("e.list_id")))
         .bind(list_id)
         .fetch_all(db)
         .await?;
-    Ok(ListDetail { id: head.id, name: head.name, items })
+    // Waiting on another store's list, buyable here, and not on this list already.
+    // One line per item (the first store in tab order), in this store's walk.
+    let others: Vec<Entry> = sqlx::query_as(&format!(
+        "{} WHERE e.list_id <> $1 AND NOT e.checked AND {}
+           AND NOT EXISTS (SELECT 1 FROM list_entries x WHERE x.list_id = $1 AND x.item_id = e.item_id)
+         ORDER BY l.position, l.name, e.added_at",
+        entry_sql("$1"),
+        sold_at(1),
+    ))
+    .bind(list_id)
+    .fetch_all(db)
+    .await?;
+    let mut seen = std::collections::HashSet::new();
+    let mut also_here: Vec<Entry> = others.into_iter().filter(|e| seen.insert(e.item_id)).collect();
+    also_here.sort_by_key(|e| e.added_at);
+    Ok(ListDetail { id: head.id, name: head.name, items, also_here })
 }
 
 pub async fn list_by_name(db: &PgPool, name: &str) -> AppResult<ListSummary> {
@@ -849,7 +898,7 @@ pub async fn add(
         None => new_item(&mut tx, raw, &variants[0]).await?,
     };
     let (result, entry_id) = put_on_list(&mut tx, list.id, item_id, source, who, quantity).await?;
-    let item: Entry = sqlx::query_as(&format!("{ENTRY} WHERE e.id = $1")).bind(entry_id).fetch_one(&mut *tx).await?;
+    let item: Entry = sqlx::query_as(&format!("{} WHERE e.id = $1", entry_sql("e.list_id"))).bind(entry_id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Added { result, list: list.name.clone(), item, known })
 }
@@ -883,7 +932,7 @@ pub async fn keep(db: &PgPool, raw: &str) -> AppResult<Staple> {
 
 const STAPLE: &str = "SELECT i.id, i.name, a.name AS aisle, a.position AS aisle_pos,
         COALESCE(c.name, 'Other') AS category, COALESCE(c.position, 999) AS category_pos, i.category_id,
-        i.stock_state AS state, i.usual_list_id, i.is_staple AS staple, i.usual_quantity
+        i.stock_state AS state, i.usual_list_id, i.usual_list_ids, i.is_staple AS staple, i.usual_quantity
  FROM items i JOIN aisles a ON a.id = i.aisle_id
  LEFT JOIN categories c ON c.id = COALESCE(i.category_id, a.category_id, (SELECT id FROM categories WHERE name = 'Other'))";
 
@@ -1008,7 +1057,10 @@ async fn guess_aisle(tx: &mut PgConnection, raw: &str) -> AppResult<Option<Uuid>
 
 /// In the cart means it is coming home; taking it back out means we still need it.
 /// Ticking also means whoever did it is in that store for the next hour.
-pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str) -> AppResult<()> {
+/// `at` is the store it was ticked in, when that is not the line's own list (a line from
+/// another store's list that can be bought here too): the purchase and "shopping" are
+/// put down to that store. The line itself stays on its own list.
+pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, at: Option<Uuid>) -> AppResult<()> {
     let mut tx = db.begin().await?;
     let changed: Option<(Uuid, Uuid)> = sqlx::query_as(
         "UPDATE list_entries SET checked = $2, checked_at = CASE WHEN $2 THEN now() END, checked_by = CASE WHEN $2 THEN $3 ELSE '' END
@@ -1022,6 +1074,10 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str) 
     let Some((item_id, list_id)) = changed else {
         // Either already in that state (a repeated tap or a replayed change) or gone.
         return require(&mut tx, "list_entries", entry_id, "no such entry").await;
+    };
+    let list_id = match at {
+        Some(at) => sqlx::query_scalar("SELECT id FROM lists WHERE id = $1").bind(at).fetch_optional(&mut *tx).await?.unwrap_or(list_id),
+        None => list_id,
     };
     if checked {
         // Typed in at the store and put straight in the cart: we never ran out of it.
@@ -1187,18 +1243,22 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
             return Err(AppError::NotFound("no such category"));
         }
     }
-    if let Some(usual) = patch.usual_list_id {
-        let set = sqlx::query(
-            "UPDATE items SET usual_list_id = $2 WHERE id = $1 AND ($2 IS NULL OR EXISTS (SELECT 1 FROM lists WHERE id = $2))",
-        )
-        .bind(item_id)
-        .bind(usual)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if set == 0 {
+    if let Some(stores) = patch.usual_list_ids.or(patch.usual_list_id.map(|one| one.into_iter().collect())) {
+        let mut ids: Vec<Uuid> = Vec::new();
+        for id in stores {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        let known: i64 = sqlx::query_scalar("SELECT count(*) FROM lists WHERE id = ANY($1)").bind(&ids).fetch_one(&mut *tx).await?;
+        if known as usize != ids.len() {
             return Err(AppError::NotFound("no such list"));
         }
+        sqlx::query("UPDATE items SET usual_list_ids = $2, usual_list_id = ($2::uuid[])[1] WHERE id = $1")
+            .bind(item_id)
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
     Ok(())
@@ -1354,17 +1414,36 @@ pub async fn remove_by_name(db: &PgPool, raw: &str, list_id: Option<Uuid>) -> Ap
     let Some((id, name, _)) = find_heard(&mut tx, raw).await? else {
         return Ok(None);
     };
-    let removed = sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked AND ($2::uuid IS NULL OR list_id = $2)")
+    let mut removed = sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked AND ($2::uuid IS NULL OR list_id = $2)")
         .bind(id)
         .bind(list_id)
         .execute(&mut *tx)
         .await?
         .rows_affected();
+    if removed == 0 {
+        if let Some(list_id) = list_id {
+            removed = remove_shown_here(&mut tx, id, list_id).await?;
+        }
+    }
     if removed > 0 {
         after_unlisted(&mut tx, id, "").await?;
     }
     tx.commit().await?;
     Ok(Some((name, removed > 0)))
+}
+
+/// Not on that list itself, but read out there (on another store's list, and it can be
+/// bought at this one): taking it off "this" list takes that line off.
+async fn remove_shown_here(tx: &mut PgConnection, item_id: Uuid, list_id: Uuid) -> AppResult<u64> {
+    Ok(sqlx::query(&format!(
+        "DELETE FROM list_entries e USING items i WHERE i.id = e.item_id AND e.item_id = $1 AND NOT e.checked AND {}",
+        sold_at(2)
+    ))
+    .bind(item_id)
+    .bind(list_id)
+    .execute(tx)
+    .await?
+    .rows_affected())
 }
 
 /// What voice "move X to the Y list" did.
@@ -1899,12 +1978,15 @@ pub async fn remove_from_list(db: &PgPool, request_id: &str, request: &Value, li
             Found::Item(id) => {
                 seen.push(id);
                 let name: String = sqlx::query_scalar("SELECT name FROM items WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
-                let n = sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND list_id = $2 AND NOT checked")
+                let mut n = sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND list_id = $2 AND NOT checked")
                     .bind(id)
                     .bind(list.id)
                     .execute(&mut *tx)
                     .await?
                     .rows_affected();
+                if n == 0 {
+                    n = remove_shown_here(&mut tx, id, list.id).await?;
+                }
                 if n > 0 {
                     after_unlisted(&mut tx, id, who).await?;
                     removed.push(name);

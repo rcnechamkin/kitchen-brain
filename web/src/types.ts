@@ -31,7 +31,12 @@ export interface Entry {
   aisle: string;
   aislePos: number;
   staple?: boolean;
+  /** The first of its usual stores (where "out" files it). */
   usualListId?: string | null;
+  /** Its usual stores; [] = any store. */
+  usualListIds?: string[];
+  /** The list it is on. */
+  listId?: string;
   /** The name the adding phone gave itself; empty for voice. */
   addedBy?: string;
   checkedBy?: string;
@@ -52,6 +57,8 @@ export interface Staple {
   categoryId?: string | null;
   state: StockState;
   usualListId?: string | null;
+  /** Its usual stores; [] = any store. */
+  usualListIds?: string[];
   /** Kept in the Pantry; a low item that isn't is still listed. */
   staple?: boolean;
   usualQuantity?: number;
@@ -119,6 +126,8 @@ export interface ItemPatch {
   aisleId?: string;
   staple?: boolean;
   usualListId?: string | null;
+  /** Its usual stores, first = where "out" files it; [] = any store. */
+  usualListIds?: string[];
   usualQuantity?: number;
   /** null = follow its aisle's category again. */
   categoryId?: string | null;
@@ -133,7 +142,7 @@ export interface EntryPatch {
 /** A change made on this phone that the server has not confirmed yet. */
 export type Op =
   | { op: "add"; tmp: string; listId: string; item: string; quantity?: number }
-  | { op: "check"; id: string; checked: boolean }
+  | { op: "check"; id: string; checked: boolean; at?: string }
   | { op: "del"; id: string }
   | { op: "entry"; id: string; patch: EntryPatch }
   | { op: "item"; id: string; patch: ItemPatch }

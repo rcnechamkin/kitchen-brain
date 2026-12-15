@@ -33,8 +33,8 @@ consumption, scans barcodes or types quantities.
   removes it from the lists.
 - Stock is coarse on purpose: UNKNOWN, STOCKED, LOW, OUT. Never show quantities
   nobody measured. LOW means some is left: it takes the item off the lists and
-  the list shows it under "If you're there" (on its usual store's list, or on
-  every list if it has none). A Pantry tap goes Have/Low/Unknown to Out and Out
+  the list shows it under "If you're there" (at its usual stores, or at
+  every store if it has none). A Pantry tap goes Have/Low/Unknown to Out and Out
   to Have; Low is in the row's ··· menu.
 - Changing your mind within 10 minutes (Out, Low or Have, then something else)
   is a correction: the fresh OUT/LOW/HAVE row is deleted before the new state
@@ -42,6 +42,14 @@ consumption, scans barcodes or types quantities.
 - Removing an unbought line after 10 minutes means "we have it after all": the
   item goes back to LOW if it was LOW before, else STOCKED with a HAVE row.
 - Ticking an item off removes its unticked twin on the other store's list.
+- An item's usual stores are a set (`items.usual_list_ids`; empty = any store).
+  `usual_list_id` is kept as its first one: where Out, voice and recipes file it.
+  A store's view (`GET /api/v1/lists/{id}` `alsoHere`, the app, and voice "what's
+  on the Y list") also shows unbought lines on other stores' lists when the item
+  sells there (any store, or Y is in its set). They are the real lines: ticking one
+  checks it off on its own list (PATCH /entries/{id} `at` = the store it was ticked
+  in, for the BOUGHT row and "shopping"); "take X off the Y list" takes such a line
+  off. Deleting a store drops it from every set (`delete_list`).
 - Ticking with a name (X-Who) marks that person as shopping at that store for
   an hour (`shopping`), shown on the other phone; Clear ends it.
 - Who added or ticked a line is `added_by`/`checked_by`, from the X-Who header

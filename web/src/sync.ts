@@ -45,7 +45,7 @@ async function send(op: Op): Promise<void> {
       await api.baseline();
       return;
     case "check":
-      if (!isTemp(op.id)) await api.check(op.id, op.checked);
+      if (!isTemp(op.id)) await api.check(op.id, op.checked, op.at && !isTemp(op.at) ? op.at : undefined);
       return;
     case "del":
       if (!isTemp(op.id)) await api.remove(op.id);
@@ -107,11 +107,16 @@ async function send(op: Op): Promise<void> {
       }
       state.list = state.list && swap(state.list);
       state.settings.hiddenStores = state.settings.hiddenStores.map(swap);
-      for (const s of state.pantry) if (s.usualListId === op.tmp) s.usualListId = real.id;
+      for (const row of [...state.pantry, ...Object.values(state.entries).flat()]) {
+        if (row.usualListId === op.tmp) row.usualListId = real.id;
+        if (row.usualListIds) row.usualListIds = row.usualListIds.map(swap);
+      }
       for (const later of state.queue) {
         if (later.op === "add") later.listId = swap(later.listId);
+        if (later.op === "check" && later.at) later.at = swap(later.at);
         if (later.op === "entry" && later.patch.listId) later.patch.listId = swap(later.patch.listId);
         if (later.op === "item" && later.patch.usualListId) later.patch.usualListId = swap(later.patch.usualListId);
+        if (later.op === "item" && later.patch.usualListIds) later.patch.usualListIds = later.patch.usualListIds.map(swap);
         if ((later.op === "storeEdit" || later.op === "storeDel") && later.id === op.tmp) later.id = real.id;
       }
       return;
@@ -195,6 +200,9 @@ export async function sync(): Promise<void> {
     if (state.queue.length === 0) {
       state.lists = lists;
       state.entries = Object.fromEntries(details.map((d) => [d.id, d.items.filter((e) => !state.hidden.has(e.id))]));
+      // Forget where lines were ticked once they're no longer in a cart.
+      const inCart = new Set(details.flatMap((d) => d.items.filter((e) => e.checked).map((e) => e.id)));
+      for (const id of Object.keys(state.tickedAt)) if (!inCart.has(id)) delete state.tickedAt[id];
       state.pantry = pantry;
       state.stats = stats;
       state.aisles = aisles;

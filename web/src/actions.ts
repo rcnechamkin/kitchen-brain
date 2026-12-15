@@ -1,6 +1,7 @@
 // What a tap does: change the saved state straight away, queue it for the server.
 import { notify } from "./notice";
 import { currentEntries, save, state } from "./state";
+import { homeOf, usualStores } from "./stores";
 import { sync } from "./sync";
 import type { Aisle, Category, Entry, EntryPatch, ItemPatch, ItemSet, ListSummary, Op, PantrySort, Settings, Staple, StockChange, StockState, View } from "./types";
 
@@ -19,7 +20,7 @@ export function commit(...ops: Op[]): void {
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const allEntries = (): Entry[] => Object.values(state.entries).flat();
-const listOf = (entry: Entry): string | undefined => Object.keys(state.entries).find((id) => state.entries[id]?.includes(entry));
+const listOf = (entry: Entry): string | undefined => homeOf(state.entries, entry);
 const lower = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1);
 
 /** Take lines off every list on this phone. */
@@ -33,14 +34,27 @@ function mirror(name: string, next: StockState): void {
   if (staple) staple.state = next;
 }
 
-/** In the cart, or back out of it. Ticking it here takes it off the other store's list. */
+/** In the cart, or back out of it. Ticking it here takes it off the other store's list.
+ *  A line shown at this store from another store's list is ticked on its own list, and
+ *  stays in this store's cart. */
 export function toggle(entry: Entry): void {
   entry.checked = !entry.checked;
   entry.checkedAt = entry.checked ? new Date().toISOString() : null;
   entry.checkedBy = entry.checked ? (state.me ?? "") : "";
   if (entry.checked && entry.itemId) drop((e) => e !== entry && !e.checked && e.itemId === entry.itemId);
   mirror(entry.name, entry.checked ? "STOCKED" : "OUT");
-  commit({ op: "check", id: entry.id, checked: entry.checked });
+  const here = state.view === "list" ? state.list : null;
+  const away = here && listOf(entry) !== here ? here : undefined;
+  if (entry.checked && away) state.tickedAt[entry.id] = away;
+  else delete state.tickedAt[entry.id];
+  commit({ op: "check", id: entry.id, checked: entry.checked, ...(away ? { at: away } : {}) });
+}
+
+/** In this store's cart: its own ticked lines, and lines from other lists ticked here. */
+export function cartHere(listId: string): Entry[] {
+  const own = (state.entries[listId] ?? []).filter((e) => e.checked);
+  const away = Object.entries(state.entries).flatMap(([id, lines]) => (id === listId ? [] : lines.filter((e) => e.checked && state.tickedAt[e.id] === listId)));
+  return [...own, ...away];
 }
 
 /** Done shopping: say how it went, and only really clear once the message has gone. */
@@ -48,9 +62,10 @@ export function clearCart(): void {
   const listId = state.list;
   if (!listId) return;
   const all = currentEntries();
-  const done = all.filter((e) => e.checked);
-  const left = all.length - done.length;
-  state.entries[listId] = all.filter((e) => !e.checked);
+  const done = cartHere(listId);
+  const homes = new Map(done.map((e) => [e, listOf(e) ?? listId]));
+  const left = all.filter((e) => !e.checked).length;
+  drop((e) => done.includes(e));
   for (const e of done) state.hidden.add(e.id); // until the server has them gone too
   const times = done.map((e) => Date.parse(e.checkedAt ?? "")).filter((t) => !Number.isNaN(t));
   const minutes = times.length > 1 ? Math.round((Math.max(...times) - Math.min(...times)) / 60_000) : 0;
@@ -61,8 +76,11 @@ export function clearCart(): void {
   notify(
     words.filter(Boolean).join(" "),
     () => {
-      for (const e of done) state.hidden.delete(e.id);
-      state.entries[listId] = [...(state.entries[listId] ?? []), ...done];
+      for (const e of done) {
+        state.hidden.delete(e.id);
+        const home = homes.get(e) ?? listId;
+        state.entries[home] = [...(state.entries[home] ?? []), e];
+      }
     },
     () => commit(...done.map((e): Op => ({ op: "del", id: e.id })), { op: "done" }),
   );
@@ -253,7 +271,8 @@ export function editItem(itemId: string, current: { name: string; aisle: string;
   const staples = state.pantry.filter((s) => s.id === itemId);
   for (const row of [...entries, ...staples]) {
     if (patch.name) row.name = patch.name;
-    if (patch.usualListId !== undefined) row.usualListId = patch.usualListId;
+    if (patch.usualListId !== undefined) Object.assign(row, { usualListId: patch.usualListId, usualListIds: patch.usualListId ? [patch.usualListId] : [] });
+    if (patch.usualListIds !== undefined) Object.assign(row, { usualListId: patch.usualListIds[0] ?? null, usualListIds: patch.usualListIds });
   }
   if (patch.categoryId !== undefined) for (const s of staples) s.categoryId = patch.categoryId;
   if (aisle) {
@@ -298,6 +317,7 @@ export function keepInPantry(raw: string, out = false): void {
     state: "UNKNOWN",
     staple: true,
     usualListId: null,
+    usualListIds: [],
     usualQuantity: 1,
   };
   state.pantry.push(staple);
@@ -621,7 +641,13 @@ export function deleteStore(stale: ListSummary): void {
   target.push(...open);
   delete state.entries[store.id];
   state.lists = state.lists.filter((l) => l !== store);
-  for (const s of state.pantry) if (s.usualListId === store.id) s.usualListId = null;
+  // Out of every thing's set of stores; the next one becomes its usual store.
+  for (const row of [...state.pantry, ...Object.values(state.entries).flat()]) {
+    const stores = usualStores(row);
+    if (!stores.includes(store.id)) continue;
+    const rest = stores.filter((id) => id !== store.id);
+    Object.assign(row, { usualListIds: rest, usualListId: rest[0] ?? null });
+  }
   if (state.list === store.id) state.list = main.id;
   state.settings.hiddenStores = state.settings.hiddenStores.filter((id) => id !== store.id);
   commit({ op: "storeDel", id: store.id });

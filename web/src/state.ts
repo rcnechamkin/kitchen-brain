@@ -48,6 +48,9 @@ export const state = {
   me: load<string | null>("me", null),
   /** When each list was last looked at, so rows added since then get a dot. */
   seenAt: load<Record<string, number>>("seenAt", {}),
+  /** Lines ticked in a store other than their own (shown there from another store's list):
+   *  entry id -> that store, so they stay in its cart. */
+  tickedAt: load<Record<string, string>>("tickedAt", {}),
   /** "Not now" in the review: item id -> the last trip it was put off until after. */
   snoozed: load<Record<string, string>>("snoozed", {}),
   /** The Pantry in A to Z order (nothing to remember), by aisle or by category. */
@@ -71,7 +74,7 @@ export const state = {
 
 const SAVED = [
   "lists", "aisles", "categories", "view", "list", "entries", "pantry", "stats", "rhythm", "sets", "shopping",
-  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "pantrySort", "settings", "tonight", "key",
+  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "tickedAt", "pantrySort", "settings", "tonight", "key",
 ] as const;
 
 export function save(): void {
