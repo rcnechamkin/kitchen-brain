@@ -1443,3 +1443,133 @@ async fn recipe_links_never_reach_the_house(pool: PgPool) {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{url}: {body}");
     }
 }
+
+// ---- Kern Phase 1 tools: list get / list remove / what can we make ----
+
+fn names_on(detail: &Value) -> Vec<String> {
+    detail["items"].as_array().unwrap().iter().filter(|i| i["checked"] == false).map(|i| i["name"].as_str().unwrap().to_string()).collect()
+}
+
+#[sqlx::test]
+async fn lists_can_be_read_by_store_name(pool: PgPool) {
+    let app = keyed_app(pool);
+    kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-get-1", "action": "out", "item": "eggs" }))).await;
+    kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-get-2", "action": "out", "item": "paper towels", "list": "costco" }))).await;
+    let (status, _) = call_without_key(&app, "GET", "/api/v1/lists/main", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, main) = kern(&app, "GET", "/api/v1/lists/main", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(main["name"], "Fred Meyer");
+    assert_eq!(names_on(&main), vec!["Eggs"]);
+    let (_, shopping) = kern(&app, "GET", "/api/v1/lists/shopping", None).await;
+    assert_eq!(shopping["name"], "Fred Meyer");
+    let (_, costco) = kern(&app, "GET", "/api/v1/lists/Costco", None).await;
+    assert_eq!(names_on(&costco), vec!["Paper Towels"]);
+    let (_, loose) = kern(&app, "GET", "/api/v1/lists/the%20fred%20meyers%20list", None).await;
+    assert_eq!(loose["name"], "Fred Meyer");
+    // By id, as the phones do.
+    let id = costco["id"].as_str().unwrap().to_string();
+    let (status, by_id) = kern(&app, "GET", &format!("/api/v1/lists/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(by_id["name"], "Costco");
+    let (status, _) = kern(&app, "GET", "/api/v1/lists/narnia%20market", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn list_remove_once_per_request_id(pool: PgPool) {
+    let app = keyed_app(pool);
+    for (rid, item) in [("kern-rm-a", "eggs"), ("kern-rm-b", "oat milk"), ("kern-rm-c", "bread")] {
+        let (status, _) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": rid, "action": "out", "item": item }))).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let body = json!({ "requestId": "kern-rm-0001", "items": ["Eggs", "oat milk", "Paper Towels", "unobtainium"] });
+    let (status, _) = call_without_key(&app, "POST", "/api/v1/lists/main/remove", Some(body.clone())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Eggs", "Oat Milk", "Bread"]);
+
+    let (status, first) = kern(&app, "POST", "/api/v1/lists/main/remove", Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["outcome"], "applied");
+    assert_eq!(first["replayed"], false);
+    assert_eq!(first["list"], "Fred Meyer");
+    assert_eq!(first["removed"], json!(["Eggs", "Oat Milk"]));
+    assert_eq!(first["notOnList"], json!(["Paper Towels"]));
+    assert_eq!(first["unknown"], json!(["unobtainium"]));
+    assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Bread"]);
+    let events = event_count(&app).await;
+
+    // A retry: the first reply, nothing changes.
+    let (status, again) = kern(&app, "POST", "/api/v1/lists/main/remove", Some(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["removed"], first["removed"]);
+    assert_eq!(event_count(&app).await, events);
+
+    // The same id for another list or other items is refused.
+    let (status, _) = kern(&app, "POST", "/api/v1/lists/costco/remove", Some(json!({ "requestId": "kern-rm-0001", "items": ["Eggs", "oat milk", "Paper Towels", "unobtainium"] }))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = kern(&app, "POST", "/api/v1/lists/main/remove", Some(json!({ "requestId": "kern-rm-0001", "items": ["Bread"] }))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Bread"]);
+}
+
+#[sqlx::test]
+async fn list_remove_asks_about_near_names_and_checks_input(pool: PgPool) {
+    let app = keyed_app(pool);
+    kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-near-1", "action": "out", "item": "oat milk" }))).await;
+    let (status, r) = kern(&app, "POST", "/api/v1/lists/main/remove", Some(json!({ "requestId": "kern-near-2", "items": ["oat"] }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(r["outcome"], "ask");
+    assert_eq!(r["removed"], json!([]));
+    assert!(r["ask"][0]["candidates"].as_array().unwrap().iter().any(|c| c["name"] == "Oat Milk"), "{r}");
+    assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Oat Milk"]);
+
+    for bad in [json!({ "requestId": "kern-bad-1", "items": [] }), json!({ "requestId": "x", "items": ["eggs"] }), json!({ "items": ["eggs"] }),
+                json!({ "requestId": "kern-bad-2", "items": ["eggs"], "extra": 1 }), json!({ "requestId": "kern-bad-3", "items": vec!["eggs"; 21] })] {
+        let (status, _) = kern(&app, "POST", "/api/v1/lists/main/remove", Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    let (status, _) = kern(&app, "POST", "/api/v1/lists/narnia%20market/remove", Some(json!({ "requestId": "kern-bad-4", "items": ["eggs"] }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A refused request is not remembered: the id can be used again.
+    let (status, ok) = kern(&app, "POST", "/api/v1/lists/main/remove", Some(json!({ "requestId": "kern-bad-4", "items": ["oat milk"] }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ok["removed"], json!(["Oat Milk"]));
+}
+
+#[sqlx::test]
+async fn what_can_we_make_for_kern_uses_the_tonight_ranking(pool: PgPool) {
+    let app = keyed_app(pool);
+    let (status, _) = call_without_key(&app, "GET", "/api/v1/recipes/makeable", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (_, empty) = kern(&app, "GET", "/api/v1/recipes/makeable", None).await;
+    assert_eq!(empty["recipes"], json!([]));
+
+    new_recipe(&app, "Pancakes", &["2 cups flour", "1 cup milk", "2 eggs", "maple syrup, for serving"]).await;
+    new_recipe(&app, "Garlic pasta", &["1 lb pasta", "3 cloves garlic, sliced", "2 tbsp olive oil", "water"]).await;
+    for name in ["Pasta", "Garlic", "Flour", "Eggs"] {
+        mark(&app, name, "STOCKED").await;
+    }
+    mark(&app, "Olive Oil", "LOW").await;
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await;
+    let before = event_count(&app).await;
+
+    let (status, r) = kern(&app, "GET", "/api/v1/recipes/makeable", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, tonight) = call(&app, "GET", "/api/v1/tonight?day=2026-12-15", None).await;
+    let order = |v: &Value, key: &str| -> Vec<String> { v[key].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_string()).collect() };
+    assert_eq!(order(&r, "recipes"), order(&tonight, "canMake"));
+    assert_eq!(r["recipes"][0]["name"], "Garlic pasta");
+    assert_eq!(r["recipes"][0]["status"], "ready");
+    assert_eq!(r["recipes"][0]["low"], json!(["Olive Oil"]));
+    assert_eq!(r["recipes"][1]["missing"], json!(["Milk"]));
+
+    let (_, hinted) = kern(&app, "GET", "/api/v1/recipes/makeable?hint=eggs", None).await;
+    assert_eq!(order(&hinted, "recipes"), vec!["Pancakes"]);
+    assert_eq!(hinted["hintMatched"], true);
+    let (_, missed) = kern(&app, "GET", "/api/v1/recipes/makeable?hint=vegetarian&limit=1", None).await;
+    assert_eq!(missed["hintMatched"], false);
+    assert_eq!(order(&missed, "recipes"), vec!["Garlic pasta"]);
+    assert_eq!(event_count(&app).await, before);
+}

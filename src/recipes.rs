@@ -239,6 +239,36 @@ pub fn rank(mut views: Vec<RecipeView>) -> Vec<RecipeView> {
     views
 }
 
+/// The compact "what can we make" answer for other programs, from an already
+/// ranked list: `{recipes: [{id, name, status, missing, low, check}], hintMatched}`.
+/// `missing` / `low` / `check` are the catalog names on those lines.
+pub fn makeable(ranked: &[RecipeView], hint: Option<&str>, limit: usize) -> serde_json::Value {
+    let wanted = hint.map(|h| h.to_lowercase());
+    let matches = |r: &RecipeView| -> bool {
+        match &wanted {
+            None => true,
+            Some(h) => r.name.to_lowercase().contains(h.as_str()) || r.lines.iter().any(|l| l.line.to_lowercase().contains(h.as_str())),
+        }
+    };
+    let hinted: Vec<&RecipeView> = ranked.iter().filter(|r| matches(r)).collect();
+    let hint_matched = wanted.is_none() || !hinted.is_empty();
+    let pool: Vec<&RecipeView> = if hint_matched { hinted } else { ranked.iter().collect() };
+    let names = |r: &RecipeView, need: Need| -> Vec<String> {
+        r.lines.iter().filter(|l| l.need == need).map(|l| l.item.as_ref().map(|i| i.name.clone()).unwrap_or_else(|| l.line.clone())).collect()
+    };
+    let recipes: Vec<serde_json::Value> = pool
+        .into_iter()
+        .take(limit)
+        .map(|r| {
+            serde_json::json!({
+                "id": r.id, "name": r.name, "status": r.status,
+                "missing": names(r, Need::Missing), "low": names(r, Need::Low), "check": names(r, Need::Check),
+            })
+        })
+        .collect();
+    serde_json::json!({ "recipes": recipes, "hintMatched": hint_matched, "total": ranked.len() })
+}
+
 // ---- made-up examples -------------------------------------------------------
 
 /// Example recipes, made up for this app (not anyone's household data). Added

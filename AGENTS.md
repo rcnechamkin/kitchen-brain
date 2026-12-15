@@ -113,6 +113,16 @@ consumption, scans barcodes or types quantities.
   days (`applied_requests`), after which an id can be used again. Quantity is
   1-99; names are 1-120 characters with no control characters. History rows
   say source `assistant`.
+- Kern's other Phase 1 kitchen tools use three more routes, all behind the
+  API key: GET /api/v1/lists/{list} (`list` is a list id or a store name,
+  matched like a spoken store; `main`, `shopping`, `grocery` = the main store);
+  POST /api/v1/lists/{list}/remove {requestId, items: [1-20 names]} takes
+  exact names off that list once per request id (same `applied_requests`
+  record and replay/409 rules as /inventory; the list is part of the request)
+  and answers removed / notOnList / ask (near names, nothing removed) /
+  unknown; GET /api/v1/recipes/makeable?hint=&limit= is Tonight's
+  deterministic ranking (`recipes::rank`) in a compact shape
+  {recipes: [{id, name, status, missing, low, check}], hintMatched, total}.
 - `ops/kb-test/seed.sh` refuses any target but http://127.0.0.1:8611 or
   http://localhost:8611 (`ops/kb-test/seed-guard.test.sh` checks it).
 - Voice questions change nothing: "do we have X?" (`/voice/check`),

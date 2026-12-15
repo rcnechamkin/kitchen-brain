@@ -143,6 +143,7 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
         .route("/api/v1/categories", get(categories).post(create_category))
         .route("/api/v1/categories/{id}", patch(update_category).delete(delete_category))
         .route("/api/v1/lists/{id}/items", post(add_to_list))
+        .route("/api/v1/lists/{id}/remove", post(list_remove))
         .route("/api/v1/voice/add", post(voice_add))
         .route("/api/v1/voice/have", post(voice_have))
         .route("/api/v1/voice/low", post(voice_low))
@@ -173,6 +174,7 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
         .route("/api/v1/inventory", get(inventory_look).post(inventory_change))
         .route("/api/v1/recipes", get(recipe_list).post(recipe_create))
         .route("/api/v1/recipes/examples", post(recipe_examples))
+        .route("/api/v1/recipes/makeable", get(makeable))
         .route("/api/v1/recipes/import", post(recipe_import))
         .route("/api/v1/recipes/{id}", get(recipe_get).put(recipe_update).delete(recipe_delete))
         .route("/api/v1/tonight", get(tonight_view).put(tonight_pick).delete(tonight_clear))
@@ -392,8 +394,56 @@ async fn lists(State(app): State<App>) -> AppResult<Json<Vec<store::ListSummary>
     Ok(Json(store::lists(&app.db).await?))
 }
 
-async fn list(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<store::ListDetail>> {
+/// One list, by id (the phones) or by store name (other programs: Kern's
+/// `kitchen_list_get`). `main`, `shopping`, `grocery` mean the main store's list.
+async fn list(State(app): State<App>, Path(id): Path<String>) -> AppResult<Json<store::ListDetail>> {
+    let id = resolve_list(&app, &id).await?;
     Ok(Json(store::list(&app.db, id).await?))
+}
+
+/// A list id, or a store name matched the way voice matches spoken store names.
+async fn resolve_list(app: &App, raw: &str) -> AppResult<Uuid> {
+    if let Ok(id) = Uuid::parse_str(raw.trim()) {
+        return Ok(id);
+    }
+    let name = raw.trim();
+    if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
+        return Err(AppError::Invalid("list must be a list id or a store name"));
+    }
+    let key = names::key(name);
+    if key == "main" || voice::ANY_LIST.contains(&key.as_str()) {
+        return Ok(default_list(app).await?.id);
+    }
+    match named_list(app, Some(name)).await? {
+        Some(l) => Ok(l.id),
+        None => Err(AppError::NotFound("no such list")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RemoveBody {
+    request_id: String,
+    items: Vec<String>,
+}
+
+/// For other programs (Kern's `kitchen_list_remove`): take items off one list,
+/// once per request id (the same record as `/api/v1/inventory`). Needs the API
+/// key when one is set. See `store::remove_from_list`.
+async fn list_remove(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Json(raw): Json<Value>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let body: RemoveBody =
+        serde_json::from_value(raw.clone()).map_err(|_| AppError::Invalid("body must be {requestId, items: [names]}"))?;
+    let rid = request_id(&body.request_id)?;
+    if body.items.is_empty() || body.items.len() > store::MAX_REMOVE {
+        return Err(AppError::Invalid("items must hold 1-20 names"));
+    }
+    let items: Vec<&str> = body.items.iter().map(|i| clean(i)).collect::<AppResult<_>>()?;
+    let list_id = resolve_list(&app, &id).await?;
+    // The list is part of the request: the same id for another list is a conflict.
+    let mut request = raw;
+    request["listId"] = json!(list_id);
+    Ok(Json(store::remove_from_list(&app.db, rid, &request, list_id, &items, &who(&headers)).await?))
 }
 
 async fn add_to_list(
@@ -806,6 +856,28 @@ async fn undo_last_add(State(app): State<App>, headers: HeaderMap) -> AppResult<
     let speech = voice::undone(undone.as_ref().map(|(n, l)| (n.as_str(), l.as_str())));
     let undone = undone.map(|(name, list)| json!({ "name": name, "list": list }));
     Ok(Json(json!({ "undone": undone, "speech": speech })))
+}
+
+#[derive(Deserialize)]
+struct MakeableQuery {
+    hint: Option<String>,
+    limit: Option<usize>,
+}
+
+/// For other programs (Kern's `kitchen_what_can_we_make`): the same deterministic
+/// ranking as Tonight (`recipes::rank`), best first, in a compact shape. A hint
+/// keeps recipes whose name or lines contain it; when none do, the full ranking
+/// comes back with `hintMatched: false`. Changes nothing.
+async fn makeable(State(app): State<App>, headers: HeaderMap, Query(q): Query<MakeableQuery>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let catalog = store::catalog(&app.db).await?;
+    let ranked = recipes::rank(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect());
+    let limit = q.limit.unwrap_or(5).clamp(1, 20);
+    let hint = q.hint.as_deref().map(str::trim).filter(|h| !h.is_empty());
+    if hint.is_some_and(|h| h.chars().count() > 60 || h.chars().any(char::is_control)) {
+        return Err(AppError::Invalid("hint must be at most 60 characters"));
+    }
+    Ok(Json(recipes::makeable(&ranked, hint, limit)))
 }
 
 /// Voice: "what can we make tonight?" Changes nothing.

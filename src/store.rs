@@ -1771,30 +1771,7 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
         return Err(AppError::Invalid("quantity must be 1-99"));
     }
     let mut tx = db.begin().await?;
-    sqlx::query("DELETE FROM applied_requests WHERE at < now() - interval '30 days'").execute(&mut *tx).await?;
-    // A second request with the same id waits here for the first to finish.
-    let claimed = sqlx::query(
-        "INSERT INTO applied_requests (request_id, request, reply) VALUES ($1, $2::jsonb, '{}')
-         ON CONFLICT (request_id) DO NOTHING",
-    )
-    .bind(c.request_id)
-    .bind(c.request.to_string())
-    .execute(&mut *tx)
-    .await?
-    .rows_affected()
-        > 0;
-    if !claimed {
-        let (request, reply): (String, String) =
-            sqlx::query_as("SELECT request::text, reply::text FROM applied_requests WHERE request_id = $1")
-                .bind(c.request_id)
-                .fetch_one(&mut *tx)
-                .await?;
-        let request: Value = serde_json::from_str(&request).unwrap_or(Value::Null);
-        if request != *c.request {
-            return Err(AppError::Conflict("request id was already used for a different change"));
-        }
-        let mut reply: Value = serde_json::from_str(&reply).unwrap_or_else(|_| json!({}));
-        reply["replayed"] = json!(true);
+    if let Some(reply) = claim_request(&mut tx, c.request_id, c.request).await? {
         return Ok(reply);
     }
 
@@ -1859,6 +1836,92 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
         "logged": logged, "candidates": [],
     });
     keep_reply(tx, c.request_id, reply).await
+}
+
+/// Claims a request id for this transaction. `Some(reply)` = seen before with the
+/// same body: the first reply, marked `replayed`, and nothing is to change. The same
+/// id with another body is a conflict. A second request with the same id waits here
+/// for the first to finish.
+async fn claim_request(tx: &mut PgConnection, request_id: &str, request: &Value) -> AppResult<Option<Value>> {
+    sqlx::query("DELETE FROM applied_requests WHERE at < now() - interval '30 days'").execute(&mut *tx).await?;
+    let claimed = sqlx::query(
+        "INSERT INTO applied_requests (request_id, request, reply) VALUES ($1, $2::jsonb, '{}')
+         ON CONFLICT (request_id) DO NOTHING",
+    )
+    .bind(request_id)
+    .bind(request.to_string())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if claimed {
+        return Ok(None);
+    }
+    let (before, reply): (String, String) =
+        sqlx::query_as("SELECT request::text, reply::text FROM applied_requests WHERE request_id = $1")
+            .bind(request_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let before: Value = serde_json::from_str(&before).unwrap_or(Value::Null);
+    if before != *request {
+        return Err(AppError::Conflict("request id was already used for a different change"));
+    }
+    let mut reply: Value = serde_json::from_str(&reply).unwrap_or_else(|_| json!({}));
+    reply["replayed"] = json!(true);
+    Ok(Some(reply))
+}
+
+/// Most names one remove request may carry.
+pub const MAX_REMOVE: usize = 20;
+
+/// For other programs: take named items off one list, once per request id. Per name:
+///   exact name (or plural) waiting on this list -> `removed`;
+///   exact name not waiting there -> `notOnList`;
+///   a near name -> `ask` with the nearest `candidates` (nothing removed for it);
+///   nothing like it -> `unknown`.
+/// `outcome` is "applied" when anything was removed or nothing needs asking, else "ask".
+/// A removal within 10 minutes of the add leaves no trace, as for the phones.
+pub async fn remove_from_list(db: &PgPool, request_id: &str, request: &Value, list_id: Uuid, items: &[&str], who: &str) -> AppResult<Value> {
+    let mut tx = db.begin().await?;
+    if let Some(reply) = claim_request(&mut tx, request_id, request).await? {
+        return Ok(reply);
+    }
+    let list: ListSummary = sqlx::query_as("SELECT id, name FROM lists WHERE id = $1")
+        .bind(list_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound("no such list"))?;
+    let (mut removed, mut not_on_list, mut ask, mut unknown) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut seen: Vec<Uuid> = Vec::new();
+    for raw in items {
+        match match_name(&mut tx, raw).await? {
+            Found::Item(id) if seen.contains(&id) => {}
+            Found::Item(id) => {
+                seen.push(id);
+                let name: String = sqlx::query_scalar("SELECT name FROM items WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+                let n = sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND list_id = $2 AND NOT checked")
+                    .bind(id)
+                    .bind(list.id)
+                    .execute(&mut *tx)
+                    .await?
+                    .rows_affected();
+                if n > 0 {
+                    after_unlisted(&mut tx, id, who).await?;
+                    removed.push(name);
+                } else {
+                    not_on_list.push(name);
+                }
+            }
+            Found::Ask(near) => ask.push(json!({ "asked": raw, "candidates": near })),
+            Found::Unknown => unknown.push(raw.to_string()),
+        }
+    }
+    let outcome = if removed.is_empty() && !ask.is_empty() { "ask" } else { "applied" };
+    let reply = json!({
+        "requestId": request_id, "replayed": false, "outcome": outcome, "list": list.name,
+        "changed": !removed.is_empty(), "removed": removed, "notOnList": not_on_list, "ask": ask, "unknown": unknown,
+    });
+    keep_reply(tx, request_id, reply).await
 }
 
 async fn keep_reply(mut tx: sqlx::Transaction<'_, sqlx::Postgres>, request_id: &str, reply: Value) -> AppResult<Value> {
