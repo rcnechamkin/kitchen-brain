@@ -179,6 +179,12 @@ consumption, scans barcodes or types quantities.
   Avrana (90 days). The puck only streams audio after its wake word, so it is
   also the wake log: `python3 wake-report.py parakeet-data/heard.jsonl` lists
   likely false wakes, to tune Hey Jimmy's cutoff.
+- The puck speaks with Kokoro (`af_heart`, Wyoming `tts.kokoro`, G9 `~/kokoro`).
+  `ha/tts-warm.sh` (cron on the G9, Mondays after `phrase-report.sh`) renders the
+  replies in `src/voice.rs` for the stock and most-used items, the clock and timers
+  into Home Assistant's TTS cache in the puck's audio format, so they play at once.
+  It only reads household data. If a reply sentence in `src/voice.rs` changes, change
+  it in `ha/tts-warm.py` too (else it is just rendered on demand, a little slower).
 - `ops/kb-test/` is a separate test copy for Kern (compose project `kb-test`,
   port 8611, its own database, made-up data from `seed.sh`). It never holds
   household data. How to run it: kern repo `docs/phase-0.5/kb-test-env.md`.
