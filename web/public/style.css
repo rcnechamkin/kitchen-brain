@@ -29,6 +29,8 @@ button, input, select { font: inherit; color: inherit; touch-action: manipulatio
 html:has(dialog[open]) { overflow: hidden; }
 button { background: none; border: 0; padding: 0; text-align: left; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* Phones: a sheet opening focuses its first button (Done), which drew a black box. Keyboards keep the ring. */
+@media (hover: none) and (pointer: coarse) { button:focus-visible, select:focus-visible, input[type="checkbox"]:focus-visible { outline: none; } }
 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: square; stroke-linejoin: miter; }
 .icon { display: grid; }
 
