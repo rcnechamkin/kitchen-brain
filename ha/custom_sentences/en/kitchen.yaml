@@ -60,11 +60,11 @@ intents:
   KitchenCheckItem:
     data:
       - sentences:
-          - "(do|did) (I|we) [still] have [any] {shop_item} [left]"
-          - "(are|am) (we|I) out of {shop_item}"
-          - "is there [any] {shop_item} [left]"
+          - "(do|did) (I|we) [still] have [any] {shop_item} [left] [(at home|in the house|in the pantry|in the fridge)]"
+          - "(are|am) (we|I) out of {shop_item} [(at home|in the house)]"
+          - "is there [any] {shop_item} [left] [(at home|in the house|in the pantry|in the fridge)]"
           - "how are we (on|for) {shop_item}"
-          - "(have|got) (we|I) got [any] {shop_item} [left]"
+          - "(have|got) (we|I) got [any] {shop_item} [left] [(at home|in the house|in the pantry|in the fridge)]"
   KitchenRunningLow:
     data:
       - sentences:
