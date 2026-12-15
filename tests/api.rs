@@ -24,16 +24,28 @@ async fn set_checked(app: &Router, entry: &str, on: bool) {
 }
 
 fn app(pool: PgPool) -> Router {
-    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None })
+    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: None })
 }
 
 async fn call(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
     call_as(app, "", method, path, body).await
 }
 
-/// As a phone that named itself `who`.
+/// As a phone that named itself `who` (and holds the household key, which an app without one ignores).
 async fn call_as(app: &Router, who: &str, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let req = Request::builder().method(method).uri(path).header("content-type", "application/json").header("x-who", who);
+    send(app, who, Some(KEY), method, path, body).await
+}
+
+/// As something on the network that doesn't have the key.
+async fn call_without_key(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    send(app, "", None, method, path, body).await
+}
+
+async fn send(app: &Router, who: &str, key: Option<&str>, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(path).header("content-type", "application/json").header("x-who", who);
+    if let Some(key) = key {
+        req = req.header("x-api-key", key);
+    }
     let req = req.body(body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty)).unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
@@ -165,8 +177,8 @@ async fn bad_requests_are_rejected(pool: PgPool) {
 
 #[sqlx::test]
 async fn voice_add_honours_the_api_key(pool: PgPool) {
-    let app = router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("s3cret".into()) });
-    let (status, _) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await;
+    let app = router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("s3cret".into()), kern_origin: None });
+    let (status, _) = call_without_key(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
@@ -903,7 +915,7 @@ async fn voice_moves_removes_from_one_list_and_clears_a_list(pool: PgPool) {
 const KEY: &str = "test-key-123";
 
 fn keyed_app(pool: PgPool) -> Router {
-    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some(KEY.into()) })
+    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some(KEY.into()), kern_origin: None })
 }
 
 /// As Kern would call it: with the API key and a name in X-Who.
@@ -926,9 +938,9 @@ async fn event_count(app: &Router) -> usize {
 async fn inventory_needs_the_key(pool: PgPool) {
     let app = keyed_app(pool);
     let body = json!({ "requestId": "kern-0001", "action": "out", "item": "oat milk" });
-    let (status, _) = call(&app, "POST", "/api/v1/inventory", Some(body)).await;
+    let (status, _) = call_without_key(&app, "POST", "/api/v1/inventory", Some(body)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _) = call(&app, "GET", "/api/v1/inventory?item=oat%20milk", None).await;
+    let (status, _) = call_without_key(&app, "GET", "/api/v1/inventory?item=oat%20milk", None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(event_count(&app).await, 0);
 }
@@ -1095,4 +1107,200 @@ async fn looking_changes_nothing(pool: PgPool) {
     let (_, none) = kern(&app, "GET", "/api/v1/inventory?item=zorblax", None).await;
     assert_eq!(none["outcome"], "unknown");
     assert_eq!(event_count(&app).await, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1 kitchen track: the API key everywhere, undo, recipes and tonight.
+// ---------------------------------------------------------------------------
+
+/// Status and headers of one request, with or without the key.
+async fn raw(app: &Router, path: &str, key: Option<&str>) -> (StatusCode, axum::http::HeaderMap) {
+    let mut req = Request::builder().method("GET").uri(path);
+    if let Some(key) = key {
+        req = req.header("x-api-key", key);
+    }
+    let res = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    (res.status(), res.headers().clone())
+}
+
+#[sqlx::test]
+async fn the_whole_api_needs_the_key_when_one_is_set(pool: PgPool) {
+    let app = keyed_app(pool.clone());
+    for path in ["/api/v1/lists", "/api/v1/stock", "/api/v1/export", "/api/v1/recipes", "/api/v1/tonight", "/api/v1/voice/sentences.yaml", "/api/v1/kern"] {
+        assert_eq!(raw(&app, path, None).await.0, StatusCode::UNAUTHORIZED, "{path} without a key");
+        assert_eq!(raw(&app, path, Some("test-key-12")).await.0, StatusCode::UNAUTHORIZED, "{path} with a wrong key");
+        assert_eq!(raw(&app, path, Some(KEY)).await.0, StatusCode::OK, "{path} with the key");
+    }
+    // Writes too, and nothing changes when refused.
+    let (status, _) = call_without_key(&app, "POST", "/api/v1/stock/baseline", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(event_count(&app).await, 0);
+    // Health and the app's own files stay open (the phone has to load to ask for the key).
+    assert_eq!(raw(&app, "/healthz", None).await.0, StatusCode::OK);
+    assert_ne!(raw(&app, "/index.html", None).await.0, StatusCode::UNAUTHORIZED);
+    // With no key configured, nothing is asked for (today's LAN setup keeps working).
+    let open = router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: None });
+    assert_eq!(raw(&open, "/api/v1/lists", None).await.0, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn every_response_carries_the_csp(pool: PgPool) {
+    let cfg = Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: Some("https://kern.example.net/".into()) };
+    let app = router(pool.clone(), cfg);
+    let (_, headers) = raw(&app, "/healthz", None).await;
+    let csp = headers["content-security-policy"].to_str().unwrap().to_string();
+    assert!(csp.contains("img-src 'self';"), "{csp}");
+    assert!(csp.contains("script-src 'self';"), "{csp}");
+    assert!(csp.contains("connect-src 'self' https://kern.example.net;"), "{csp}");
+    assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    let (_, kern) = call(&app, "GET", "/api/v1/kern", None).await;
+    assert_eq!(kern["origin"], "https://kern.example.net");
+    // Anything but a bare origin is ignored, so the CSP can't be widened by a typo.
+    let cfg = Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: Some("https://x.net/a; img-src *".into()) };
+    let app = router(pool, cfg);
+    let (_, headers) = raw(&app, "/healthz", None).await;
+    assert!(headers["content-security-policy"].to_str().unwrap().contains("connect-src 'self';"));
+    let (_, kern) = call(&app, "GET", "/api/v1/kern", None).await;
+    assert_eq!(kern["origin"], Value::Null);
+}
+
+#[sqlx::test]
+async fn undo_last_add_takes_back_the_newest_line(pool: PgPool) {
+    let app = app(pool);
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await;
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs", "list": "costco" }))).await;
+    assert_eq!(item(&app, "Eggs").await["state"], "OUT");
+
+    let (status, undone) = call(&app, "POST", "/api/v1/voice/undo", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(undone["undone"]["name"], "Eggs");
+    assert_eq!(undone["undone"]["list"], "Costco");
+    assert_eq!(undone["speech"], "Okay, took eggs back off the Costco list.");
+    // An undo, not a run-out: the OUT row is gone and the state is back.
+    assert!(kinds(&app, "Eggs").await.is_empty());
+    assert_ne!(item(&app, "Eggs").await["state"], "OUT");
+    assert!(open_names(&app, "Costco").await.is_empty());
+
+    let (_, again) = call(&app, "POST", "/api/v1/undo-last-add", None).await;
+    assert_eq!(again["undone"]["name"], "Milk");
+    let (_, nothing) = call(&app, "POST", "/api/v1/voice/undo", None).await;
+    assert_eq!(nothing["undone"], Value::Null);
+    assert_eq!(nothing["speech"], "Nothing was added in the last ten minutes, so there's nothing to undo.");
+
+    // A ticked line is not an add to take back.
+    let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "bread" }))).await;
+    set_checked(&app, added["item"]["id"].as_str().unwrap(), true).await;
+    let (_, none) = call(&app, "POST", "/api/v1/voice/undo", None).await;
+    assert_eq!(none["undone"], Value::Null);
+}
+
+async fn new_recipe(app: &Router, name: &str, lines: &[&str]) -> Value {
+    let (status, r) = call(app, "POST", "/api/v1/recipes", Some(json!({ "name": name, "ingredients": lines, "steps": ["Cook it."] }))).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    r
+}
+
+/// Where a catalog item stands, by exact name (pantry staple or not).
+async fn item(app: &Router, name: &str) -> Value {
+    let (status, found) = call(app, "GET", &format!("/api/v1/inventory?item={}", name.replace(' ', "%20")), None).await;
+    assert_eq!(found["outcome"], "found", "{name}: {status} {found}");
+    found["item"].clone()
+}
+
+async fn mark(app: &Router, name: &str, state: &str) {
+    let id = item(app, name).await["id"].as_str().unwrap().to_string();
+    let (status, _) = call(app, "POST", &format!("/api/v1/stock/{id}"), Some(json!({ "state": state }))).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn what_can_we_make_follows_the_pantry(pool: PgPool) {
+    let app = app(pool);
+    let (_, empty) = call(&app, "GET", "/api/v1/tonight?day=2026-12-15", None).await;
+    assert_eq!(empty["canMake"], json!([]));
+    assert_eq!(empty["pick"], Value::Null);
+    let (_, said) = call(&app, "POST", "/api/v1/voice/tonight", None).await;
+    assert_eq!(said["speech"], "There aren't any recipes yet. Add some in the app.");
+
+    let pancakes = new_recipe(&app, "Pancakes", &["2 cups flour", "1 cup milk", "2 eggs", "maple syrup, for serving"]).await;
+    new_recipe(&app, "Garlic pasta", &["1 lb pasta", "3 cloves garlic, sliced", "2 tbsp olive oil", "water"]).await;
+    let lines = pancakes["lines"].as_array().unwrap();
+    assert_eq!(lines[0]["item"]["name"], "Flour");
+    assert_eq!(lines[2]["item"]["name"], "Eggs");
+    assert_eq!(lines[3]["need"], "untracked");
+
+    // Nobody has marked anything: everything is "check", nothing is missing.
+    let (_, t) = call(&app, "GET", "/api/v1/tonight?day=2026-12-15", None).await;
+    assert_eq!(t["canMake"][0]["status"], "check");
+
+    for name in ["Pasta", "Garlic", "Flour", "Eggs"] {
+        mark(&app, name, "STOCKED").await;
+    }
+    mark(&app, "Olive Oil", "LOW").await;
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await; // out of milk
+    let (_, t) = call(&app, "GET", "/api/v1/tonight?day=2026-12-15", None).await;
+    let names: Vec<&str> = t["canMake"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Garlic pasta", "Pancakes"]);
+    assert_eq!(t["canMake"][0]["status"], "ready");
+    assert_eq!(t["canMake"][0]["low"], 1);
+    assert_eq!(t["canMake"][1]["status"], "short");
+    assert_eq!(t["canMake"][1]["missing"], 1);
+    let (_, said) = call(&app, "POST", "/api/v1/voice/tonight", None).await;
+    assert_eq!(said["speech"], "You could make garlic pasta.");
+
+    // Looking changes nothing.
+    let before = event_count(&app).await;
+    call(&app, "GET", "/api/v1/tonight", None).await;
+    assert_eq!(event_count(&app).await, before);
+
+    // Tonight's pick is per day.
+    let id = pancakes["id"].as_str().unwrap();
+    let (status, picked) = call(&app, "PUT", "/api/v1/tonight", Some(json!({ "day": "2026-12-15", "recipeId": id }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(picked["pick"]["name"], "Pancakes");
+    let (_, other_day) = call(&app, "GET", "/api/v1/tonight?day=2026-12-16", None).await;
+    assert_eq!(other_day["pick"], Value::Null);
+    let (_, cleared) = call(&app, "DELETE", "/api/v1/tonight?day=2026-12-15", None).await;
+    assert_eq!(cleared["pick"], Value::Null);
+    let (status, _) = call(&app, "GET", "/api/v1/tonight?day=15-12-2026", None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test]
+async fn recipes_can_be_added_edited_and_deleted(pool: PgPool) {
+    let app = app(pool);
+    let r = new_recipe(&app, "Rice bowl", &["1 cup rice"]).await;
+    let id = r["id"].as_str().unwrap();
+    let (status, _) = call(&app, "POST", "/api/v1/recipes", Some(json!({ "name": "rice  BOWL", "ingredients": [] }))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = call(&app, "POST", "/api/v1/recipes", Some(json!({ "name": "  ", "ingredients": [] }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, edited) = call(&app, "PUT", &format!("/api/v1/recipes/{id}"), Some(json!({ "name": "Rice bowl", "ingredients": ["1 cup rice", "2 eggs"], "serves": "2" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(edited["lines"].as_array().unwrap().len(), 2);
+    assert_eq!(edited["serves"], "2");
+    let (status, _) = call(&app, "DELETE", &format!("/api/v1/recipes/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, "GET", &format!("/api/v1/recipes/{id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The made-up examples arrive only when asked for, once.
+    let (_, none) = call(&app, "GET", "/api/v1/recipes", None).await;
+    assert_eq!(none, json!([]));
+    let (_, first) = call(&app, "POST", "/api/v1/recipes/examples", None).await;
+    assert_eq!(first["added"], 6);
+    let (_, second) = call(&app, "POST", "/api/v1/recipes/examples", None).await;
+    assert_eq!(second["added"], 0);
+    let (_, all) = call(&app, "GET", "/api/v1/recipes", None).await;
+    assert!(all.as_array().unwrap().iter().all(|r| r["example"] == true));
+}
+
+#[sqlx::test]
+async fn recipe_links_never_reach_the_house(pool: PgPool) {
+    let app = app(pool);
+    for url in ["http://10.0.0.144:8600/", "http://127.0.0.1/recipe", "http://[::1]/", "http://100.100.1.1/", "file:///etc/passwd", "not a link"] {
+        let (status, body) = call(&app, "POST", "/api/v1/recipes/import", Some(json!({ "url": url }))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{url}: {body}");
+    }
 }

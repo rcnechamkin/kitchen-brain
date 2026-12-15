@@ -27,7 +27,8 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.pathname.startsWith("/api/") || url.pathname === "/healthz") return;
+  // Only this app's own shell. Kern (another origin) and the API are never cached.
+  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname === "/healthz") return;
   // Fresh copy when online, saved copy when not.
   event.respondWith(
     fetch(event.request)

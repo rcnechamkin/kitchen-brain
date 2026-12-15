@@ -3,8 +3,10 @@
 import {
   addTo, bought, current, currentCategory, currentStore, deleteAisle, deleteCategory, deleteSet, deleteStore, editEntry, editItem, haveIt, mainStore,
   makeMain, moveEntry, newAisle, newCategory, newStore, removeEntry, renameAisle, renameCategory, renameStore, saveSet, setAisleCategory, setMe,
-  setSetting, shiftAisle, shiftCategory, shiftStore, snooze, sortPantry, toggleStoreShown,
+  setKey, setSetting, shiftAisle, shiftCategory, shiftStore, snooze, sortPantry, toggleStoreShown,
 } from "./actions";
+import { api } from "./api";
+import { kern, pairingForm, unpair } from "./kern";
 import { button, el } from "./dom";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
 import { DEFAULTS, isTemp, state } from "./state";
@@ -55,7 +57,7 @@ function draggable(handle: HTMLElement): HTMLElement {
   return handle;
 }
 
-const field = (label: string, control: HTMLElement, cls = ""): HTMLLabelElement =>
+export const field = (label: string, control: HTMLElement, cls = ""): HTMLLabelElement =>
   el("label", { className: "field " + cls }, el("span", {}, label), control);
 
 function select(options: [value: string, label: string][], value: string, onPick: (value: string) => void): HTMLSelectElement {
@@ -408,7 +410,20 @@ export function openSettings(): void {
   me.onchange = () => setMe(me.value);
   const theme = select([["system", "Match phone"], ["light", "Light"], ["dark", "Dark"]], state.settings.theme, (v) => setSetting("theme", v as Settings["theme"]));
   const size = select([["standard", "Standard"], ["large", "Large"]], state.settings.textSize, (v) => setSetting("textSize", v as Settings["textSize"]));
-  const openTo = select([["last", "Where I left off"], ["list", "List"], ["pantry", "Pantry"]], state.settings.openTo, (v) => setSetting("openTo", v as Settings["openTo"]));
+  const openTo = select([["last", "Where I left off"], ["list", "List"], ["pantry", "Pantry"], ["tonight", "Tonight"]], state.settings.openTo, (v) => setSetting("openTo", v as Settings["openTo"]));
+  const key = el("input", { type: "password", value: state.key, maxLength: 200, placeholder: state.locked ? "Needed" : "Not set", autocomplete: "off", autocapitalize: "none", enterKeyHint: "done" });
+  key.onchange = () => setKey(key.value);
+  const download = button("wide", () => {
+    void api.exportFile().then((blob) => {
+      const url = URL.createObjectURL(blob);
+      el("a", { href: url, download: "kitchen-export.json" }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }).catch(() => (download.textContent = "Couldn't download. Try again."));
+  }, "Download a copy of everything");
+  const kernStatus = !kern.token ? "Not paired" : kern.off ? "Paired · switched off" : "Paired";
+  const kernPart: Node[] = kern.origin
+    ? [el("h4", {}, "Kern"), el("p", { className: "count" }, kernStatus), kern.token ? button("wide danger", () => (unpair(), again()), "Unpair this phone") : pairingForm()]
+    : [];
   const group = select([["az", "A to Z"], ["aisle", "Aisle"], ["category", "Category"]], state.pantrySort, (v) => sortPantry(v as PantrySort));
   const waiting = state.queue.length;
   const syncLine = el("p", { className: "count" }, !state.online ? `Offline${waiting ? ` · ${waiting} to send` : ""}` : waiting ? `${waiting} to send` : `Synced ${ago(state.syncedAt).toLowerCase()}`);
@@ -430,6 +445,7 @@ export function openSettings(): void {
     "Settings",
     el("h4", {}, "This phone"),
     field("Your name", me),
+    field("Household key", key),
     el("h4", {}, "Look"),
     field("Theme", theme),
     field("Text size", size),
@@ -454,7 +470,7 @@ export function openSettings(): void {
     el("h4", {}, "Data"),
     syncLine,
     syncNow,
-    el("a", { className: "wide", href: "/api/v1/export", download: "kitchen-export.json" }, "Download a copy of everything"),
+    download,
     reset,
     ...(waiting ? [el("p", { className: "count" }, "Reload waits until changes are sent.")] : []),
     button("link back", () => {
@@ -462,6 +478,7 @@ export function openSettings(): void {
       setSetting("theme", "system");
       again();
     }, "Reset this phone's settings"),
+    ...kernPart,
     el("p", { className: "count about" }, `Kitchen Brain · ${BUILD}`),
   );
 }

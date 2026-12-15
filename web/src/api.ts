@@ -1,5 +1,5 @@
 import { state } from "./state";
-import type { Added, Aisle, Category, Entry, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, Rhythm, Shopper, Staple, StockChange } from "./types";
+import type { Added, Aisle, Category, Entry, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, Recipe, RecipeDraft, Rhythm, Shopper, Staple, StockChange, Tonight } from "./types";
 
 export class HttpError extends Error {
   constructor(
@@ -10,10 +10,16 @@ export class HttpError extends Error {
   }
 }
 
+function headers(): Record<string, string> {
+  const h: Record<string, string> = { "X-Who": encodeURIComponent(state.me ?? "") };
+  if (state.key) h["X-API-Key"] = state.key;
+  return h;
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "X-Who": encodeURIComponent(state.me ?? "") };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch("/api/v1" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const headers_ = headers();
+  if (body !== undefined) headers_["Content-Type"] = "application/json";
+  const res = await fetch("/api/v1" + path, { method, headers: headers_, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!res.ok) {
     const said = (await res.json().catch(() => ({}))) as { detail?: string };
     throw new HttpError(res.status, said.detail ?? "");
@@ -52,4 +58,19 @@ export const api = {
   deleteSet: (id: string) => call<unknown>("DELETE", `/sets/${id}`),
   shopping: () => call<Shopper[]>("GET", "/shopping"),
   doneShopping: () => call<unknown>("DELETE", "/shopping"),
+  tonight: (day: string) => call<Tonight>("GET", `/tonight?day=${day}`),
+  pickTonight: (day: string, recipeId: string) => call<Tonight>("PUT", "/tonight", { day, recipeId }),
+  clearTonight: (day: string) => call<Tonight>("DELETE", `/tonight?day=${day}`),
+  createRecipe: (body: RecipeDraft) => call<Recipe>("POST", "/recipes", body),
+  updateRecipe: (id: string, body: RecipeDraft) => call<Recipe>("PUT", `/recipes/${id}`, body),
+  deleteRecipe: (id: string) => call<unknown>("DELETE", `/recipes/${id}`),
+  examples: () => call<{ added: number }>("POST", "/recipes/examples"),
+  importRecipe: (url: string) => call<RecipeDraft>("POST", "/recipes/import", { url }),
+  kern: () => call<{ origin: string | null }>("GET", "/kern"),
+  /** The export, fetched with the key (a plain link can't send it). */
+  exportFile: async (): Promise<Blob> => {
+    const res = await fetch("/api/v1/export", { headers: headers() });
+    if (!res.ok) throw new HttpError(res.status);
+    return res.blob();
+  },
 };

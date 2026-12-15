@@ -6,9 +6,11 @@ import {
 import { button, el, icon } from "./dom";
 import { exact, score } from "./find";
 import { dueHere, keepsRunningOut, listed } from "./insight";
+import { canSend, kern, kernView, onFill, send } from "./kern";
 import { busy, holdable, moreButton, openMenu, type MenuAction } from "./menu";
 import { askSetName, openAisles, openCategories, openEntrySheet, openKitchen, openReview, openSettings, openStapleSheet } from "./sheet";
 import { currentEntries, isTemp, other, shownLists, state } from "./state";
+import { tonightView } from "./tonight";
 import type { Entry, PantrySort, Staple, StockState, View } from "./types";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -29,6 +31,8 @@ const finder = $<HTMLFormElement>("find");
 const query = $<HTMLInputElement>("q");
 const clearQuery = $("clear");
 const aisleBar = $("aisles");
+const ask = $<HTMLFormElement>("ask");
+const say = $<HTMLInputElement>("say");
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const EASE = "cubic-bezier(.23, 1, .32, 1)";
 
@@ -53,7 +57,7 @@ interface Row {
   details?: () => void;
 }
 
-function row(r: Row): HTMLLIElement {
+export function row(r: Row): HTMLLIElement {
   const text = el("span", { className: "text" }, el("span", {}, r.title), ...(r.sub ? [el("small", {}, r.sub)] : []));
   const trail = r.trail ? [el("span", { className: "trail" }, r.trail)] : [];
   const body = el(r.tap ? "button" : "div", { className: "body" }, ...(r.lead ? [r.lead] : []), text, ...trail, ...(r.end ? [r.end] : []));
@@ -68,7 +72,7 @@ function row(r: Row): HTMLLIElement {
 }
 
 /** A heading like a receipt's: name, a dashed rule, then how many (or an action). */
-function section(title: string, rows: Node[], action?: Node, cls = ""): Node[] {
+export function section(title: string, rows: Node[], action?: Node, cls = ""): Node[] {
   const end = action ?? el("span", { className: "n" }, String(rows.length));
   const h2 = el("h2", { className: cls }, el("span", {}, title), el("i", { className: "rule" }), end);
   h2.dataset.jump = title;
@@ -104,7 +108,7 @@ function byCategory(rows: Staple[], draw: (row: Staple) => Node): Node[] {
   return [...groups].flatMap(([category, drawn]) => section(category, drawn));
 }
 
-const empty = (words: string): HTMLElement => el("p", { className: "empty" }, words);
+export const empty = (words: string): HTMLElement => el("p", { className: "empty" }, words);
 
 // A checked row stays where it is while more are being tapped, then they all move together.
 let quietUntil = 0;
@@ -220,7 +224,7 @@ function pickupRow(staple: Staple): HTMLLIElement {
 }
 
 /** A line of small mono text with a text button at the end. */
-const lead = (words: string, action?: Node, cls = ""): HTMLElement => el("p", { className: "lead " + cls }, words, ...(action ? [action] : []));
+export const lead = (words: string, action?: Node, cls = ""): HTMLElement => el("p", { className: "lead " + cls }, words, ...(action ? [action] : []));
 
 function listView(): Node[] {
   const entries = currentEntries();
@@ -361,6 +365,8 @@ function tabs(label: string, items: { name: string; count?: number; on: boolean;
 }
 
 function title(): Node {
+  if (state.view === "tonight") return el("h1", {}, "Tonight");
+  if (state.view === "kern") return el("h1", {}, "Kern");
   if (!state.lists.length) return el("i", { className: "skel-title" });
   if (state.view === "list") {
     const open = (id: string): number => (state.entries[id] ?? []).filter((e) => !e.checked).length;
@@ -375,7 +381,7 @@ function title(): Node {
   ]);
 }
 
-const VIEWS: Record<View, () => Node[]> = { list: listView, pantry: pantryView };
+const VIEWS: Record<View, () => Node[]> = { list: listView, pantry: pantryView, tonight: tonightView, kern: kernView };
 const places = (Object.keys(VIEWS) as View[]).map((v) => {
   const place = button("", () => show(v), icon(v));
   place.append(v.charAt(0).toUpperCase() + v.slice(1));
@@ -399,13 +405,22 @@ function draw(): void {
   finder.hidden = state.view !== "pantry" || !state.lists.length;
   if (query.value !== state.find) query.value = state.find;
   clearQuery.hidden = !state.find;
-  const loading = state.online ? skeleton() : [empty("Offline. Open this once at home first.")];
-  view.replaceChildren(...(state.lists.length ? VIEWS[state.view]() : loading));
+  const talking = state.view === "kern" && !!kern.origin && !!kern.token;
+  ask.hidden = !talking;
+  say.disabled = !canSend() && !kern.busy;
+  say.placeholder = kern.off ? "Kern is off" : !state.online ? "Offline" : "Ask Kern";
+  const loading = state.locked ? [empty("This phone needs the household key."), button("wide accent", openSettings, "Enter it in Settings")]
+    : state.online ? skeleton() : [empty("Offline. Open this once at home first.")];
+  const ready = state.lists.length || state.view === "kern";
+  view.replaceChildren(...(ready && !state.locked ? VIEWS[state.view]() : loading));
   drawAisleBar();
-  for (const [v, place] of places) place.ariaCurrent = v === state.view ? "page" : null;
+  for (const [v, place] of places) {
+    place.ariaCurrent = v === state.view ? "page" : null;
+    place.hidden = v === "kern" && !kern.origin; // no Kern set up: no Kern place
+  }
   const waiting = state.queue.length;
-  status.textContent = !state.online ? (waiting ? `Offline · ${waiting} to send` : "Offline") : waiting ? "Saving" : "";
-  status.className = state.online ? "late" : ""; // "Saving" only shows if it takes a while
+  status.textContent = state.locked ? "Needs the key" : !state.online ? (waiting ? `Offline · ${waiting} to send` : "Offline") : waiting ? "Saving" : "";
+  status.className = state.online && !state.locked ? "late" : ""; // "Saving" only shows if it takes a while
   placeNotice();
   notice.hidden = !state.notice;
   if (state.notice) notice.replaceChildren(state.notice.text, ...(state.notice.undo ? [button("link", state.notice.undo, state.notice.label ?? "Undo")] : []));
@@ -454,7 +469,7 @@ export function render(): void {
     return;
   }
   const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort]);
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, kern.rev, kern.busy]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
   const here = `${place} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort}`;
@@ -526,8 +541,27 @@ function wireFind(): void {
   view.addEventListener("touchmove", () => document.activeElement === query && query.blur(), { passive: true });
 }
 
+/** The box at the top of the Kern tab: where the keyboard never covers it, like the add box. */
+function wireAsk(): void {
+  ask.onsubmit = (event) => {
+    event.preventDefault();
+    const text = say.value;
+    if (!text.trim() || !canSend()) return;
+    say.value = "";
+    void send(text);
+  };
+  // "Remember this" puts the words here, to be read over and sent as the person's own.
+  onFill((text) => {
+    if (state.view !== "kern") show("kern");
+    say.value = text;
+    say.focus();
+    say.setSelectionRange(text.length, text.length);
+  });
+}
+
 export function wireAddBox(): void {
   wireFind();
+  wireAsk();
   form.onsubmit = (event) => {
     event.preventDefault();
     add(input.value);

@@ -1,5 +1,6 @@
 // Kitchen: offline-first shopping list and pantry.
-import { markSeen, onAction } from "./actions";
+import { markSeen, onAction, whenShown } from "./actions";
+import { checkStatus, loadOrigin, onKernChange, pairFromAddress } from "./kern";
 import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
 import { askWho, openAislePicker } from "./sheet";
@@ -24,6 +25,8 @@ onAction(() => {
   render();
 });
 onNotice(render);
+onKernChange(render);
+whenShown((view) => view === "kern" && void checkStatus());
 onSyncChange(() => {
   render();
   // First time the lists arrive: ask what this phone is called, once.
@@ -51,6 +54,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return markSeen();
   void keepAwake();
   void sync();
+  if (state.view === "kern") void checkStatus();
 });
 addEventListener("online", () => void sync());
 addEventListener("offline", () => {
@@ -62,6 +66,7 @@ let ticks = 0;
 setInterval(() => {
   ticks++;
   if (document.visibilityState === "visible" && (state.view === "list" || ticks % 4 === 0)) void sync();
+  if (document.visibilityState === "visible" && state.view === "kern" && ticks % 12 === 0) void checkStatus(); // the kill switch, once a minute
 }, 5_000);
 
 // A hairline under the header once the page has scrolled beneath it.
@@ -75,6 +80,8 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").cat
 void navigator.storage?.persist?.();
 
 applySettings();
+pairFromAddress();
 render();
 void sync();
 void loadNames();
+void loadOrigin().then(checkStatus);

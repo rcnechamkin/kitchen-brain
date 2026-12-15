@@ -10,7 +10,10 @@ main() {
   local new
   new="$(mktemp)"
   trap "rm -f '$new'" EXIT
-  curl -fsS -m 20 "$url" -o "$new"
+  # The phrase file is behind Kitchen Brain's API key (S-11) once one is set.
+  local key=()
+  [[ -n "${KITCHEN_API_KEY:-}" ]] && key=(-H "X-API-Key: $KITCHEN_API_KEY")
+  curl -fsS -m 20 "${key[@]}" "$url" -o "$new"
   grep -q '^lists:' "$new" || { echo "unexpected reply from $url" >&2; exit 1; }
   mkdir -p "$dir"
   if ! cmp -s "$new" "$dir/kitchen.yaml"; then

@@ -31,6 +31,10 @@
     <input id="q" type="search" enterkeyhint="search" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Find in the Pantry" aria-label="Find in the Pantry" maxlength="60">
     <button id="clear" type="button" aria-label="Clear" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
   </form>
+  <form id="ask" autocomplete="off" hidden>
+    <input id="say" type="text" enterkeyhint="send" autocapitalize="sentences" autocorrect="on" spellcheck="true" placeholder="Ask Kern" aria-label="Message Kern" maxlength="2000">
+    <button aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+  </form>
   <nav id="aisles" aria-label="Aisles" hidden></nav>
 </header>
 <main id="view"></main>

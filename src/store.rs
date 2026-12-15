@@ -1866,3 +1866,189 @@ async fn keep_reply(mut tx: sqlx::Transaction<'_, sqlx::Postgres>, request_id: &
     tx.commit().await?;
     Ok(reply)
 }
+
+// ---------------------------------------------------------------------------
+// Recipes and tonight's pick. Which catalog item a line means, and what we can
+// make, is worked out in `recipes.rs` from the rows read here.
+// ---------------------------------------------------------------------------
+
+/// Every catalog item, for matching recipe lines.
+pub async fn catalog(db: &PgPool) -> AppResult<crate::recipes::Catalog> {
+    let items: Vec<crate::recipes::CatalogItem> =
+        sqlx::query_as("SELECT id, name, name_key, stock_state AS state, usual_list_id FROM items").fetch_all(db).await?;
+    Ok(crate::recipes::Catalog::new(items))
+}
+
+#[derive(FromRow)]
+struct RecipeRow {
+    id: Uuid,
+    name: String,
+    ingredients: Vec<String>,
+    steps: Vec<String>,
+    serves: String,
+    source_url: String,
+    example: bool,
+    last_made: Option<chrono::NaiveDate>,
+}
+
+const RECIPE: &str = "SELECT r.id, r.name, r.ingredients, r.steps, r.serves, r.source_url, r.example,
+        (SELECT max(t.day) FROM tonight t WHERE t.recipe_id = r.id) AS last_made
+     FROM recipes r";
+
+fn to_recipe(r: RecipeRow) -> crate::recipes::Recipe {
+    crate::recipes::Recipe {
+        id: r.id,
+        name: r.name,
+        ingredients: r.ingredients,
+        steps: r.steps,
+        serves: r.serves,
+        source_url: r.source_url,
+        example: r.example,
+        last_made: r.last_made,
+    }
+}
+
+pub async fn recipes(db: &PgPool) -> AppResult<Vec<crate::recipes::Recipe>> {
+    let rows: Vec<RecipeRow> = sqlx::query_as(&format!("{RECIPE} ORDER BY lower(r.name)")).fetch_all(db).await?;
+    Ok(rows.into_iter().map(to_recipe).collect())
+}
+
+pub async fn recipe(db: &PgPool, id: Uuid) -> AppResult<crate::recipes::Recipe> {
+    let row: Option<RecipeRow> = sqlx::query_as(&format!("{RECIPE} WHERE r.id = $1")).bind(id).fetch_optional(db).await?;
+    row.map(to_recipe).ok_or(AppError::NotFound("no such recipe"))
+}
+
+/// What a recipe is made of, as typed or imported.
+pub struct RecipeInput<'a> {
+    pub name: &'a str,
+    pub ingredients: &'a [String],
+    pub steps: &'a [String],
+    pub serves: &'a str,
+    pub source_url: &'a str,
+}
+
+fn tidy(lines: &[String], most: usize) -> AppResult<Vec<String>> {
+    let kept: Vec<String> = lines.iter().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect();
+    if kept.len() > crate::recipes::MAX_LINES || kept.iter().any(|l| l.chars().count() > most) {
+        return Err(AppError::Invalid("too many lines, or a line too long"));
+    }
+    Ok(kept)
+}
+
+/// New (id None) or replaced. Names are unique, ignoring case.
+pub async fn save_recipe(db: &PgPool, id: Option<Uuid>, r: RecipeInput<'_>) -> AppResult<Uuid> {
+    let name = r.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() || name.chars().count() > 120 {
+        return Err(AppError::Invalid("recipe name must be 1-120 characters"));
+    }
+    let ingredients = tidy(r.ingredients, crate::recipes::MAX_LINE)?;
+    let steps = tidy(r.steps, crate::recipes::MAX_STEP)?;
+    if r.serves.chars().count() > 40 || r.source_url.chars().count() > 2000 {
+        return Err(AppError::Invalid("serves or link too long"));
+    }
+    let taken: Option<Uuid> = sqlx::query_scalar("SELECT id FROM recipes WHERE name_key = $1").bind(names::key(&name)).fetch_optional(db).await?;
+    if taken.is_some_and(|t| Some(t) != id) {
+        return Err(AppError::Conflict("there is already a recipe by that name"));
+    }
+    let saved: Option<Uuid> = match id {
+        None => Some(
+            sqlx::query_scalar(
+                "INSERT INTO recipes (name, name_key, ingredients, steps, serves, source_url) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+            )
+            .bind(&name)
+            .bind(names::key(&name))
+            .bind(&ingredients)
+            .bind(&steps)
+            .bind(r.serves.trim())
+            .bind(r.source_url.trim())
+            .fetch_one(db)
+            .await?,
+        ),
+        Some(id) => {
+            sqlx::query_scalar(
+                "UPDATE recipes SET name = $2, name_key = $3, ingredients = $4, steps = $5, serves = $6, source_url = $7,
+                        example = false, updated_at = now()
+                 WHERE id = $1 RETURNING id",
+            )
+            .bind(id)
+            .bind(&name)
+            .bind(names::key(&name))
+            .bind(&ingredients)
+            .bind(&steps)
+            .bind(r.serves.trim())
+            .bind(r.source_url.trim())
+            .fetch_optional(db)
+            .await?
+        }
+    };
+    saved.ok_or(AppError::NotFound("no such recipe"))
+}
+
+pub async fn delete_recipe(db: &PgPool, id: Uuid) -> AppResult<()> {
+    sqlx::query("DELETE FROM recipes WHERE id = $1").bind(id).execute(db).await?;
+    Ok(())
+}
+
+/// The made-up examples, each once (a recipe already by that name is left alone).
+pub async fn add_examples(db: &PgPool) -> AppResult<u64> {
+    let mut added = 0;
+    for (name, serves, ingredients, steps) in crate::recipes::EXAMPLES {
+        let lines: Vec<String> = ingredients.iter().map(|s| s.to_string()).collect();
+        let how: Vec<String> = steps.iter().map(|s| s.to_string()).collect();
+        added += sqlx::query(
+            "INSERT INTO recipes (name, name_key, ingredients, steps, serves, example) VALUES ($1, $2, $3, $4, $5, true)
+             ON CONFLICT (name_key) DO NOTHING",
+        )
+        .bind(name)
+        .bind(names::key(name))
+        .bind(&lines)
+        .bind(&how)
+        .bind(serves)
+        .execute(db)
+        .await?
+        .rows_affected();
+    }
+    Ok(added)
+}
+
+/// Tonight's pick for a day, if one was made.
+pub async fn tonight(db: &PgPool, day: chrono::NaiveDate) -> AppResult<Option<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT recipe_id FROM tonight WHERE day = $1").bind(day).fetch_optional(db).await?)
+}
+
+pub async fn pick_tonight(db: &PgPool, day: chrono::NaiveDate, recipe_id: Uuid, who: &str) -> AppResult<()> {
+    let mut tx = db.begin().await?;
+    require(&mut tx, "recipes", recipe_id, "no such recipe").await?;
+    sqlx::query(
+        "INSERT INTO tonight (day, recipe_id, who) VALUES ($1, $2, $3)
+         ON CONFLICT (day) DO UPDATE SET recipe_id = EXCLUDED.recipe_id, who = EXCLUDED.who, at = now()",
+    )
+    .bind(day)
+    .bind(recipe_id)
+    .bind(who)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn clear_tonight(db: &PgPool, day: chrono::NaiveDate) -> AppResult<()> {
+    sqlx::query("DELETE FROM tonight WHERE day = $1").bind(day).execute(db).await?;
+    Ok(())
+}
+
+/// "Undo that": the newest line put on any list in the last 10 minutes and not yet
+/// ticked comes back off, through the same undo as removing it by hand (the OUT
+/// row goes and the item's state goes back). Returns its name and list.
+pub async fn undo_last_add(db: &PgPool, who: &str) -> AppResult<Option<(String, String)>> {
+    let last: Option<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT e.id, i.name, l.name FROM list_entries e JOIN items i ON i.id = e.item_id JOIN lists l ON l.id = e.list_id
+         WHERE NOT e.checked AND e.added_at > now() - interval '10 minutes'
+         ORDER BY e.added_at DESC, e.id DESC LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await?;
+    let Some((entry, name, list)) = last else { return Ok(None) };
+    delete_entry(db, entry, who).await?;
+    Ok(Some((name, list)))
+}

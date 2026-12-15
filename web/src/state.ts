@@ -1,6 +1,6 @@
 // Everything on screen comes from here, and all of it is saved on the phone,
 // so the app opens instantly and works with no signal.
-import type { Aisle, Category, Entry, ItemSet, ItemStats, ListSummary, Op, PantrySort, Rhythm, Settings, Shopper, Staple, StockState, View } from "./types";
+import type { Aisle, Category, Entry, ItemSet, ItemStats, ListSummary, Op, PantrySort, Rhythm, Settings, Shopper, Staple, StockState, Tonight, View } from "./types";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -25,7 +25,7 @@ export const DEFAULTS: Settings = {
   hiddenStores: [],
 };
 const settings: Settings = { ...DEFAULTS, ...load<Partial<Settings>>("settings", {}) };
-const opening = settings.openTo === "last" ? (saved === "trends" ? "list" : saved) : settings.openTo;
+const opening = settings.openTo === "last" ? (saved === "trends" || saved === "kern" ? "list" : saved) : settings.openTo;
 
 export const state = {
   lists: load<ListSummary[]>("lists", []),
@@ -52,6 +52,12 @@ export const state = {
   snoozed: load<Record<string, string>>("snoozed", {}),
   /** The Pantry in A to Z order (nothing to remember), by aisle or by category. */
   pantrySort: load<PantrySort>("pantrySort", "az"),
+  /** Tonight's pick and the ranked recipes, as last fetched. */
+  tonight: load<Tonight | null>("tonight", null),
+  /** The household key (BRAIN_API_KEY), sent with every request when set. */
+  key: load<string>("key", ""),
+  /** The server turned this phone away: it needs the household key. */
+  locked: false,
   online: true,
   /** Lines cleared on this phone that the server has not been told about yet. */
   hidden: new Set<string>(),
@@ -65,7 +71,7 @@ export const state = {
 
 const SAVED = [
   "lists", "aisles", "categories", "view", "list", "entries", "pantry", "stats", "rhythm", "sets", "shopping",
-  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "pantrySort", "settings",
+  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "pantrySort", "settings", "tonight", "key",
 ] as const;
 
 export function save(): void {
@@ -77,6 +83,12 @@ export function currentEntries(): Entry[] {
 }
 
 export const isTemp = (id: string): boolean => id.startsWith("tmp");
+
+/** This phone's date, "2026-12-15": tonight is the phone's tonight, not the server's. */
+export const today = (): string => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 /** Someone else's name, if a row was added or ticked by them. */
 export const other = (who?: string): string => (state.settings.showWho && who && who !== state.me ? who : "");

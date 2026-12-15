@@ -14,9 +14,14 @@ consumption, scans barcodes or types quantities.
 - `src/store.rs`   all SQL and the inventory rules
 - `src/lib.rs`     HTTP routes; `src/names.rs` name matching; `src/main.rs` startup
 - `src/voice.rs`   spoken replies and the generated phrase file for the speech recognizer
+- `src/recipes.rs` recipe lines -> catalog items, "what can we make" ranking, recipe-page import (no model)
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
+  (`tonight.ts` the Tonight place, `kern.ts` the Kern tab, `markdown.ts` safe rendering of
+  model output, `sse.ts` the stream reader; `web/test` their tests)
+- `docs/kern-tab.md` what the Kern tab assumes about kern-core (chat, streaming, tokens,
+  confirmations, kill switch)
 - `ha/`            Home Assistant voice files (they call POST /api/v1/voice/{add,have,bought,low,remove,list}
                    and speak the `speech` field of the reply) and the phrase-sync script
 - `docs/`         research notes and the Siri Shortcut how-to (`docs/shortcuts.md`)
@@ -103,8 +108,41 @@ consumption, scans barcodes or types quantities.
   returns the first reply with replayed true and adds no history; the same id
   with another body is 409. Errors are not remembered. Replies are kept 30
   days (`applied_requests`). History rows say source `assistant`.
-- Voice questions change nothing: "do we have X?" (`/voice/check`) and
-  "what's running low?" (`/voice/running-low`).
+- Voice questions change nothing: "do we have X?" (`/voice/check`),
+  "what's running low?" (`/voice/running-low`) and "what can we make tonight?"
+  (`/voice/tonight`).
+- The API key (S-11): when `BRAIN_API_KEY` is set, every `/api/` route needs it
+  in `X-API-Key` (compared in constant time). The phones send it from Settings ->
+  Household key; a phone without it shows "Needs the key" and keeps its queue.
+  Home Assistant sends it from `secrets.yaml` (`kitchen_brain_api_key`) and the
+  phrase-sync script from `KITCHEN_API_KEY`. `/healthz` and the app's own files
+  stay open. Turning the key on is owner-gated: set it in HA and both phones first.
+- "Undo that" (`POST /api/v1/undo-last-add`, voice `/voice/undo`): the newest
+  unticked line added in the last 10 minutes comes back off through
+  `delete_entry`, so it is an undo (no run-out left behind). No model, no name.
+- Recipes are Kitchen Brain's (Mealie is not run). Ingredient lines are kept as
+  written; which catalog item a line means is worked out on every read
+  (`recipes::read_line`: amounts, units, brackets, "after the comma" and prep words
+  dropped; exact names and plurals only, never a single-word guess, so "coconut
+  milk" is not Milk; water and ice are never tracked). A line is Have (STOCKED),
+  Low, Missing (OUT), Check (UNKNOWN) or untracked (no item, or optional: "to
+  taste", "for serving"). "What can we make" (`GET /api/v1/tonight?day=`) ranks
+  every recipe: fewest missing, fewest to check, most low things used up, longest
+  since it was tonight's pick, A to Z. Deterministic, no model. Tonight's pick is
+  one recipe per day (the phone's date), `PUT/DELETE /api/v1/tonight`.
+- Recipe import (`POST /api/v1/recipes/import {url}`) reads the page's schema.org
+  JSON-LD into a draft and saves nothing; the phone shows it to be checked and
+  saved. Only http(s) on the default port to public addresses: each hop's DNS
+  answer is checked (no LAN, loopback, link-local or 100.64/10 Tailscale) and
+  pinned, three redirects, 10 s, 3 MB.
+- Example recipes are made up (`recipes::EXAMPLES`), added only when someone taps
+  "Add example recipes" (`POST /api/v1/recipes/examples`), marked `example`. Never
+  invent or import the household's real recipes.
+- Every response carries a CSP (`content_security_policy` in `lib.rs`): scripts,
+  styles and images from the app only (`img-src 'self'`, SA-41), and fetches to
+  the app and `KERN_ORIGIN` only. `index.html`'s one inline style is allowed by its
+  hash; `web/test/csp.test.ts` fails if they drift. No inline scripts or style
+  attributes (set styles through `element.style`).
 - "Move X to the Y list" (`/voice/move`) and "clear the Y list" (`/voice/clear`)
   need a store Kitchen Brain knows; clearing never falls back to the main list.
   A cleared list's open items are saved as the set "Cleared from Y", so they
@@ -147,7 +185,8 @@ consumption, scans barcodes or types quantities.
   `ng-rehearsal`, `ng-core`).
 
 ## Phone app design
-- Two places in the bottom bar: List and Pantry. Stores are text tabs inside
+- Places in the bottom bar: List, Pantry, Tonight, and Kern (only when
+  `KERN_ORIGIN` is set). Stores are text tabs inside
   List (Fred Meyer, Costco, Target, Natural Grocers to start; each phone can
   hide tabs it doesn't use, and a hidden tab still shows while something is
   on it). The add box sits at the top so the keyboard never covers it. The
@@ -221,12 +260,25 @@ consumption, scans barcodes or types quantities.
   `web/src/insight.ts`. Anything without enough history is left out.
 - Aisles are named the way people say them and ordered as a Fred Meyer walk,
   cold things last. The order is a guess until the store's real order is learned.
+- Tonight: tonight's pick with its lines (Low, Out, Check words like the Pantry;
+  Have shows no word) and "Add to list" for what's out and not listed yet (each
+  to its usual store, through the normal queued add, with Undo); then "What can
+  we make", best first, each with one sentence ("Ready", "Check eggs", "Needs
+  milk"). Recipes are saved on the phone first and queued like everything else;
+  only importing a link needs a connection.
+- The Kern tab talks to kern-core directly with this phone's device token (it
+  never passes through Kitchen Brain). Its box is at the top like the add box;
+  exchanges newest first, on hairlines. Kern's words go through `markdown.ts`
+  only (text nodes, no images, safe links). A held write shows the server's
+  question with Yes / No, which send its token. The kill switch turns the tab off
+  and nothing else. Messages have ··· with Remember this (puts "Remember that …"
+  in the box to send) and Copy. See `docs/kern-tab.md`.
 
 ## Commands (on the host, in this folder)
 - Tests: `docker compose -f docker-compose.dev.yml run --rm test`
   (each test gets its own throwaway database)
 - Run:   `docker compose -f docker-compose.dev.yml up -d --build`
-- Web typecheck and build locally: `cd web && npm run build`
+- Web typecheck and build locally: `cd web && npm run build`; web tests: `cd web && npm test`
 
 ## Not built yet
 HTTPS and access away from home (and with it Web Push and Siri Shortcuts from

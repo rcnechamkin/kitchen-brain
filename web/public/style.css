@@ -45,9 +45,9 @@ h1, [role="tab"] { margin: 0; font-size: 24px; font-weight: 700; letter-spacing:
 [role="tab"][aria-selected="true"] { color: var(--ink); border-color: var(--accent); }
 .n { margin-left: 6px; font: 500 14px var(--mono); letter-spacing: 0; color: var(--soft); font-variant-numeric: tabular-nums; }
 #status { margin: 0; font-size: 13px; color: var(--soft); white-space: nowrap; }
-#add, #find { display: flex; margin-top: 10px; border: 1px dashed var(--control); border-radius: 4px; background: var(--raised); }
-#add[hidden], #find[hidden], #aisles[hidden] { display: none; }
-#add:focus-within, #find:focus-within { border: 1px solid var(--ink); }
+#add, #find, #ask { display: flex; margin-top: 10px; border: 1px dashed var(--control); border-radius: 4px; background: var(--raised); }
+#add[hidden], #find[hidden], #ask[hidden], #aisles[hidden] { display: none; }
+#add:focus-within, #find:focus-within, #ask:focus-within { border: 1px solid var(--ink); }
 #find > svg { flex: none; align-self: center; width: 20px; height: 20px; margin-left: 14px; color: var(--soft); }
 #q { flex: 1; min-width: 0; height: 46px; padding: 0 0 0 10px; border: 0; background: none; outline: 0; font: 400 16px var(--mono); -webkit-appearance: none; appearance: none; }
 #q::placeholder { color: var(--soft); }
@@ -71,7 +71,10 @@ h1, [role="tab"] { margin: 0; font-size: 24px; font-weight: 700; letter-spacing:
 .keep .wide + .wide { margin-top: 10px; }
 #item { flex: 1; min-width: 0; height: 46px; padding: 0 0 0 14px; border: 0; background: none; outline: 0; font: 400 16px var(--mono); }
 #item::placeholder { color: var(--soft); }
-#add button { display: grid; place-items: center; width: 48px; color: var(--soft); }
+#add button, #ask button { display: grid; place-items: center; width: 48px; color: var(--soft); }
+#say { flex: 1; min-width: 0; height: 46px; padding: 0 0 0 14px; border: 0; background: none; outline: 0; font: 400 16px var(--sans); }
+#say::placeholder { color: var(--soft); }
+#say:disabled + button { opacity: .4; }
 #suggest:empty { display: none; }
 header::after { content: ""; display: block; height: 12px; margin: 0 calc(-1 * var(--gutter)); border-bottom: 1px solid transparent; transition: border-color .2s; }
 .scrolled header::after { border-color: var(--line); }
@@ -201,10 +204,11 @@ a.wide { display: grid; place-items: center; margin-top: 24px; color: inherit; t
 @keyframes lift { from { opacity: 0; transform: translateY(8px); } }
 
 /* Bottom bar. */
-#places { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-template-columns: repeat(2, 1fr); background: var(--bg);
+#places { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--bg);
   border-top: 1px solid var(--line); padding: 0 var(--gutter) env(safe-area-inset-bottom); }
 #places button { display: grid; justify-items: center; align-content: center; gap: 3px; height: var(--bar); font: 500 10px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--soft); }
 #places [aria-current] { color: var(--ink); }
+#places button[hidden] { display: none; }
 #places [aria-current] svg { stroke-width: 2; }
 
 /* Item sheet. */
@@ -228,5 +232,48 @@ h3 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em; overf
 .wide { margin-top: 12px; border: 1px solid var(--control); }
 .field + .wide { margin-top: 20px; }
 .danger { border-color: transparent; color: var(--danger); }
+
+/* Tonight: recipe lines read like the Pantry (Low amber, Out red); Check is a quiet word. */
+.check .trail { font-size: 13px; font-weight: 500; text-transform: uppercase; letter-spacing: .06em; color: var(--soft); }
+.untracked .text > span { color: var(--soft); }
+.recipe.short .text small { color: var(--soft); }
+.recipe.ready .text small { color: var(--accent); }
+#sheet .lines li { min-height: 44px; }
+.steps { margin: 0; padding-left: 22px; }
+.steps li { display: list-item; overflow: visible; padding: 6px 0; line-height: 1.45; }
+.steps li::after, .said li::after { display: none; }
+#sheet textarea { display: block; width: 100%; padding: 10px 12px; border: 1px dashed var(--control); border-radius: 4px; background: var(--raised);
+  font: 400 16px/1.45 var(--mono); color: inherit; resize: vertical; }
+#sheet textarea:focus { border: 1px solid var(--ink); outline: 0; }
+.import .newaisle input { padding-right: 14px; }
+.problem { margin-top: 10px; color: var(--danger); text-transform: none; letter-spacing: 0; }
+
+/* Kern: exchanges newest first under the box, on hairlines. Kern's words are text only. */
+.turn { padding: 6px 0 14px; border-bottom: 1px solid var(--line); }
+.msg .who { display: flex; align-items: center; justify-content: space-between; min-height: 36px; margin: 6px 0 0;
+  font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--soft); }
+.msg .who .more { align-self: center; height: 36px; margin-right: -12px; }
+.said { font-size: 17px; line-height: 1.45; overflow-wrap: anywhere; }
+.msg.me .said { color: var(--soft); white-space: pre-wrap; }
+.msg.error .said { color: var(--danger); }
+.said p, .said ul, .said ol, .said pre, .said blockquote { margin: 0 0 8px; }
+.said ul, .said ol { padding-left: 22px; list-style: revert; }
+.said li { display: list-item; overflow: visible; }
+.said h5 { margin: 10px 0 4px; font: 700 15px var(--sans); }
+.said code { padding: 0 3px; border-radius: 2px; background: var(--raised); font: 15px var(--mono); }
+.said pre { overflow-x: auto; padding: 10px 12px; border-radius: 4px; background: var(--raised); }
+.said pre code { padding: 0; background: none; font-size: 14px; }
+.said a { color: var(--accent); text-underline-offset: 2px; }
+.said blockquote { padding-left: 12px; border-left: 2px solid var(--line); color: var(--soft); }
+.said hr { border: 0; border-top: 1px dashed var(--control); }
+.skel-line { display: block; height: 12px; margin: 8px 0; border-radius: 6px; background: var(--line); animation: appear .2s .25s both, pulse 1.4s .45s ease-in-out infinite alternate; }
+.count.late { margin-top: 4px; animation: appear .2s 1s both; }
+.confirm { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--control); }
+.confirm > p:first-child { margin: 0 0 12px; font-weight: 600; }
+.yesno { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.yesno .wide { margin-top: 0; }
+.accent:disabled { opacity: .4; }
+.lead.off { color: var(--danger); }
+.pairing .newaisle input { padding-right: 14px; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

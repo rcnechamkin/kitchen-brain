@@ -9,7 +9,7 @@ export function onAction(fn: () => void): void {
   redraw = fn;
 }
 
-function commit(...ops: Op[]): void {
+export function commit(...ops: Op[]): void {
   state.queue.push(...ops);
   recategorize();
   save();
@@ -417,8 +417,15 @@ export function markSeen(): void {
   save();
 }
 
+let onShow: (view: View) => void = () => {};
+/** Something to do when a place is opened (the Kern tab checks its kill switch). */
+export function whenShown(fn: (view: View) => void): void {
+  onShow = fn;
+}
+
 export function show(view: View, list = state.list): void {
   markSeen();
+  if (view !== state.view) onShow(view);
   if (view !== "pantry" || state.view === "pantry") state.find = ""; // tapping Pantry again starts over
   state.view = view;
   state.list = list;
@@ -444,6 +451,15 @@ function recategorize(): void {
 }
 
 // ---- This phone's settings ----
+
+/** The household key (BRAIN_API_KEY) for this phone; anything waiting is sent with it. */
+export function setKey(raw: string): void {
+  state.key = raw.trim();
+  state.locked = false;
+  save();
+  redraw();
+  void sync();
+}
 
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
   state.settings = { ...state.settings, [key]: value };

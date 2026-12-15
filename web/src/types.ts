@@ -151,13 +151,64 @@ export type Op =
   | { op: "catDel"; id: string }
   | { op: "storeNew"; tmp: string; name: string; position?: number }
   | { op: "storeEdit"; id: string; name?: string; shift?: number; main?: boolean }
-  | { op: "storeDel"; id: string };
+  | { op: "storeDel"; id: string }
+  | { op: "tonight"; day: string; recipeId: string | null }
+  | { op: "recipe"; tmp?: string; id?: string; body: RecipeDraft }
+  | { op: "recipeDel"; id: string }
+  | { op: "examples" };
+
+/** How one recipe line stands against the Pantry. */
+export type Need = "have" | "low" | "missing" | "check" | "untracked";
+
+export interface RecipeLine {
+  /** As written: "2 cups flour". */
+  line: string;
+  need: Need;
+  optional: boolean;
+  /** The catalog item it means (exact name or plural only), if any. */
+  item: { id: string; name: string; state: StockState; usualListId?: string | null } | null;
+}
+
+export interface Recipe {
+  id: string;
+  name: string;
+  lines: RecipeLine[];
+  steps: string[];
+  serves: string;
+  sourceUrl: string;
+  /** One of the made-up examples. */
+  example: boolean;
+  lastMade: string | null;
+  /** ready: nothing to buy or check; check: nothing to buy; short: something to buy. */
+  status: "ready" | "check" | "short";
+  have: number;
+  low: number;
+  missing: number;
+  check: number;
+  untracked: number;
+}
+
+/** A recipe as typed or imported, before the server has matched it. */
+export interface RecipeDraft {
+  name: string;
+  ingredients: string[];
+  steps: string[];
+  serves: string;
+  sourceUrl: string;
+}
+
+/** Tonight's pick and "what can we make", best first. */
+export interface Tonight {
+  day: string;
+  pick: Recipe | null;
+  canMake: Recipe[];
+}
 
 /** UNKNOWN only undoes a tap; HAVE is "we have it" said on purpose. */
 export type StockChange = "UNKNOWN" | "STOCKED" | "LOW" | "OUT" | "BOUGHT" | "HAVE";
 
 /** The places in the bottom bar. */
-export type View = "list" | "pantry";
+export type View = "list" | "pantry" | "tonight" | "kern";
 
 /** How the Pantry is grouped. */
 export type PantrySort = "az" | "aisle" | "category";
@@ -167,7 +218,7 @@ export interface Settings {
   theme: "system" | "light" | "dark";
   textSize: "standard" | "large";
   /** Which place the app opens to: the last one used, or always the same. */
-  openTo: "last" | "list" | "pantry";
+  openTo: "last" | "list" | "pantry" | "tonight";
   keepAwake: boolean;
   /** "If you're there": low things worth grabbing. */
   showPickups: boolean;

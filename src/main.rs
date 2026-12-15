@@ -11,8 +11,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = Config {
         default_list: env::var("DEFAULT_LIST").unwrap_or_else(|_| "Fred Meyer".into()),
         web_dir: env::var("WEB_DIR").unwrap_or_else(|_| "web/dist".into()).into(),
-        api_key: env::var("BRAIN_API_KEY").ok().filter(|k| !k.is_empty()),
+        api_key: env::var("BRAIN_API_KEY").ok().filter(|k| !k.trim().is_empty()),
+        kern_origin: env::var("KERN_ORIGIN").ok().filter(|o| !o.trim().is_empty()),
     };
+    if cfg.api_key.is_none() {
+        eprintln!("warning: BRAIN_API_KEY is not set, so the API is open to anyone on the network");
+    }
+    if cfg.kern_origin.as_deref().is_some_and(|o| kitchen_brain::valid_origin(o).is_none()) {
+        eprintln!("warning: KERN_ORIGIN must be scheme://host[:port]; the Kern tab stays off");
+    }
 
     let db = PgPoolOptions::new().max_connections(5).connect(&database_url).await?;
     sqlx::migrate!("./migrations").run(&db).await?;

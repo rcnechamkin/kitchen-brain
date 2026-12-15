@@ -35,6 +35,9 @@ stock "Olive Oil" LOW
 # Bought a couple without a list.
 stock "Coffee" BOUGHT
 
+# The made-up example recipes, for "what can we make tonight".
+curl "${H[@]}" -X POST "$BASE/api/v1/recipes/examples" >/dev/null
+
 echo "kb-test seeded:"
 curl "${H[@]}" "$BASE/api/v1/stock" | jq -r 'group_by(.state) | map("\(.[0].state): \(length)") | .[]'
 for l in "Fred Meyer" "Costco" "Target" "Natural Grocers"; do

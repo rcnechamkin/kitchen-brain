@@ -2,7 +2,7 @@
 // Offline or server down: the queue simply waits.
 import { api, HttpError } from "./api";
 import { notify } from "./notice";
-import { isTemp, save, state } from "./state";
+import { isTemp, save, state, today } from "./state";
 import type { Op } from "./types";
 
 let running = false;
@@ -134,6 +134,25 @@ async function send(op: Op): Promise<void> {
       for (const later of state.queue) if ((later.op === "stock" || later.op === "item") && later.id === op.tmp) later.id = real.id;
       return;
     }
+    case "tonight":
+      if (op.recipeId && isTemp(op.recipeId)) return;
+      await (op.recipeId ? api.pickTonight(op.day, op.recipeId) : api.clearTonight(op.day));
+      return;
+    case "recipe": {
+      if (op.id && isTemp(op.id)) return;
+      const real = op.id ? await api.updateRecipe(op.id, op.body) : await api.createRecipe(op.body);
+      for (const later of state.queue) {
+        if ((later.op === "recipe" || later.op === "recipeDel") && later.id === op.tmp) later.id = real.id;
+        if (later.op === "tonight" && later.recipeId === op.tmp) later.recipeId = real.id;
+      }
+      return;
+    }
+    case "recipeDel":
+      if (!isTemp(op.id)) await api.deleteRecipe(op.id);
+      return;
+    case "examples":
+      await api.examples();
+      return;
   }
 }
 
@@ -153,7 +172,8 @@ export async function sync(): Promise<void> {
         await send(op);
       } catch (e) {
         // 4xx: the server won't take it (gone, or not allowed). Drop it and say so.
-        if (!(e instanceof HttpError) || e.status >= 500) throw e;
+        // 401 is different: this phone needs the household key. Keep it for later.
+        if (!(e instanceof HttpError) || e.status >= 500 || e.status === 401) throw e;
         const said = refused(op, e);
         if (said) notify(said);
       }
@@ -161,7 +181,7 @@ export async function sync(): Promise<void> {
       save();
     }
     const lists = await api.lists();
-    const [details, pantry, stats, aisles, categories, rhythm, sets, shopping] = await Promise.all([
+    const [details, pantry, stats, aisles, categories, rhythm, sets, shopping, tonight] = await Promise.all([
       Promise.all(lists.map((l) => api.list(l.id))),
       api.pantry(),
       api.stats(),
@@ -170,6 +190,7 @@ export async function sync(): Promise<void> {
       api.rhythm(),
       api.sets(),
       api.shopping(),
+      api.tonight(today()),
     ]);
     if (state.queue.length === 0) {
       state.lists = lists;
@@ -181,19 +202,23 @@ export async function sync(): Promise<void> {
       state.rhythm = rhythm;
       state.sets = sets;
       state.shopping = shopping;
+      state.tonight = tonight;
       if (!lists.some((l) => l.id === state.list)) state.list = lists[0]?.id ?? null;
       for (const l of lists) state.seenAt[l.id] ??= Date.now(); // nothing counts as new on the first look
     }
     state.online = true;
+    state.locked = false;
     state.syncedAt = Date.now();
     save();
-  } catch {
-    state.online = false;
+  } catch (e) {
+    // Turned away for want of the key: online, but locked until it's entered in Settings.
+    state.locked = e instanceof HttpError && e.status === 401;
+    state.online = state.locked;
   } finally {
     running = false;
     onChange();
   }
-  if (state.online && state.queue.length) void sync(); // something was queued while we were busy
+  if (state.online && !state.locked && state.queue.length) void sync(); // something was queued while we were busy
 }
 
 export async function loadNames(): Promise<void> {

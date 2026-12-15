@@ -1,14 +1,16 @@
 pub mod error;
 pub mod names;
+pub mod recipes;
 pub mod store;
 pub mod voice;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap};
-use axum::response::IntoResponse;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
@@ -26,14 +28,44 @@ pub struct Config {
     pub default_list: String,
     /// Built phone app (web/dist).
     pub web_dir: PathBuf,
-    /// If set, the voice endpoints require it in the X-API-Key header.
+    /// If set, every /api/ route requires it in the X-API-Key header (S-11):
+    /// the phones, Home Assistant and Kern all send it. /healthz and the app's
+    /// own files stay open.
     pub api_key: Option<String>,
+    /// Where the Kern tab talks to kern-core, e.g. `https://kern.example.net`
+    /// (an origin: scheme, host, port, no path). None hides the Kern tab's
+    /// connection and keeps the page's CSP to 'self'.
+    pub kern_origin: Option<String>,
 }
 
 #[derive(Clone)]
 struct App {
     db: PgPool,
     cfg: Arc<Config>,
+    csp: HeaderValue,
+}
+
+/// The inline style in index.html (paints the background before style.css loads).
+/// `web/test` checks this matches the file.
+pub const INLINE_STYLE_HASH: &str = "sha256-UzfYcaxhupc2CiN09eVjOhihi2RBhP7zdokTX93yzuM=";
+
+/// SA-41: the page may only load its own scripts, styles and images. Model output
+/// in the Kern tab is drawn as text, and no remote image can ever be fetched.
+pub fn content_security_policy(kern_origin: Option<&str>) -> String {
+    let kern = kern_origin.map(|o| format!(" {o}")).unwrap_or_default();
+    format!(
+        "default-src 'self'; script-src 'self'; style-src 'self' '{INLINE_STYLE_HASH}'; img-src 'self'; font-src 'self'; \
+         connect-src 'self'{kern}; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; \
+         form-action 'self'; frame-ancestors 'none'"
+    )
+}
+
+/// A Kern origin is only scheme://host[:port]: anything else would widen the CSP.
+pub fn valid_origin(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    let bare = matches!(url.scheme(), "https" | "http") && url.host_str().is_some() && url.path() == "/" && url.query().is_none()
+        && url.fragment().is_none() && url.username().is_empty() && url.password().is_none();
+    bare.then(|| url.origin().ascii_serialization())
 }
 
 #[derive(Deserialize)]
@@ -99,8 +131,11 @@ struct StockReq {
     state: StockBody,
 }
 
-pub fn router(db: PgPool, cfg: Config) -> Router {
+pub fn router(db: PgPool, mut cfg: Config) -> Router {
     let web = ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true);
+    cfg.kern_origin = cfg.kern_origin.as_deref().and_then(valid_origin);
+    let csp = HeaderValue::from_str(&content_security_policy(cfg.kern_origin.as_deref())).expect("csp is ascii");
+    let app = App { db, cfg: Arc::new(cfg), csp };
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/lists", get(lists).post(create_list))
@@ -136,8 +171,34 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
         .route("/api/v1/shopping", get(shopping).delete(done_shopping))
         .route("/api/v1/export", get(export))
         .route("/api/v1/inventory", get(inventory_look).post(inventory_change))
+        .route("/api/v1/recipes", get(recipe_list).post(recipe_create))
+        .route("/api/v1/recipes/examples", post(recipe_examples))
+        .route("/api/v1/recipes/import", post(recipe_import))
+        .route("/api/v1/recipes/{id}", get(recipe_get).put(recipe_update).delete(recipe_delete))
+        .route("/api/v1/tonight", get(tonight_view).put(tonight_pick).delete(tonight_clear))
+        .route("/api/v1/undo-last-add", post(undo_last_add))
+        .route("/api/v1/voice/undo", post(undo_last_add))
+        .route("/api/v1/voice/tonight", post(voice_tonight))
+        .route("/api/v1/kern", get(kern_config))
         .fallback_service(web)
-        .with_state(App { db, cfg: Arc::new(cfg) })
+        .layer(middleware::from_fn_with_state(app.clone(), guard))
+        .with_state(app)
+}
+
+/// Every response: the key check for /api/, and the page's security headers.
+async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
+    if req.uri().path().starts_with("/api/") {
+        if let Err(refused) = authorize(&app, req.headers()) {
+            return refused.into_response();
+        }
+    }
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_SECURITY_POLICY, app.csp.clone());
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    res
 }
 
 fn clean(item: &str) -> AppResult<&str> {
@@ -174,12 +235,18 @@ fn who(headers: &HeaderMap) -> String {
     String::from_utf8_lossy(&bytes).trim().chars().take(30).collect()
 }
 
+/// Same bytes, compared in time that doesn't depend on where they differ.
+fn same_key(given: &[u8], expected: &[u8]) -> bool {
+    given.len() == expected.len() && given.iter().zip(expected).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
 fn authorize(app: &App, headers: &HeaderMap) -> AppResult<()> {
     match &app.cfg.api_key {
-        Some(expected) if headers.get("x-api-key").and_then(|v| v.to_str().ok()) != Some(expected.as_str()) => {
-            Err(AppError::Unauthorized)
+        Some(expected) => {
+            let given = headers.get("x-api-key").map(|v| v.as_bytes()).unwrap_or_default();
+            if same_key(given, expected.as_bytes()) { Ok(()) } else { Err(AppError::Unauthorized) }
         }
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 
@@ -599,4 +666,143 @@ async fn inventory_look(State(app): State<App>, headers: HeaderMap, Query(q): Qu
     authorize(&app, &headers)?;
     let item = q.item.as_deref().map(clean).transpose()?;
     Ok(Json(store::look_up(&app.db, q.item_id, item).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Recipes, tonight's pick and "what can we make", undo, and the Kern tab's settings.
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecipeBody {
+    name: String,
+    #[serde(default)]
+    ingredients: Vec<String>,
+    #[serde(default)]
+    steps: Vec<String>,
+    #[serde(default)]
+    serves: String,
+    #[serde(default)]
+    source_url: String,
+}
+
+impl RecipeBody {
+    fn input(&self) -> store::RecipeInput<'_> {
+        store::RecipeInput { name: &self.name, ingredients: &self.ingredients, steps: &self.steps, serves: &self.serves, source_url: &self.source_url }
+    }
+}
+
+async fn recipe_view(app: &App, id: Uuid) -> AppResult<recipes::RecipeView> {
+    let catalog = store::catalog(&app.db).await?;
+    Ok(recipes::view(&store::recipe(&app.db, id).await?, &catalog))
+}
+
+/// Every recipe, A to Z, each line matched to the Pantry.
+async fn recipe_list(State(app): State<App>) -> AppResult<Json<Vec<recipes::RecipeView>>> {
+    let catalog = store::catalog(&app.db).await?;
+    Ok(Json(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect()))
+}
+
+async fn recipe_get(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<recipes::RecipeView>> {
+    Ok(Json(recipe_view(&app, id).await?))
+}
+
+async fn recipe_create(State(app): State<App>, Json(body): Json<RecipeBody>) -> AppResult<Json<recipes::RecipeView>> {
+    let id = store::save_recipe(&app.db, None, body.input()).await?;
+    Ok(Json(recipe_view(&app, id).await?))
+}
+
+async fn recipe_update(State(app): State<App>, Path(id): Path<Uuid>, Json(body): Json<RecipeBody>) -> AppResult<Json<recipes::RecipeView>> {
+    store::save_recipe(&app.db, Some(id), body.input()).await?;
+    Ok(Json(recipe_view(&app, id).await?))
+}
+
+async fn recipe_delete(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    store::delete_recipe(&app.db, id).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// The made-up example recipes, added only when asked for.
+async fn recipe_examples(State(app): State<App>) -> AppResult<Json<Value>> {
+    Ok(Json(json!({ "added": store::add_examples(&app.db).await? })))
+}
+
+#[derive(Deserialize)]
+struct ImportBody {
+    url: String,
+}
+
+/// Read a recipe page (its schema.org JSON-LD) into a draft. Nothing is saved:
+/// the phone shows it, and saving is a separate POST /recipes.
+async fn recipe_import(Json(body): Json<ImportBody>) -> AppResult<Json<recipes::Draft>> {
+    let url = recipes::check_url(&body.url)?;
+    let page = recipes::fetch_page(url.as_str()).await?;
+    recipes::draft_from_html(&page, url.as_str()).map(Json).ok_or(AppError::Invalid("no recipe found on that page"))
+}
+
+#[derive(Deserialize)]
+struct DayQuery {
+    day: Option<String>,
+}
+
+/// The phone's own date ("2026-12-15"), else today in UTC.
+fn day_of(raw: Option<&str>) -> AppResult<chrono::NaiveDate> {
+    match raw {
+        Some(d) => chrono::NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").map_err(|_| AppError::Invalid("day must be YYYY-MM-DD")),
+        None => Ok(chrono::Utc::now().date_naive()),
+    }
+}
+
+/// Tonight's pick (if any) and "what can we make": every recipe, best first,
+/// from what the Pantry says. No model: see `recipes::rank`.
+async fn tonight_for(app: &App, day: chrono::NaiveDate) -> AppResult<Value> {
+    let catalog = store::catalog(&app.db).await?;
+    let ranked = recipes::rank(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect());
+    let pick = store::tonight(&app.db, day).await?;
+    let picked = pick.and_then(|id| ranked.iter().find(|r| r.id == id).cloned());
+    Ok(json!({ "day": day, "pick": picked, "canMake": ranked }))
+}
+
+async fn tonight_view(State(app): State<App>, Query(q): Query<DayQuery>) -> AppResult<Json<Value>> {
+    Ok(Json(tonight_for(&app, day_of(q.day.as_deref())?).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PickBody {
+    day: Option<String>,
+    recipe_id: Uuid,
+}
+
+async fn tonight_pick(State(app): State<App>, headers: HeaderMap, Json(body): Json<PickBody>) -> AppResult<Json<Value>> {
+    let day = day_of(body.day.as_deref())?;
+    store::pick_tonight(&app.db, day, body.recipe_id, &who(&headers)).await?;
+    Ok(Json(tonight_for(&app, day).await?))
+}
+
+async fn tonight_clear(State(app): State<App>, Query(q): Query<DayQuery>) -> AppResult<Json<Value>> {
+    let day = day_of(q.day.as_deref())?;
+    store::clear_tonight(&app.db, day).await?;
+    Ok(Json(tonight_for(&app, day).await?))
+}
+
+/// "Undo that" (voice, Kern, a Shortcut): the last thing put on a list in the
+/// last 10 minutes comes back off. No model, no name needed.
+async fn undo_last_add(State(app): State<App>, headers: HeaderMap) -> AppResult<Json<Value>> {
+    let undone = store::undo_last_add(&app.db, &who(&headers)).await?;
+    let speech = voice::undone(undone.as_ref().map(|(n, l)| (n.as_str(), l.as_str())));
+    let undone = undone.map(|(name, list)| json!({ "name": name, "list": list }));
+    Ok(Json(json!({ "undone": undone, "speech": speech })))
+}
+
+/// Voice: "what can we make tonight?" Changes nothing.
+async fn voice_tonight(State(app): State<App>) -> AppResult<Json<Value>> {
+    let catalog = store::catalog(&app.db).await?;
+    let ranked = recipes::rank(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect());
+    Ok(Json(json!({ "speech": voice::can_make(&ranked) })))
+}
+
+/// Where the Kern tab should send chat (the CSP allows only this origin).
+async fn kern_config(State(app): State<App>) -> Json<Value> {
+    Json(json!({ "origin": app.cfg.kern_origin }))
 }

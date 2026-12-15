@@ -12,6 +12,10 @@ rest_command:
     method: post
     content_type: "application/json"
     timeout: 10
+    # Kitchen Brain's BRAIN_API_KEY (S-11). Add `kitchen_brain_api_key: <key>` to
+    # secrets.yaml BEFORE installing this version, or the package won't load.
+    headers:
+      X-API-Key: !secret kitchen_brain_api_key
     payload: '{"item": {{ item | default("") | tojson }}, "list": {{ list | default("") | tojson }}}'
 
 intent_script:
@@ -155,6 +159,34 @@ intent_script:
         data:
           op: "clear"
           list: "{{ shop_list | default('') }}"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech
+
+  # "Undo that": the last thing put on a list in the last 10 minutes comes back off.
+  KitchenUndo:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "undo"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech
+
+  # "What can we make tonight?" Ranked from the Pantry by Kitchen Brain; no model.
+  KitchenWhatCanWeMake:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "tonight"
         response_variable: kb
         continue_on_error: true
       - stop: ""

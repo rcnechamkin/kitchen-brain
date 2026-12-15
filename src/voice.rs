@@ -130,6 +130,44 @@ pub fn running_low(low: &[String], out: &[String]) -> String {
     }
 }
 
+/// "eggs or milk", "eggs, milk or flour".
+pub fn join_or(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {}", rest.join(", "), last),
+    }
+}
+
+/// "Undo that": what came back off, or that there was nothing to take back.
+pub fn undone(found: Option<(&str, &str)>) -> String {
+    match found {
+        Some((name, list)) => format!("Okay, took {} back off the {list} list.", name.to_lowercase()),
+        None => "Nothing was added in the last ten minutes, so there's nothing to undo.".to_string(),
+    }
+}
+
+/// "What can we make tonight?" From the ranked recipes (best first); no model.
+pub fn can_make(ranked: &[crate::recipes::RecipeView]) -> String {
+    use crate::recipes::Need;
+    let lower = |s: &str| s.to_lowercase();
+    if ranked.is_empty() {
+        return "There aren't any recipes yet. Add some in the app.".to_string();
+    }
+    let ready: Vec<String> = ranked.iter().filter(|r| r.status == "ready").take(3).map(|r| lower(&r.name)).collect();
+    if !ready.is_empty() {
+        return format!("You could make {}.", join_or(&ready));
+    }
+    let items = |r: &crate::recipes::RecipeView, need: Need| -> Vec<String> {
+        r.lines.iter().filter(|l| l.need == need).filter_map(|l| l.item.as_ref().map(|i| lower(&i.name))).take(3).collect()
+    };
+    let best = &ranked[0];
+    if best.status == "check" {
+        return format!("Maybe {}. Check for {} first.", lower(&best.name), join(&items(best, Need::Check)));
+    }
+    format!("Nothing's ready. {} only needs {}.", best.name, join(&items(best, Need::Missing)))
+}
+
 /// Words for "the list" that name no store in particular.
 pub const ANY_LIST: [&str; 3] = ["shopping", "grocery", "groceries"];
 
@@ -194,6 +232,8 @@ intents:
           - "(are|am) (we|I) out of {{shop_item}}"
           - "what's running low"
           - "what are (we|I) (running|getting) low on"
+          - "(undo|take back) [that|the last] [add|one|thing]"
+          - "what can (we|I) (make|cook|have) [for dinner] [tonight]"
 lists:
   shop_list:
     values:
@@ -229,6 +269,9 @@ mod tests {
         assert_eq!(running_low(&[], &[]), "Nothing's marked as running low.");
         assert_eq!(running_low(&names(&["Rice"]), &names(&["Eggs", "Milk"])), "Running low: rice. Out of eggs and milk.");
         assert_eq!(read_list("Costco", &names(&["Eggs", "Oat Milk"])), "2 things on the Costco list: eggs and oat milk.");
+        assert_eq!(undone(Some(("Oat Milk", "Costco"))), "Okay, took oat milk back off the Costco list.");
+        assert_eq!(undone(None), "Nothing was added in the last ten minutes, so there's nothing to undo.");
+        assert_eq!(join_or(&names(&["pancakes", "toast"])), "pancakes or toast");
     }
 
     #[test]

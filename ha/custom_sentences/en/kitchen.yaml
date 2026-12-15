@@ -72,6 +72,17 @@ intents:
           - "what are (we|I) (running|getting) low on"
           - "what are (we|I) out of"
           - "what's low"
+  KitchenUndo:
+    data:
+      - sentences:
+          - "undo [that|the last (one|thing|add)]"
+          - "take that back"
+          - "(scratch|cancel) that"
+  KitchenWhatCanWeMake:
+    data:
+      - sentences:
+          - "what can (we|I) (make|cook|have) [for dinner] [tonight]"
+          - "what('s| is) for dinner [tonight]"
 lists:
   shop_item:
     wildcard: true
