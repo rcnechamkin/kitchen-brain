@@ -1,0 +1,12 @@
+# Owner phrasings for the built-in weather intent (added 2026-12-15 on the G9).
+language: en
+intents:
+  HassGetWeather:
+    data:
+      - sentences:
+          - "(what's|what is|whats) the temperature [outside|out there|today|right now]"
+          - "how (cold|hot|warm|nice) is it [outside|out there|today]"
+          - "is it (cold|hot|warm|nice) [outside|out there|today]"
+          - "(what's|what is|whats) it like (outside|out there)"
+          - "(what's|what is|whats) the temp [outside]"
+          - "do i need a (jacket|coat|sweater)"
