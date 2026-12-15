@@ -1,5 +1,5 @@
 #!/bin/sh
-# Nightly Kitchen Brain database backup (cron on NetBox, 03:30 UTC = 7:30 pm Pacific, when NetBox is most likely on).
+# Nightly Kitchen Brain database backup (cron on the G9, 03:30 UTC = 7:30 pm Pacific).
 # A gzipped pg_dump in ~/kitchen/backups, plus a copy on Avrana so one dead
 # disk does not take the household's lists with it. Keeps 30 days in each place.
 # Each run tells Home Assistant how it went (ha/kitchen_alerts.yaml) if
@@ -27,9 +27,9 @@ mv "$file.part" "$file"
 find "$out" -name 'kitchen-brain-*.sql.gz' -mtime +30 -delete
 if ssh -o BatchMode=yes -o ConnectTimeout=10 avrana 'mkdir -p ~/backups/kitchen-brain && find ~/backups/kitchen-brain -name "kitchen-brain-*.sql.gz" -mtime +30 -delete' \
   && scp -q -o BatchMode=yes "$file" avrana:backups/kitchen-brain/; then
-  report true "Saved on NetBox and Avrana."
+  report true "Saved on the G9 and Avrana."
 else
   echo "copy to Avrana failed; local backup kept: $file" >&2
-  report false "The kitchen backup was saved on NetBox, but the copy to Avrana failed."
+  report false "The kitchen backup was saved on the G9, but the copy to Avrana failed."
 fi
 echo "ok $file"
