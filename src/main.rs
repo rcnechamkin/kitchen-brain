@@ -13,7 +13,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         web_dir: env::var("WEB_DIR").unwrap_or_else(|_| "web/dist".into()).into(),
         api_key: env::var("BRAIN_API_KEY").ok().filter(|k| !k.trim().is_empty()),
         kern_origin: env::var("KERN_ORIGIN").ok().filter(|o| !o.trim().is_empty()),
+        kroger: kitchen_brain::kroger::Settings::load(&env::var("KROGER_ENV_FILE").unwrap_or_else(|_| kitchen_brain::kroger::SECRETS_FILE.into())),
     };
+    // Never the keys themselves.
+    println!("kroger: {}", if cfg.kroger.is_some() { "on" } else { "off (no keys in secrets/kroger.env)" });
     if cfg.api_key.is_none() {
         eprintln!("warning: BRAIN_API_KEY is not set, so the API is open to anyone on the network");
     }

@@ -240,3 +240,67 @@ export interface Settings {
   /** Stores this phone doesn't show as tabs (still shown while something is on them). */
   hiddenStores: string[];
 }
+
+/** Where a product sits in the Kroger store: "Aisle 12" (number "12"), side, bay, shelf. */
+export interface KSpot {
+  description: string;
+  number: string;
+  side: string;
+  bay: string;
+  shelf: string;
+}
+
+/** A Kroger (Fred Meyer) product as the household's store has it. Money is in cents. */
+export interface KProduct {
+  productId: string;
+  upc: string;
+  brand: string;
+  description: string;
+  size: string;
+  /** Set when Kroger has a picture; the phone loads it from /kroger/img/{productId}. */
+  image?: string | null;
+  price?: number | null;
+  /** Sale price, when lower than the regular one. */
+  promo?: number | null;
+  /** HIGH, LOW or TEMPORARILY_OUT_OF_STOCK. */
+  stock?: string | null;
+  aisle?: KSpot | null;
+}
+
+/** The product an item means at the Kroger store: picked, or the top search result as a guess. */
+export interface KInfo {
+  product: KProduct;
+  chosen: boolean;
+}
+
+export interface KLocation {
+  locationId: string;
+  chain: string;
+  name: string;
+  address: string;
+}
+
+/** GET /api/v1/kroger. `enabled` is false (and nothing shows) until the server has Kroger's keys. */
+export interface KrogerStatus {
+  enabled: boolean;
+  store?: { locationId: string; name: string; address: string } | null;
+  /** The list that shops at the Kroger store ("Fred Meyer"). */
+  listId?: string | null;
+  connected?: boolean;
+  /** Where the account is connected from (a PC browser, for now). */
+  connectUrl?: string;
+}
+
+export interface KrogerState {
+  status: KrogerStatus | null;
+  /** Item id -> its product at the store, for the lines open at the Kroger list. */
+  items: Record<string, KInfo>;
+}
+
+/** What "Send to cart" did. */
+export interface CartReport {
+  list: string;
+  sent: string[];
+  already: string[];
+  needPick: string[];
+}

@@ -7,6 +7,7 @@ import {
 } from "./actions";
 import { api } from "./api";
 import { kern, pairingForm, unpair } from "./kern";
+import { krogerOn, krogerSummary, openKrogerAccount, openKrogerList, openKrogerStore, productField } from "./kroger";
 import { button, el } from "./dom";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
 import { DEFAULTS, isTemp, state } from "./state";
@@ -261,10 +262,12 @@ export function openEntrySheet(entry: Entry): void {
         )
       : [el("p", { className: "lead" }, "More once it's saved.")];
 
+  const product = productField(entry, () => openEntrySheet(entry));
   open(
     entry.name,
     el("div", { className: "field" }, el("span", {}, "How many"), howMany),
     field("Note", note),
+    ...(product ? [product] : []),
     ...item,
     ...moves,
     closing("Remove from list", () => removeEntry(entry), "danger"),
@@ -462,6 +465,19 @@ export function openSettings(): void {
     }, "Reload everything from the server"),
     { disabled: waiting > 0 },
   );
+  const k = krogerSummary();
+  const krogerPart: Node[] = krogerOn()
+    ? [
+        el("h4", {}, "Kroger"),
+        el(
+          "ul",
+          { className: "choices" },
+          opener("Store", k.store, () => openKrogerStore(again)),
+          opener("Its list", k.list, () => openKrogerList(again)),
+          opener("Account", k.account, () => openKrogerAccount(again)),
+        ),
+      ]
+    : [];
   const shownCount = state.lists.length - state.settings.hiddenStores.filter((id) => state.lists.some((l) => l.id === id)).length;
   open(
     "Settings",
@@ -489,6 +505,7 @@ export function openSettings(): void {
       opener("Aisles", String(state.aisles.length), () => openAisles(again)),
       opener("Categories", String(state.categories.length), () => openCategories(again)),
     ),
+    ...krogerPart,
     el("h4", {}, "Data"),
     syncLine,
     syncNow,

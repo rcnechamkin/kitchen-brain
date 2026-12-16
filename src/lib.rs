@@ -1,4 +1,5 @@
 pub mod error;
+pub mod kroger;
 pub mod names;
 pub mod recipes;
 pub mod store;
@@ -36,13 +37,17 @@ pub struct Config {
     /// (an origin: scheme, host, port, no path). None hides the Kern tab's
     /// connection and keeps the page's CSP to 'self'.
     pub kern_origin: Option<String>,
+    /// The Kroger app's keys (secrets/kroger.env). None keeps the Kroger integration off:
+    /// its routes say 404 and the phone app shows nothing of it.
+    pub kroger: Option<kroger::Settings>,
 }
 
 #[derive(Clone)]
-struct App {
-    db: PgPool,
-    cfg: Arc<Config>,
+pub(crate) struct App {
+    pub(crate) db: PgPool,
+    pub(crate) cfg: Arc<Config>,
     csp: HeaderValue,
+    pub(crate) kroger: Option<Arc<kroger::Kroger>>,
 }
 
 /// The inline style in index.html (paints the background before style.css loads).
@@ -140,7 +145,8 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
     let web = ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true);
     cfg.kern_origin = cfg.kern_origin.as_deref().and_then(valid_origin);
     let csp = HeaderValue::from_str(&content_security_policy(cfg.kern_origin.as_deref())).expect("csp is ascii");
-    let app = App { db, cfg: Arc::new(cfg), csp };
+    let kroger = cfg.kroger.clone().map(|s| Arc::new(kroger::Kroger::new(s)));
+    let app = App { db, cfg: Arc::new(cfg), csp, kroger };
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/lists", get(lists).post(create_list))
@@ -187,6 +193,7 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
         .route("/api/v1/voice/undo", post(undo_last_add))
         .route("/api/v1/voice/tonight", post(voice_tonight))
         .route("/api/v1/kern", get(kern_config))
+        .merge(kroger::routes())
         .fallback_service(web)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -201,7 +208,8 @@ async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
     }
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    h.insert(header::CONTENT_SECURITY_POLICY, app.csp.clone());
+    // A page that needs a wider form-action (the Kroger connect page) sets its own.
+    h.entry(header::CONTENT_SECURITY_POLICY).or_insert(app.csp.clone());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
@@ -222,11 +230,11 @@ fn clean(item: &str) -> AppResult<&str> {
 
 async fn healthz(State(app): State<App>) -> AppResult<Json<Value>> {
     let items: i64 = sqlx::query_scalar("SELECT count(*) FROM items").fetch_one(&app.db).await?;
-    Ok(Json(json!({ "status": "ok", "db": true, "items": items })))
+    Ok(Json(json!({ "status": "ok", "db": true, "items": items, "kroger": app.kroger.is_some() })))
 }
 
 /// The name the phone gave itself (X-Who, percent-encoded), or empty.
-fn who(headers: &HeaderMap) -> String {
+pub(crate) fn who(headers: &HeaderMap) -> String {
     let raw = headers.get("x-who").and_then(|v| v.to_str().ok()).unwrap_or("").as_bytes();
     let mut bytes = Vec::with_capacity(raw.len());
     let mut i = 0;
@@ -247,7 +255,7 @@ fn who(headers: &HeaderMap) -> String {
 }
 
 /// Same bytes, compared in time that doesn't depend on where they differ.
-fn same_key(given: &[u8], expected: &[u8]) -> bool {
+pub(crate) fn same_key(given: &[u8], expected: &[u8]) -> bool {
     given.len() == expected.len() && given.iter().zip(expected).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 

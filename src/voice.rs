@@ -168,6 +168,51 @@ pub fn can_make(ranked: &[crate::recipes::RecipeView]) -> String {
     format!("Nothing's ready. {} only needs {}.", best.name, join(&items(best, Need::Missing)))
 }
 
+/// How "send the Fred Meyer list to my cart" went.
+pub enum CartSaid<'a> {
+    /// No Kroger keys on the server.
+    Off,
+    /// No list is set as the Kroger store's.
+    NoList,
+    NotConnected,
+    /// Kroger didn't answer, or turned it down.
+    Trouble,
+    Done { list: &'a str, sent: usize, already: usize, pick: usize },
+}
+
+fn things(n: usize) -> String {
+    if n == 1 { "one thing".to_string() } else { format!("{n} things") }
+}
+
+/// "Send the Fred Meyer list to my cart": how many went in, and how many still need a
+/// product picked. Only ever the cart: checking out is the person's.
+pub fn kroger_cart(said: CartSaid) -> String {
+    let (list, sent, already, pick) = match said {
+        CartSaid::Off => return "Kroger isn't set up yet.".to_string(),
+        CartSaid::NoList => return "Pick which list shops at Kroger in the app first.".to_string(),
+        CartSaid::NotConnected => return "Your Kroger account isn't connected yet.".to_string(),
+        CartSaid::Trouble => return "I couldn't reach Kroger. Try again in a bit.".to_string(),
+        CartSaid::Done { list, sent, already, pick } => (list, sent, already, pick),
+    };
+    let to_pick = match pick {
+        0 => String::new(),
+        1 => " One still needs a product picked in the app.".to_string(),
+        n => format!(" {n} still need a product picked in the app."),
+    };
+    let before = match already {
+        0 => String::new(),
+        1 => " One was already in it.".to_string(),
+        n => format!(" {n} were already in it."),
+    };
+    match (sent, already, pick) {
+        (0, 0, 0) => format!("Nothing on the {list} list to send."),
+        (0, _, 0) => "Everything's already in your Kroger cart.".to_string(),
+        (0, 0, _) => format!("Nothing went in yet.{to_pick}"),
+        (0, _, _) => format!("Nothing new went in.{before}{to_pick}"),
+        (n, _, _) => format!("Okay, sent {} to your Kroger cart.{before}{to_pick}", things(n)),
+    }
+}
+
 /// Words for "the list" that name no store in particular.
 pub const ANY_LIST: [&str; 3] = ["shopping", "grocery", "groceries"];
 
@@ -234,6 +279,7 @@ intents:
           - "what are (we|I) (running|getting) low on"
           - "(undo|take back) [that|the last] [add|one|thing]"
           - "what can (we|I) (make|cook|have) [for dinner] [tonight]"
+          - "(send|add|put) [the|my] {{shop_list}} list (to|in|into) [my] [kroger] cart"
 lists:
   shop_list:
     values:

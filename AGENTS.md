@@ -14,11 +14,14 @@ consumption, scans barcodes or types quantities.
 - `src/store.rs`   all SQL and the inventory rules
 - `src/lib.rs`     HTTP routes; `src/names.rs` name matching; `src/main.rs` startup
 - `src/voice.rs`   spoken replies and the generated phrase file for the speech recognizer
+- `src/kroger.rs`  Kroger (Fred Meyer) API: store, aisles, product picks, prices, send to cart,
+                   and its own SQL (the one exception to "all SQL in store.rs"); see `docs/kroger.md`
 - `src/recipes.rs` recipe lines -> catalog items, "what can we make" ranking, recipe-page import (no model)
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
-  (`tonight.ts` the Tonight place, `kern.ts` the Kern tab, `markdown.ts` safe rendering of
+  (`tonight.ts` the Tonight place, `kern.ts` the Kern tab, `kroger.ts` the Kroger picker, settings
+  and Send to cart, `walk.ts` the Kroger store's walking order, `markdown.ts` safe rendering of
   model output, `sse.ts` the stream reader; `web/test` their tests)
 - `docs/kern-tab.md` what the Kern tab assumes about kern-core (chat, streaming, tokens,
   confirmations, kill switch)
@@ -212,6 +215,20 @@ consumption, scans barcodes or types quantities.
 - The app must keep working with no network: every user action changes local
   state first and is queued for the server.
 - Money, when receipts arrive, is integer cents.
+- Kroger (`docs/kroger.md`): off unless `secrets/kroger.env` (mounted at /run/secrets) holds
+  KROGER_CLIENT_ID and KROGER_CLIENT_SECRET; then GET /api/v1/kroger says enabled and the app
+  shows it, else every other Kroger route is 404 and the app shows nothing. Never print, log or
+  commit the keys. One household store (`kroger_store`: Locations API id + the list that shops
+  there, "Fred Meyer" to start). On that list the household's aisle headings stay (hand moves
+  win) but go in Kroger's aisle order; lines show "Aisle 12" ("Likely aisle 12" for a guess from
+  the top search result), and a picked product's price or sale price. A product is picked per
+  item (`kroger_choices`) and only picks go to the cart. Send to cart (app, or voice "send the
+  Fred Meyer list to my cart", POST /api/v1/voice/kroger-cart) only adds to the household's
+  Kroger cart (PUT /v1/cart/add): it never checks out, never ticks anything, and skips lines
+  already sent with the same product and quantity. Kroger answers are cached in Postgres
+  (prices a day, aisles a week) and calls are capped well under the daily limits. The account
+  is connected once from a browser on the redirect URI's address (/kroger/connect: form POST,
+  one-use state + cookie); the refresh token never leaves the server.
 - Never touch the other stacks on the host (`kitchen-prod`, `netbox-lab`,
   `ng-rehearsal`, `ng-core`).
 
@@ -314,6 +331,6 @@ consumption, scans barcodes or types quantities.
 ## Not built yet
 HTTPS and access away from home (and with it Web Push and Siri Shortcuts from
 outside the house), sign-in, database backup, receipts and price history,
-managing lists from the app, a Kroger product lookup, a Mealie
+managing lists from the app, a Mealie
 bridge, and the Home Assistant to-do entity. See
 `docs/research/2026-12-11-next.md`.

@@ -12,6 +12,8 @@ pub enum AppError {
     BadRequest(&'static str),
     /// The same request id was sent before with a different change.
     Conflict(&'static str),
+    /// Another service (Kroger) failed or is rate limiting us.
+    Upstream(&'static str),
     Db(sqlx::Error),
 }
 
@@ -29,6 +31,7 @@ impl IntoResponse for AppError {
             AppError::Invalid(why) => (StatusCode::UNPROCESSABLE_ENTITY, why.to_string()),
             AppError::BadRequest(why) => (StatusCode::BAD_REQUEST, why.to_string()),
             AppError::Conflict(why) => (StatusCode::CONFLICT, why.to_string()),
+            AppError::Upstream(why) => (StatusCode::BAD_GATEWAY, why.to_string()),
             AppError::Db(e) => {
                 eprintln!("database error: {e}");
                 (StatusCode::SERVICE_UNAVAILABLE, "database unavailable".to_string())

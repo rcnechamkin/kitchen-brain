@@ -1,6 +1,6 @@
 // Everything on screen comes from here, and all of it is saved on the phone,
 // so the app opens instantly and works with no signal.
-import type { Aisle, Category, Entry, ItemSet, ItemStats, ListSummary, Op, PantrySort, Rhythm, Settings, Shopper, Staple, StockState, Tonight, View } from "./types";
+import type { Aisle, Category, Entry, ItemSet, ItemStats, KrogerState, ListSummary, Op, PantrySort, Rhythm, Settings, Shopper, Staple, StockState, Tonight, View } from "./types";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -59,6 +59,8 @@ export const state = {
   tonight: load<Tonight | null>("tonight", null),
   /** The household key (BRAIN_API_KEY), sent with every request when set. */
   key: load<string>("key", ""),
+  /** Kroger (Fred Meyer): whether it's on, the store, and each open item's product there. */
+  kroger: load<KrogerState>("kroger", { status: null, items: {} }),
   /** The server turned this phone away: it needs the household key. */
   locked: false,
   online: true,
@@ -74,7 +76,7 @@ export const state = {
 
 const SAVED = [
   "lists", "aisles", "categories", "view", "list", "entries", "pantry", "stats", "rhythm", "sets", "shopping",
-  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "tickedAt", "pantrySort", "settings", "tonight", "key",
+  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "tickedAt", "pantrySort", "settings", "tonight", "key", "kroger",
 ] as const;
 
 export function save(): void {

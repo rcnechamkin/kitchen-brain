@@ -192,3 +192,19 @@ intent_script:
       - stop: ""
         response_variable: kb
     speech: *kitchen_speech
+
+  # "Send the Fred Meyer list to my cart." Asked for by name, so no confirmation: Kitchen
+  # Brain adds the open lines that have a picked product to the household's Kroger cart and
+  # says how many went in and how many still need a product. It never checks out.
+  KitchenKrogerCart:
+    action:
+      - variables:
+          kb: { status: 0 }
+      - action: rest_command.kitchen_voice
+        data:
+          op: "kroger-cart"
+        response_variable: kb
+        continue_on_error: true
+      - stop: ""
+        response_variable: kb
+    speech: *kitchen_speech

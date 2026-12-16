@@ -1,0 +1,140 @@
+# Kroger (Fred Meyer)
+
+Fred Meyer is a Kroger banner, so Kroger's public API (developer.kroger.com, v1) gives
+Kitchen Brain four things for the list that shops there:
+
+1. **Aisles.** Each open line shows where it is in the household's store ("Aisle 12"),
+   and the list is in that store's walking order. A guess from the top search result
+   reads "Likely aisle 12".
+2. **Products.** Pick once which Kroger product a list item means (for example, "Oat
+   Milk" means Silk Oat Milk 64 oz). Kitchen Brain remembers the pick for that item.
+3. **Prices.** A picked product shows its price, or "$2.99 sale" when it's on sale. It
+   also shows "Out at the store" when the store has none. The top of the list estimates
+   the total for the picked lines.
+4. **Send to cart.** The open lines that have a picked product go into the household's
+   Kroger cart at their quantity. This works from the app, or by saying "send the Fred
+   Meyer list to my cart". It only ever adds to the cart. You check out and pay in the
+   Fred Meyer app yourself.
+
+All of it is off until the Kroger keys are on the G9. While they're missing, the
+routes return 404 and the app shows nothing.
+
+## One-time setup (owner)
+
+### 1. The Kroger app (developer.kroger.com)
+
+Create a **Production** app with the **Products**, **Locations** and **Cart** (public)
+APIs. Under redirect URIs, add exactly:
+
+```
+http://localhost:8600/kroger/callback
+```
+
+Kroger only sends you back to a redirect URI registered on the app, and it must match
+exactly. Kroger's own examples use `http://localhost:…`. Nothing documents whether plain
+http on a LAN address (`http://10.0.0.58:8600`) is accepted, so the connect step uses
+localhost through an SSH tunnel. Once Kitchen Brain has an HTTPS domain, do three
+things:
+
+- Register `https://<domain>/kroger/callback` on the app.
+- Put `KROGER_REDIRECT_URI=https://<domain>/kroger/callback` in `secrets/kroger.env`.
+- Restart the api.
+
+A *Certification* app's keys only work against `https://api-ce.kroger.com`. If you use
+one, also put `KROGER_API_BASE=https://api-ce.kroger.com` in the file.
+
+### 2. Save the keys on the G9
+
+Run this in a shell on the G9. The secret is typed at a hidden prompt, so it never
+lands in shell history:
+
+```sh
+cd ~/kitchen/kitchen-brain && mkdir -p -m 700 secrets && read -rp 'Kroger client id: ' KID && read -rsp 'Kroger client secret: ' KSEC && echo && (umask 077 && printf 'KROGER_CLIENT_ID=%s\nKROGER_CLIENT_SECRET=%s\n' "$KID" "$KSEC" > secrets/kroger.env) && chmod 0400 secrets/kroger.env && unset KID KSEC && docker compose -f docker-compose.dev.yml restart api
+```
+
+The file is mounted read-only into the api container at `/run/secrets/kroger.env`, so
+it isn't in `docker inspect`, the image or the database. The api log says only
+`kroger: on` or `kroger: off`, never the keys. To replace the keys, first run
+`chmod 600 secrets/kroger.env`, then run the line again.
+
+### 3. Pick the store
+
+In the app, go to Settings → Kroger → Store. Type your ZIP and tap your Fred Meyer.
+
+Settings → Kroger → Its list sets which Kitchen Brain list shops there. It starts as
+"Fred Meyer".
+
+### 4. Connect the Kroger account (for Send to cart)
+
+On the PC, open a tunnel to the G9 and leave it open:
+
+```sh
+ssh -N -L 8600:127.0.0.1:8600 g9
+```
+
+Then:
+
+1. Open http://localhost:8600/kroger/connect in a browser on the PC and press **Connect
+   Kroger**. If the household key is on, the page asks for it first.
+2. Sign in at Kroger and allow it.
+3. The page says "Kroger's connected". Close the tab and the tunnel.
+
+Settings → Kroger → Account shows Connected (on the phones within a minute), and has a
+Disconnect button. Kroger's refresh tokens last about six months. When one stops working,
+Kitchen Brain marks the account not connected, and voice says "Your Kroger account isn't
+connected yet". Connect again the same way.
+
+## How it works
+
+- **Server.** `src/kroger.rs` holds the client, the routes and their SQL (an exception
+  to "all SQL in store.rs"). The tables are in `migrations/0013_kroger.sql`.
+- **App.** `web/src/kroger.ts` has the picker, the Settings sheets and Send to cart.
+  `web/src/walk.ts` has the walking order, labels and estimate as pure functions,
+  tested in `web/test/walk.test.ts`.
+- **Tokens.**
+  - The app token (client credentials, `product.compact`) is kept in memory until a
+    minute before it expires.
+  - The household's access token is also kept only in memory.
+  - Its refresh token is in `kroger_account`. No route ever returns it, and it's
+    useless without the client secret, which is only in `secrets/kroger.env`, not in
+    the database or its backups. Kroger replaces it on every refresh, so refreshes run
+    one at a time.
+- **Connect step.** It's a form POST (with the household key, when one is set). That
+  creates a one-use state, good for 10 minutes, and puts it in a cookie (`HttpOnly`,
+  `SameSite=Lax`, path `/kroger`). The callback only accepts the state if this server
+  made it in the last 10 minutes and the browser's cookie holds the same value. A
+  forged or replayed callback connects nothing.
+- **Rate limits.** Products allows 10,000 calls a day.
+  - Searches and products are cached in Postgres. Prices, promos and stock are shown for
+    a day. Aisles (and search results) are used for a week if Kroger can't be reached.
+  - One look at the list makes at most one batched product call, plus up to 8 new
+    searches. The rest of the searches happen on the next look.
+  - The app asks again only when the list changes, or after 10 minutes (1 minute while
+    some lines have nothing yet).
+  - A 429 stops calls for as long as Kroger asks, between 1 minute and 1 hour. Errors
+    stop them for 1 minute.
+  - There's a hard cap of 8,000 product and location calls a day.
+- **Pictures.** Pictures come through `/kroger/img/{productId}`, because the page's CSP
+  only allows images from Kitchen Brain itself. They only come from
+  `https://www.kroger.com/product/images/`, only for products Kroger listed, and are at
+  most 2 MB. The service worker doesn't cache `/kroger/`.
+- **Walking order.** The list keeps the household's aisle headings, and an item stays
+  under the aisle someone moved it to, so the household's own edits win. Kroger's aisle
+  numbers only set the order:
+  - Each heading sits at the middle Kroger aisle number of its items.
+  - A heading Kroger hasn't placed yet (produce, or things without a product) stays
+    right after the heading it follows in the learned walk.
+  - Inside a heading, items go by Kroger aisle, side, bay and shelf.
+  - A provisional guess (the top search result) is used for ordering, and is labelled
+    "Likely".
+- **Picks.** A pick is per item, whichever store's list it's on.
+  - The cart only takes picks, never guesses.
+  - A line already sent with the same product and quantity isn't sent again (the app
+    offers "Send again").
+  - Sending never ticks anything off. The cart isn't the trip.
+
+## Rollback
+
+The integration is off without `secrets/kroger.env`. To turn it off, delete the file
+(`rm secrets/kroger.env`) and restart the api. The tables can stay. The image before this
+change is tagged in the deploy notes, and `migrations/0013_kroger.sql` only adds tables.

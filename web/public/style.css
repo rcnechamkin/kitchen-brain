@@ -278,4 +278,12 @@ h3 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em; overf
 .lead.off { color: var(--danger); }
 .pairing .newaisle input { padding-right: 14px; }
 
+/* Kroger products in the picker: a small picture, the name, then brand · size · price · aisle. */
+.products .choice { display: flex; align-items: center; }
+.products .product { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 6px 0; }
+.products .thumb { flex: none; width: 44px; height: 44px; border-radius: 2px; object-fit: contain; background: #fff; }
+.products span.thumb { background: var(--raised); }
+.products .text { flex: 1; }
+.choices .choice .text small { white-space: normal; }
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

@@ -7,12 +7,14 @@ import { button, el, icon } from "./dom";
 import { exact, score } from "./find";
 import { dueHere, keepsRunningOut, listed } from "./insight";
 import { canSend, kern, kernView, onFill, send } from "./kern";
+import { cartLead, isKrogerList, krogerNotes } from "./kroger";
 import { busy, holdable, moreButton, openMenu, type MenuAction } from "./menu";
 import { askSetName, openAisles, openCategories, openEntrySheet, openKitchen, openReview, openSettings, openStapleSheet } from "./sheet";
 import { currentEntries, isTemp, other, shownLists, state } from "./state";
 import { alsoHere, homeOf, sellsAt } from "./stores";
 import { tonightView } from "./tonight";
 import type { Entry, PantrySort, Staple, StockState, View } from "./types";
+import { krogerWalk } from "./walk";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const head = $("head");
@@ -99,6 +101,11 @@ function byAisle<T extends { aisle: string; aislePos: number; name: string }>(ro
   return [...groups].flatMap(([aisle, drawn]) => section(aisle, drawn));
 }
 
+/** The Kroger store's list: the household's aisle headings in Kroger's walking order (see walk.ts). */
+function byKroger(rows: Entry[], draw: (row: Entry) => Node): Node[] {
+  return krogerWalk(rows, state.kroger.items).flatMap((g) => section(g.aisle, g.entries.map(draw)));
+}
+
 /** By what kind of thing it is, whatever store it comes from; A to Z inside each. */
 function byCategory(rows: Staple[], draw: (row: Staple) => Node): Node[] {
   const sorted = [...rows].sort(
@@ -132,7 +139,8 @@ function entryNotes(entry: Entry): string {
     ? undefined
     : state.lists.find((l) => l.id !== here && (state.entries[l.id] ?? []).some((e) => !e.checked && e.itemId && e.itemId === entry.itemId));
   const by = entry.checked ? other(entry.checkedBy) : other(entry.addedBy);
-  return [entry.note, away && "On " + away.name, twin && "Also on " + twin.name, by].filter(Boolean).join(" · ");
+  const kroger = entry.checked ? [] : krogerNotes(entry);
+  return [entry.note, ...kroger, away && "On " + away.name, twin && "Also on " + twin.name, by].filter(Boolean).join(" · ");
 }
 
 /** Added by the other person since this list was last looked at. */
@@ -248,7 +256,9 @@ function listView(): Node[] {
     const meter = el("progress", { max: entries.length, value: done.length });
     out.push(el("p", { className: "progress" }, `${done.length} of ${entries.length} in the cart`, meter));
   }
-  out.push(...byAisle(open, entryRow));
+  const cart = cartLead();
+  if (cart) out.push(cart);
+  out.push(...(isKrogerList(state.list) ? byKroger(open, entryRow) : byAisle(open, entryRow)));
   if (!open.length) out.push(empty(entries.length ? "That's everything." : "Nothing to buy."));
   if (extra.length) out.push(...section("If you're there", extra.map(pickupRow), undefined, "optional"));
   if (done.length) out.push(...section("In the cart", done.map(entryRow), button("link", clearCart, "Clear")));
@@ -475,7 +485,7 @@ export function render(): void {
     return;
   }
   const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, kern.rev, kern.busy]);
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, state.kroger, kern.rev, kern.busy]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
   const here = `${place} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort}`;

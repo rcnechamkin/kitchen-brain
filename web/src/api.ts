@@ -1,5 +1,5 @@
 import { state } from "./state";
-import type { Added, Aisle, Category, Entry, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, Recipe, RecipeDraft, Rhythm, Shopper, Staple, StockChange, Tonight } from "./types";
+import type { Added, Aisle, CartReport, Category, Entry, KInfo, KLocation, KProduct, KrogerStatus, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, Recipe, RecipeDraft, Rhythm, Shopper, Staple, StockChange, Tonight } from "./types";
 
 export class HttpError extends Error {
   constructor(
@@ -68,6 +68,16 @@ export const api = {
   examples: () => call<{ added: number }>("POST", "/recipes/examples"),
   importRecipe: (url: string) => call<RecipeDraft>("POST", "/recipes/import", { url }),
   kern: () => call<{ origin: string | null }>("GET", "/kern"),
+  kroger: () => call<KrogerStatus>("GET", "/kroger"),
+  krogerItems: () => call<{ listId: string | null; items: Record<string, KInfo> }>("GET", "/kroger/items"),
+  krogerSearch: (q: string) => call<{ products: KProduct[] }>("GET", `/kroger/search?q=${encodeURIComponent(q)}`),
+  krogerChoose: (itemId: string, productId: string) => call<KInfo>("PUT", `/kroger/choices/${itemId}`, { productId }),
+  krogerForget: (itemId: string) => call<unknown>("DELETE", `/kroger/choices/${itemId}`),
+  krogerLocations: (zip: string) => call<{ locations: KLocation[] }>("GET", `/kroger/locations?zip=${encodeURIComponent(zip)}`),
+  setKrogerStore: (change: { locationId?: string; listId?: string }) => call<KrogerStatus>("PUT", "/kroger/store", change),
+  krogerDisconnect: () => call<unknown>("DELETE", "/kroger/account"),
+  /** Adds to the household's Kroger cart only; checkout stays in Kroger's app. */
+  krogerCart: (again = false) => call<CartReport>("POST", "/kroger/cart", { again }),
   /** The export, fetched with the key (a plain link can't send it). */
   exportFile: async (): Promise<Blob> => {
     const res = await fetch("/api/v1/export", { headers: headers() });

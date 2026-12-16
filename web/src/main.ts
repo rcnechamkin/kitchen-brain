@@ -1,6 +1,7 @@
 // Kitchen: offline-first shopping list and pantry.
 import { keyFromAddress, markSeen, onAction, whenShown } from "./actions";
 import { checkStatus, loadOrigin, onKernChange, pairFromAddress } from "./kern";
+import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
 import { askWho, openAislePicker } from "./sheet";
@@ -26,9 +27,11 @@ onAction(() => {
 });
 onNotice(render);
 onKernChange(render);
+onKrogerChange(render);
 whenShown((view) => view === "kern" && void checkStatus());
 onSyncChange(() => {
   render();
+  void refreshKroger(); // Kroger's aisles and prices for the Fred Meyer list, when Kroger is on
   // First time the lists arrive: ask what this phone is called, once.
   if (state.me === null && state.lists.length && !document.querySelector("dialog[open]")) askWho();
 });

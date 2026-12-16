@@ -27,6 +27,11 @@ services:
       DATABASE_URL: postgres://brain:${BRAIN_DB_PASS:-brain-dev}@db:5432/kitchen_brain
       DEFAULT_LIST: ${DEFAULT_LIST:-Fred Meyer}
       BRAIN_API_KEY: ${BRAIN_API_KEY:-}
+    # Kroger's app keys (KROGER_CLIENT_ID / KROGER_CLIENT_SECRET) in secrets/kroger.env,
+    # read at startup from /run/secrets/kroger.env. No file: the Kroger integration stays off.
+    # Make the folder yourself first (mkdir -m 700 secrets), or Docker makes it as root.
+    volumes:
+      - ./secrets:/run/secrets:ro
     ports:
       - "8600:8600"
 
