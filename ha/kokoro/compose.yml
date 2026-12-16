@@ -1,0 +1,18 @@
+# Kokoro (af_heart) Wyoming TTS for Home Assistant on the G9: ~/kokoro, loopback only.
+# Models in ./models, from github.com/thewh1teagle/kokoro-onnx releases model-files-v1.0
+# (kokoro-v1.0.onnx + voices-v1.0.bin; check with: cd models && sha256sum -c ../SHA256SUMS).
+# HA: Wyoming entry 127.0.0.1:10210 -> tts.kokoro; pipeline Kern HQ Local voice af_heart, language en.
+name: kokoro
+services:
+  kokoro:
+    image: local/kokoro-wyoming:3
+    container_name: kokoro
+    restart: unless-stopped
+    command: ["--uri", "tcp://0.0.0.0:10210", "--model", "/models/kokoro-v1.0.onnx",
+              "--voices", "/models/voices-v1.0.bin", "--voice", "af_heart", "--threads", "6",
+              "--sentence-gap-ms", "250", "--first-clause-chars", "40"]
+    ports:
+      - "127.0.0.1:10210:10210"
+    volumes:
+      - ./models:/models:ro
+    mem_limit: 2g
