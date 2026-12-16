@@ -83,14 +83,14 @@ intents:
       - sentences:
           - "what can (we|I) (make|cook|have) [for dinner] [tonight]"
           - "what('s| is) for dinner [tonight]"
-lists:
-  shop_item:
-    wildcard: true
-  shop_list:
-    wildcard: true
   # Only fills the Kroger cart (Fred Meyer is a Kroger store); checking out stays in the Fred Meyer app.
   KitchenKrogerCart:
     data:
       - sentences:
           - "(send|add|put) [the|my] (fred meyer|fred meyers|fred mayer|kroger) list (to|in|into) [my] [(kroger|fred meyer|fred meyers|fred mayer)] cart"
           - "(send|add|put) [the|my] list (to|in|into) my (kroger|fred meyer|fred meyers|fred mayer) cart"
+lists:
+  shop_item:
+    wildcard: true
+  shop_list:
+    wildcard: true
