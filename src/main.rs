@@ -26,6 +26,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let db = PgPoolOptions::new().max_connections(5).connect(&database_url).await?;
     sqlx::migrate!("./migrations").run(&db).await?;
+    // Product identity from what Kroger already told us; running it again changes nothing.
+    match kitchen_brain::products::backfill(&db).await {
+        Ok(c) => println!("products: backfill wrote {} products, {} ids, {} item links", c.products, c.ids, c.links),
+        Err(e) => eprintln!("products: backfill failed: {e}"),
+    }
+    if let Ok((products, ids, with_gtin, items)) = kitchen_brain::products::totals(&db).await {
+        println!("products: {products} products, {ids} raw ids ({with_gtin} with a GTIN), {items} items mapped");
+    }
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;

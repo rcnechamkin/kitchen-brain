@@ -1,6 +1,7 @@
 pub mod error;
 pub mod kroger;
 pub mod names;
+pub mod products;
 pub mod recipes;
 pub mod store;
 pub mod voice;
@@ -194,6 +195,7 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
         .route("/api/v1/voice/tonight", post(voice_tonight))
         .route("/api/v1/kern", get(kern_config))
         .merge(kroger::routes())
+        .merge(products::routes())
         .fallback_service(web)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)

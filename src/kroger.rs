@@ -562,6 +562,7 @@ async fn keep_products(db: &PgPool, location: &str, products: &[Product]) -> App
         .execute(db)
         .await?;
     }
+    crate::products::seen_at_kroger(db, products).await;
     Ok(())
 }
 

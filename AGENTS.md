@@ -15,7 +15,9 @@ consumption, scans barcodes or types quantities.
 - `src/lib.rs`     HTTP routes; `src/names.rs` name matching; `src/main.rs` startup
 - `src/voice.rs`   spoken replies and the generated phrase file for the speech recognizer
 - `src/kroger.rs`  Kroger (Fred Meyer) API: store, aisles, product picks, prices, send to cart,
-                   and its own SQL (the one exception to "all SQL in store.rs"); see `docs/kroger.md`
+                   and its own SQL (an exception to "all SQL in store.rs"); see `docs/kroger.md`
+- `src/products.rs` product identity: products by GTIN-14, raw retailer ids, item -> products,
+                   one normalizer per source, the startup backfill; its own SQL too; see `docs/products.md`
 - `src/recipes.rs` recipe lines -> catalog items, "what can we make" ranking, recipe-page import (no model)
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
@@ -232,6 +234,16 @@ consumption, scans barcodes or types quantities.
   (prices a day, aisles a week) and calls are capped well under the daily limits. The account
   is connected once from a browser on the redirect URI's address (/kroger/connect: form POST,
   one-use state + cookie); the refresh token never leaves the server.
+- Products (`docs/products.md`): `products` is keyed by GTIN-14, `product_ids` keeps every
+  retailer id raw as received (`gtin14` NULL until known, `no_gtin` says why), `item_products`
+  maps an item to many products. Lists and the pantry stay on items. Raw ids become GTINs only
+  through the normalizers in `src/products.rs` (one per source, each tested). Never zero-pad a
+  Kroger code: its 13 digits drop the check digit, so GTIN-14 = "0" + upc[1..] + check(upc[1..]).
+  Costco item numbers stay NULL until a person confirms; store-only codes (PLUs, random weight)
+  are never products. Rows come from the startup backfill (idempotent) and one call at the end
+  of `kroger.rs` `keep_products`; a Kroger pick of one product links its item (trigger on
+  `kroger_choices`). Registering never fails a Kroger call. Read-only: GET
+  /api/v1/products/{gtin}[?source=] and GET /api/v1/items/{id}/products. No scanning.
 - Never touch the other stacks on the host (`kitchen-prod`, `netbox-lab`,
   `ng-rehearsal`, `ng-core`).
 
