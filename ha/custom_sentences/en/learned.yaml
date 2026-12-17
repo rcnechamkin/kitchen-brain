@@ -1,0 +1,8 @@
+# Fixed phrases learned from the puck's requests (ha/phrase-report.py suggestions,
+# applied by ha/apply-learned-phrases.sh after the owner's OK).
+language: en
+intents:
+  HassGetWeather:
+    data:
+    - sentences:
+      - temperature outside
