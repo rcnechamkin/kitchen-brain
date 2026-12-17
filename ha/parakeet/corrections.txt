@@ -1,0 +1,35 @@
+# Hand-curated speech-to-text corrections for the puck (read by correct.py).
+# Edit the copy on the G9 at ~/parakeet-fix/data/corrections.txt: it is re-read
+# within a minute, no restart. Keep this repo copy in step.
+#
+#   heard words => household words   always applied, whole words, any case
+#   + Name                           extra vocabulary (brands the app doesn't list)
+#   - Name                           never correct to this name
+#
+# Rules: only add a "=>" line for words that never mean anything else in this house.
+
+# Heard on the puck (Parakeet, December 2026)
+go true jang => gochujang
+got you jang => gochujang
+gotcha jang => gochujang
+jang => gochujang
+oak milk => oat milk
+cost go => Costco
+lacua => LaCroix
+la croix => LaCroix
+curtain paper towels => Kirkland paper towels
+
+# Brands the household says (not Kitchen Brain item names)
++ Kerrygold
++ Tillamook
++ LaCroix
++ Barilla
++ Kirkland
++ Tajin
++ Sriracha
++ Cheerios
++ Dave's Killer Bread
++ Trader Joe's
+
+# Item names created by a mishearing: never correct towards them
+- Ground Me

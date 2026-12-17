@@ -1,0 +1,37 @@
+# Parakeet with household-vocabulary correction, run by cody on the G9 (compose project
+# parakeet-fix in ~/parakeet-fix) because the ha project in /srv/kern/ha is root-owned.
+# HA's Wyoming entry "parakeet-fix" (stt.parakeet_fix) -> 127.0.0.1:10302; the original
+# parakeet (10301, stt.parakeet) stays up as the rollback.
+# Deploy: cp compose.fix.yml ~/parakeet-fix/compose.yml; cd ~/parakeet-fix; docker compose up -d --build
+# (the build context is the Kitchen Brain tree's ha/parakeet). Model cache: ~/parakeet-fix/data/hub
+# (copied from the parakeet container). Vocabulary: cron runs ha/parakeet/vocab-refresh.sh hourly;
+# hand corrections: ha/parakeet/corrections.txt, or ~/parakeet-fix/data/corrections.txt to override
+# without a rebuild (re-read within 30 s).
+# Pipeline rollback: ~/parakeet-fix/pipeline-rollback-parakeet.json via the HA ws helper.
+name: parakeet-fix
+
+services:
+  parakeet-fix:
+    build:
+      context: ../kitchen/kitchen-brain/ha/parakeet
+      network: host
+    image: local/wyoming-parakeet:2
+    container_name: parakeet-fix
+    restart: unless-stopped
+    command: ["python", "/app/server.py", "--uri", "tcp://0.0.0.0:10302"]
+    environment:
+      - TZ=America/Los_Angeles
+    volumes:
+      - ./data:/data
+    ports:
+      - 127.0.0.1:10302:10302     # loopback only; HA (host net) reaches it at 127.0.0.1
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cpus: 4.0
+    mem_limit: 2g
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }

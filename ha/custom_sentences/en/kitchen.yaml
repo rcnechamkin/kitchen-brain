@@ -74,10 +74,11 @@ intents:
           - "what's low"
   KitchenUndo:
     data:
+      # Not "cancel that" / "scratch that": those answer Kern's yes/no questions ("Add X to the
+      # list?" - "cancel that"), and a local match here would undo an earlier add instead.
       - sentences:
           - "undo [that|the last (one|thing|add)]"
           - "take that back"
-          - "(scratch|cancel) that"
   KitchenWhatCanWeMake:
     data:
       - sentences:

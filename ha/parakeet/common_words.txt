@@ -1,0 +1,37 @@
+# Common English words: correct.py never fuzzily rewrites one of these on its own,
+# and a span made only of these needs stronger evidence. Lowercase, any layout.
+a about above after again against ago all almost alone along already also always am an and another any anymore anything
+are aren't around as ask at away back bad be because been before behind being below best better between big bit both
+bring but buy by call came can can't cannot change check clear close cold come could couldn't cut day did didn't do does
+doesn't doing don't done down during each else empty end enough even ever every everything few find fine first for found
+from full get gets getting give go goes going gone good got great had hadn't half has hasn't have haven't having he
+he's her here hers him his hold home hot how i i'd i'll i'm i've if in inside instead into is isn't it it's its just keep
+kind know last later least left less let let's like little long look lot lots low made make many may me might mine
+more most much must my need needs never new next nice night no none nope not nothing now of off often oh ok okay old on
+once one only open or other our ours out over own please plus put quite rather really right run running said same
+say says see set she she's should shouldn't show so some something soon sorry still stop such sure take tell than thank
+thanks that that's the their them then there there's these they they're thing things think this those though through
+time to today told tomorrow tonight too took top try turn two under until up us use used very want wanted was wasn't
+way we we'd we'll we're we've well went were weren't what what's when where which while who whose why will with
+without won't would wouldn't yeah yep yes yet you you'd you'll you're you've your yours yourself
+# numbers and time
+zero three four five six seven eight nine ten eleven twelve twenty thirty forty fifty hundred minute minutes hour hours
+second seconds morning afternoon evening week weekend monday tuesday wednesday thursday friday saturday sunday
+# house, devices, lists, everyday nouns and verbs
+add added list lists shopping grocery groceries store stores shop item items pantry fridge freezer kitchen house room
+bedroom office living library closet corner garage hallway bathroom lamp lamps light lights switch fan tv television
+timer alarm weather temperature outside inside music play pause volume louder quieter remind reminder note notes
+bought picked grabbed ran remove move moved buy bought weather rain sunny cloudy
+cook cooking make dinner lunch breakfast snack meal recipe eat eating drink drinking boil bake fry fries roast grill
+oak gold cost go co out at cart car door lock window red green blue black white brown yellow orange purple pink gray
+big small large medium extra fresh frozen dry dried hot cold warm sweet sour salty spicy plain whole half
+dog cat baby kids man woman people friend family mom dad city council voted note another library
+# containers, amounts, shopping words
+carton cartons box boxes bag bags bottle bottles can cans jar jars pack packs package packet case crate tub tube roll rolls
+gallon gallons quart pint liter litre pound pounds ounce ounces dozen loaf loaves bunch bunches head heads piece pieces
+slice slices cup cups spoon spoons gram grams kilo bulk sale price coupon brand cheap order delivery pickup cart aisle
+shelf counter cupboard cabinet drawer table plate bowl pan pot oven stove microwave sink dishwasher washer dryer
+also already enough left over leftover open opened unopened expired expire expires spoiled bad stale
+morning noon midnight soon early late tonight yesterday ago
+asked answer question tell talk said call text message send sent read
+water ice coffee tea juice

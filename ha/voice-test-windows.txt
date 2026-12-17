@@ -1,0 +1,6 @@
+# Known test runs at the puck or straight into Parakeet (not real requests); phrase-report.py
+# leaves these out. start end (ISO, with offset)  # what
+2026-12-13T23:38:00-08:00 2026-12-13T23:44:00-08:00  # Piper/Kokoro clips played through STT (Avrana bench)
+2026-12-15T15:37:00-08:00 2026-12-15T15:39:00-08:00  # TTS replies played at the puck (Kokoro trial)
+2026-12-15T16:30:00-08:00 2026-12-15T16:31:00-08:00  # TTS replies played at the puck (Kokoro trial)
+2026-12-16T19:28:00-08:00 2026-12-16T19:37:00-08:00  # parakeet-fix A/B and pipeline checks (synthesized audio)
