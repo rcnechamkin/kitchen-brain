@@ -1,7 +1,7 @@
 // node --test (type stripping): the Kroger store's walking order, labels, prices, picks.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aisleLabel, estimate, krogerWalk, needsPick, priceLabel, stockLabel } from "../src/walk.ts";
+import { aisleLabel, brandLabel, estimate, krogerWalk, needsPick, priceLabel, stockLabel } from "../src/walk.ts";
 import type { Entry, KInfo, KProduct } from "../src/types.ts";
 
 const line = (name: string, aisle: string, aislePos: number, more: Partial<Entry> = {}): Entry => ({
@@ -62,4 +62,15 @@ test("only picks count toward the total and the cart; guesses still need picking
   const info = { "i-Milk": at("20", true, { price: 349, promo: 299 }), "i-Eggs": at("20", false, { price: 500 }) };
   assert.deepEqual(estimate(entries, info), { cents: 598, priced: 1, unpriced: 3 });
   assert.deepEqual(needsPick(entries, info).map((e) => e.name), ["Eggs", "Bread"], "unsaved lines wait until they're saved");
+});
+
+test("any brand: a pick (plain aisle, counts toward the total, needs no picking) that says so", () => {
+  const any: KInfo = { ...at("24", true, { price: 349 }), anyBrand: "milk" };
+  assert.equal(aisleLabel(any), "Aisle 24");
+  assert.equal(brandLabel(any), "Any brand");
+  assert.equal(brandLabel(at("24")), "");
+  assert.equal(brandLabel({ ...at("24", false), anyBrand: "milk" }), "", "only a pick says it");
+  const entries = [line("Milk", "Dairy", 1)];
+  assert.deepEqual(estimate(entries, { "i-Milk": any }), { cents: 349, priced: 1, unpriced: 0 });
+  assert.deepEqual(needsPick(entries, { "i-Milk": any }), []);
 });

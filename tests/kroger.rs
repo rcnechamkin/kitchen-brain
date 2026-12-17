@@ -30,22 +30,26 @@ struct Mock {
     /// Product and location calls (the ones under the daily limit).
     calls: usize,
     carts: Vec<Value>,
+    /// Product ids the store has none of today.
+    out: Vec<String>,
 }
 type Shared = Arc<Mutex<Mock>>;
 
 fn catalog() -> Vec<Value> {
-    let product = |id: &str, upc: &str, desc: &str, aisle: &str, regular: f64, promo: f64| {
+    let product = |id: &str, upc: &str, desc: &str, size: &str, aisle: &str, regular: f64, promo: f64| {
         json!({
             "productId": id, "upc": upc, "brand": desc.split(' ').next().unwrap(), "description": desc,
             "images": [{ "perspective": "front", "sizes": [{ "size": "medium", "url": format!("https://www.kroger.com/product/images/medium/front/{id}") }] }],
-            "items": [{ "size": "64 fl oz", "price": { "regular": regular, "promo": promo }, "inventory": { "stockLevel": "HIGH" } }],
+            "items": [{ "size": size, "price": { "regular": regular, "promo": promo }, "inventory": { "stockLevel": "HIGH" } }],
             "aisleLocations": [{ "description": format!("Aisle {aisle}"), "number": aisle, "side": "L", "bayNumber": "3", "shelfNumber": "2" }]
         })
     };
     vec![
-        product("0001", "0000000000001", "Silk Oat Milk", "24", 4.99, 3.99),
-        product("0002", "0000000000002", "Kroger 2% Milk", "24", 3.49, 0.0),
-        product("0003", "0000000000003", "Barilla Spaghetti", "6", 1.99, 0.0),
+        product("0001", "0000000000001", "Silk Oat Milk", "52 fl oz", "24", 4.99, 3.99),
+        product("0002", "0000000000002", "Kroger 2% Milk", "1/2 gallon", "24", 3.49, 0.0),
+        product("0003", "0000000000003", "Barilla Spaghetti", "16 oz", "6", 1.99, 0.0),
+        product("0004", "0000000000004", "Kroger 2% Milk Pint", "16 fl oz", "24", 0.99, 0.0),
+        product("0005", "0000000000005", "Fred Meyer 2% Milk", "1/2 gal", "24", 2.99, 0.0),
     ]
 }
 
@@ -83,9 +87,16 @@ async fn products(State(m): State<Shared>, headers: HeaderMap, Query(q): Query<H
     if bearer(&headers) != "Bearer app-token" {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    m.lock().unwrap().calls += 1;
+    let out = {
+        let mut m = m.lock().unwrap();
+        m.calls += 1;
+        m.out.clone()
+    };
     assert_eq!(q.get("filter.locationId").map(String::as_str), Some(STORE), "products are always asked at the store");
-    let all = catalog();
+    let mut all = catalog();
+    for p in all.iter_mut().filter(|p| out.iter().any(|id| p["productId"] == id.as_str())) {
+        p["items"][0]["inventory"]["stockLevel"] = json!("TEMPORARILY_OUT_OF_STOCK");
+    }
     let data: Vec<Value> = if let Some(ids) = q.get("filter.productId") {
         let ids: Vec<&str> = ids.split(',').collect();
         all.into_iter().filter(|p| ids.contains(&p["productId"].as_str().unwrap())).collect()
@@ -254,21 +265,26 @@ async fn the_store_is_picked_from_a_zip_and_starts_on_fred_meyer(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn aisles_guesses_picks_and_prices_with_kroger_asked_once(pool: PgPool) {
+async fn aisles_any_brand_by_default_picks_and_prices_with_kroger_asked_once(pool: PgPool) {
     let (base, mock) = kroger().await;
     let app = router(pool.clone(), config(Some(&base), None));
     pick_store(&app).await;
     let oat = add(&app, "Oat Milk").await;
     let pasta = add(&app, "Spaghetti").await;
-    add(&app, "TP").await; // too short to search: no guess, no error
+    let tp = add(&app, "TP").await; // too short to search: nothing, no error
     let calls = || mock.lock().unwrap().calls;
     let before = calls();
 
     let (status, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
     assert_eq!(status, StatusCode::OK, "{look}");
-    let guess = &look["items"][&oat];
-    assert_eq!((guess["chosen"].clone(), guess["product"]["productId"].clone()), (json!(false), json!("0001")), "top result as a guess");
-    assert_eq!(guess["product"]["aisle"]["number"], "24");
+    let auto = &look["items"][&oat];
+    assert_eq!(
+        (auto["chosen"].clone(), auto["auto"].clone(), auto["anyBrand"].clone(), auto["product"]["productId"].clone()),
+        (json!(true), json!(true), json!("oat milk"), json!("0001")),
+        "nothing picked: any brand of its name, in the top result's size (not the cheaper dairy milk)"
+    );
+    assert_eq!(auto["product"]["aisle"]["number"], "24");
+    assert!(look["items"].get(&tp).is_none());
     assert_eq!(look["items"][&pasta]["product"]["aisle"]["description"], "Aisle 6");
     assert_eq!(calls() - before, 2, "one search per item, products came with them");
 
@@ -288,6 +304,7 @@ async fn aisles_guesses_picks_and_prices_with_kroger_asked_once(pool: PgPool) {
     assert_eq!((status, chose["chosen"].clone(), chose["product"]["promo"].clone()), (StatusCode::OK, json!(true), json!(399)));
     let (_, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
     assert_eq!((look["items"][&oat]["chosen"].clone(), look["items"][&oat]["product"]["price"].clone()), (json!(true), json!(499)));
+    assert!(look["items"][&oat].get("anyBrand").is_none(), "a picked product isn't any brand");
 
     // A day later the price is refreshed in one batched call; the pick stays.
     sqlx::query("UPDATE kroger_products SET fetched_at = now() - interval '2 days'").execute(&pool).await.unwrap();
@@ -296,10 +313,10 @@ async fn aisles_guesses_picks_and_prices_with_kroger_asked_once(pool: PgPool) {
     assert_eq!(look["items"][&oat]["product"]["price"], 499);
     assert!(calls() - mark <= 3, "a batched product call plus at most the stale searches");
 
-    // Forgetting goes back to a guess.
+    // Forgetting goes back to the default.
     assert_eq!(call(&app, "DELETE", &item, None).await.0, StatusCode::OK);
     let (_, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
-    assert_eq!(look["items"][&oat]["chosen"], false);
+    assert_eq!(look["items"][&oat]["auto"], true);
 }
 
 fn state_in(location: &str) -> String {
@@ -391,7 +408,7 @@ async fn send_to_cart_adds_picked_lines_once_and_says_what_is_left(pool: PgPool)
     let app = router(pool.clone(), config(Some(&base), None));
     pick_store(&app).await;
     let oat = add(&app, "Oat Milk").await;
-    add(&app, "Spaghetti").await;
+    add(&app, "TP").await;
 
     // Not connected yet.
     assert_eq!(call(&app, "POST", "/api/v1/kroger/cart", None).await.0, StatusCode::CONFLICT);
@@ -400,9 +417,11 @@ async fn send_to_cart_adds_picked_lines_once_and_says_what_is_left(pool: PgPool)
 
     connect(&app).await;
     let (_, said) = call(&app, "POST", "/api/v1/voice/kroger-cart", Some(json!({}))).await;
-    assert_eq!(said["speech"], "Nothing went in yet. 2 still need a product picked in the app.");
+    // Oat milk goes by default (any brand); TP is too short to search, so it needs a pick.
+    assert_eq!(said["speech"], "Okay, sent one thing to your Kroger cart. One still needs a product picked in the app.");
+    mock.lock().unwrap().carts.clear();
+    sqlx::query("DELETE FROM kroger_cart_sends").execute(&pool).await.unwrap();
 
-    call(&app, "GET", "/api/v1/kroger/items", None).await; // the guesses (searches) are kept
     call(&app, "PUT", &format!("/api/v1/kroger/choices/{oat}"), Some(json!({ "productId": "0001" }))).await;
     // Twice as many oat milk.
     let list = fred_meyer(&app).await;
@@ -412,7 +431,7 @@ async fn send_to_cart_adds_picked_lines_once_and_says_what_is_left(pool: PgPool)
 
     let (status, sent) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({}))).await;
     assert_eq!(status, StatusCode::OK, "{sent}");
-    assert_eq!((sent["sent"].clone(), sent["needPick"].clone(), sent["already"].clone()), (json!(["Oat Milk"]), json!(["Spaghetti"]), json!([])));
+    assert_eq!((sent["sent"].clone(), sent["needPick"].clone(), sent["already"].clone()), (json!(["Oat Milk"]), json!(["TP"]), json!([])));
     assert_eq!(mock.lock().unwrap().carts, vec![json!({ "items": [{ "upc": "0000000000001", "quantity": 2 }] })]);
     // Nothing was ticked: the cart is not the trip.
     let (_, detail) = call(&app, "GET", &format!("/api/v1/lists/{list}"), None).await;
@@ -452,4 +471,52 @@ async fn disconnecting_forgets_the_account(pool: PgPool) {
     assert_eq!(call(&app, "DELETE", "/api/v1/kroger/account", None).await.0, StatusCode::OK);
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM kroger_account").fetch_one(&pool).await.unwrap();
     assert_eq!(left, 0);
+}
+
+#[sqlx::test]
+async fn any_brand_means_the_cheapest_in_stock_each_time(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    let milk = add(&app, "Milk").await;
+    let item = format!("/api/v1/kroger/choices/{milk}");
+
+    // Not both, not neither, not too short.
+    assert_eq!(call(&app, "PUT", &item, Some(json!({}))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(call(&app, "PUT", &item, Some(json!({ "productId": "0001", "anyBrand": "milk" }))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(call(&app, "PUT", &item, Some(json!({ "anyBrand": "ab" }))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(call(&app, "PUT", &item, Some(json!({ "anyBrand": "zzz nothing" }))).await.0, StatusCode::NOT_FOUND);
+
+    // "2% milk" ranks Kroger 2% Milk (1/2 gallon, $3.49) first, then the $0.99 pint and Fred
+    // Meyer 2% Milk (1/2 gal, $2.99): the top result's size sets it, so Fred Meyer's, not the pint.
+    let (status, chose) = call(&app, "PUT", &item, Some(json!({ "anyBrand": "  2% Milk " }))).await;
+    assert_eq!(status, StatusCode::OK, "{chose}");
+    assert_eq!((chose["chosen"].clone(), chose["anyBrand"].clone(), chose["product"]["productId"].clone()), (json!(true), json!("2% milk"), json!("0005")));
+    let (_, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
+    let seen = &look["items"][&milk];
+    assert_eq!((seen["anyBrand"].clone(), seen["auto"].clone(), seen["product"]["productId"].clone()), (json!("2% milk"), json!(false), json!("0005")));
+
+    let (_, sent) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({}))).await;
+    assert_eq!((sent["sent"].clone(), sent["needPick"].clone()), (json!(["Milk"]), json!([])));
+    assert_eq!(mock.lock().unwrap().carts.last().unwrap(), &json!({ "items": [{ "upc": "0000000000005", "quantity": 1 }] }));
+
+    // The next day the store is out of Fred Meyer's: the next cheapest that size, at send time.
+    mock.lock().unwrap().out = vec!["0005".into()];
+    sqlx::query("UPDATE kroger_products SET fetched_at = now() - interval '2 days'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE kroger_searches SET fetched_at = now() - interval '2 days'").execute(&pool).await.unwrap();
+    let (_, sent) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({}))).await;
+    assert_eq!(sent["sent"], json!(["Milk"]), "another product is not \"already sent\"");
+    assert_eq!(mock.lock().unwrap().carts.last().unwrap(), &json!({ "items": [{ "upc": "0000000000002", "quantity": 1 }] }));
+    let (_, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
+    assert_eq!(look["items"][&milk]["product"]["productId"], "0002");
+
+    // A pick of one product replaces it, and forgetting goes back to the default (any brand of "milk").
+    let (_, chose) = call(&app, "PUT", &item, Some(json!({ "productId": "0002" }))).await;
+    assert!(chose.get("anyBrand").is_none());
+    let row: (Option<String>, Option<String>) = sqlx::query_as("SELECT product_id, any_term FROM kroger_choices").fetch_one(&pool).await.unwrap();
+    assert_eq!(row, (Some("0002".into()), None));
+    call(&app, "DELETE", &item, None).await;
+    let (_, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
+    assert_eq!((look["items"][&milk]["auto"].clone(), look["items"][&milk]["anyBrand"].clone()), (json!(true), json!("milk")));
 }

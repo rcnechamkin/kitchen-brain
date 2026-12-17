@@ -40,6 +40,9 @@ const PRICE_HOURS: i64 = 24;
 const AISLE_DAYS: i64 = 7;
 /// New searches one look at a list may make (the rest wait for the next look).
 const SEARCHES_PER_LOOK: usize = 8;
+/// "Any brand" picks the cheapest of this many top search results (further down, a search
+/// for "milk" drifts to chocolate and creamer).
+const ANY_BRAND_TOP: usize = 10;
 /// Product and location calls a day, kept under Kroger's 10,000 for Products.
 const DAILY_CALLS: u32 = 8000;
 /// The connect step's state is good for this long, once.
@@ -640,10 +643,88 @@ async fn search_ids(k: &Kroger, db: &PgPool, location: &str, term: &str, budget:
     }
 }
 
-async fn choices(db: &PgPool, items: &[Uuid]) -> AppResult<HashMap<Uuid, String>> {
-    let rows: Vec<(Uuid, String)> =
-        sqlx::query_as("SELECT item_id, product_id FROM kroger_choices WHERE item_id = ANY($1)").bind(items).fetch_all(db).await?;
-    Ok(rows.into_iter().collect())
+/// What the household said an item means at the store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Choice {
+    /// This one product.
+    Product(String),
+    /// Any brand: the cheapest today of what searching these words turns up.
+    AnyBrand(String),
+}
+
+async fn choices(db: &PgPool, items: &[Uuid]) -> AppResult<HashMap<Uuid, Choice>> {
+    let rows: Vec<(Uuid, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT item_id, product_id, any_term FROM kroger_choices WHERE item_id = ANY($1)").bind(items).fetch_all(db).await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(item, product, term)| match (product, term) {
+            (Some(p), _) => Some((item, Choice::Product(p))),
+            (None, Some(t)) => Some((item, Choice::AnyBrand(t))),
+            (None, None) => None,
+        })
+        .collect())
+}
+
+/// A package size to compare by: "1/2 Gallon" and "1/2 gal" alike, "32 onz" and "32 oz".
+fn size_key(size: &str) -> String {
+    let s = size.to_lowercase().replace("gallon", "gal").replace("ounces", "oz").replace("ounce", "oz").replace("onz", "oz");
+    s.chars().filter(|c| c.is_alphanumeric() || *c == '/' || *c == '.').collect()
+}
+
+/// "Any brand": Kroger's top result for the search (`ids`, best first) sets the size, and
+/// the item is the cheapest product in that size among the top results that the store has
+/// today, sale prices counting; on a tie the better-ranked one. (Cheapest of all would
+/// nearly always be the smallest package: 14.5 oz broth instead of 32, 12 eggs instead of
+/// 18.) None of that size in stock: the best-ranked one in stock; all out: the top one.
+pub fn cheapest<'a>(ids: &[String], products: &'a HashMap<String, Product>) -> Option<&'a Product> {
+    let top: Vec<&Product> = ids.iter().take(ANY_BRAND_TOP).filter_map(|id| products.get(id)).collect();
+    let first = *top.first()?;
+    let size = size_key(&first.size);
+    let in_stock = |p: &&Product| p.stock.as_deref() != Some("TEMPORARILY_OUT_OF_STOCK");
+    let same_size = top.iter().copied().filter(|p| if size.is_empty() { p.product_id == first.product_id } else { size_key(&p.size) == size });
+    same_size
+        .filter(in_stock)
+        .filter_map(|p| p.promo.or(p.price).map(|cents| (cents, p)))
+        .min_by_key(|(cents, _)| *cents)
+        .map(|(_, p)| p)
+        .or_else(|| top.iter().copied().find(in_stock))
+        .or(Some(first))
+}
+
+/// What each open line means at the store: the household's pick, or by default "any brand"
+/// of the item's name (`true`: the default, nothing picked). Too short a name to search
+/// (under 3 letters) and nothing picked: left out.
+fn with_defaults(lines: &[Line], picked: &HashMap<Uuid, Choice>) -> Vec<(Uuid, Choice, bool)> {
+    let mut seen = HashSet::new();
+    let mut out: Vec<(Uuid, Choice, bool)> = lines
+        .iter()
+        .filter(|l| seen.insert(l.item_id))
+        .filter_map(|l| match picked.get(&l.item_id) {
+            Some(c) => Some((l.item_id, c.clone(), false)),
+            None => term_of(&l.name).map(|t| (l.item_id, Choice::AnyBrand(t), true)),
+        })
+        .collect();
+    // Picks first, so they get the searches when a look can't make them all.
+    out.sort_by_key(|(_, _, auto)| *auto);
+    out
+}
+
+/// The top search results for each "any brand" line (searching while `budget` lasts).
+async fn any_brand_ids(
+    k: &Kroger,
+    db: &PgPool,
+    location: &str,
+    meant: &[(Uuid, Choice, bool)],
+    budget: &mut usize,
+) -> AppResult<HashMap<Uuid, Vec<String>>> {
+    let mut out = HashMap::new();
+    for (item, choice, _) in meant {
+        let Choice::AnyBrand(term) = choice else { continue };
+        if let Some(ids) = search_ids(k, db, location, term, budget).await? {
+            out.insert(*item, ids.into_iter().take(ANY_BRAND_TOP).collect());
+        }
+    }
+    Ok(out)
 }
 
 /// One open line at the Kroger store's list: its own unbought lines and the ones from other
@@ -771,8 +852,10 @@ async fn set_store(State(app): State<App>, Json(body): Json<StoreBody>) -> AppRe
     status(State(app)).await
 }
 
-/// For each item open at the Kroger store's list: its product (the one picked, else the
-/// top search result as a guess, `chosen: false`) with aisle, price, promo and stock.
+/// For each item open at the Kroger store's list: its product with aisle, price, promo and
+/// stock. That's the one picked, or for "any brand" today's cheapest in the top result's
+/// size (`anyBrand`: the search words). Items with nothing picked are "any brand" of their
+/// name by default (`auto: true`).
 async fn items(State(app): State<App>) -> AppResult<Json<Value>> {
     let k = on(&app)?;
     let st = store_row(&app.db).await?;
@@ -781,25 +864,26 @@ async fn items(State(app): State<App>) -> AppResult<Json<Value>> {
     };
     let (_, lines) = open_lines(&app.db, list_id).await?;
     let picked = choices(&app.db, &lines.iter().map(|l| l.item_id).collect::<Vec<_>>()).await?;
+    let meant = with_defaults(&lines, &picked);
     let mut budget = SEARCHES_PER_LOOK;
-    let mut guessed: HashMap<Uuid, String> = HashMap::new();
-    for line in lines.iter().filter(|l| !picked.contains_key(&l.item_id)) {
-        let Some(term) = term_of(&line.name) else { continue };
-        if let Some(first) = search_ids(k, &app.db, &location, &term, &mut budget).await?.and_then(|ids| ids.into_iter().next()) {
-            guessed.insert(line.item_id, first);
-        }
-    }
-    let ids: Vec<String> = picked.values().chain(guessed.values()).cloned().collect();
+    let any = any_brand_ids(k, &app.db, &location, &meant, &mut budget).await?;
+    let exact = meant.iter().filter_map(|(_, c, _)| match c {
+        Choice::Product(id) => Some(id.clone()),
+        Choice::AnyBrand(_) => None,
+    });
+    let ids: Vec<String> = exact.chain(any.values().flatten().cloned()).collect();
     let products = products_for(k, &app.db, &location, &ids).await?;
     let mut out = serde_json::Map::new();
-    for line in &lines {
-        let (id, chosen) = match (picked.get(&line.item_id), guessed.get(&line.item_id)) {
-            (Some(id), _) => (id, true),
-            (None, Some(id)) => (id, false),
-            (None, None) => continue,
+    for (item, choice, auto) in &meant {
+        let seen = match choice {
+            Choice::Product(id) => products.get(id).map(|p| json!({ "product": p, "chosen": true })),
+            Choice::AnyBrand(term) => any
+                .get(item)
+                .and_then(|ids| cheapest(ids, &products))
+                .map(|p| json!({ "product": p, "chosen": true, "anyBrand": term, "auto": auto })),
         };
-        if let Some(product) = products.get(id) {
-            out.insert(line.item_id.to_string(), json!({ "product": product, "chosen": chosen }));
+        if let Some(seen) = seen {
+            out.insert(item.to_string(), seen);
         }
     }
     Ok(Json(json!({ "listId": list_id, "items": out })))
@@ -827,31 +911,56 @@ async fn search(State(app): State<App>, Query(q): Query<SearchQuery>) -> AppResu
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ChoiceBody {
-    product_id: String,
+    product_id: Option<String>,
+    /// Any brand: the search words whose cheapest result the item means, day by day.
+    any_brand: Option<String>,
 }
 
-/// Remember which product an item means. The product must have come from a search.
+/// Remember what an item means at the store: one product (which must have come from a
+/// search), or `anyBrand` with search words (the cheapest of their top results, each time).
 async fn choose(State(app): State<App>, headers: HeaderMap, Path(item): Path<Uuid>, Json(body): Json<ChoiceBody>) -> AppResult<Json<Value>> {
-    on(&app)?;
-    let product = body.product_id.trim();
+    let k = on(&app)?;
     let item_known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM items WHERE id = $1)").bind(item).fetch_one(&app.db).await?;
     if !item_known {
         return Err(AppError::NotFound("no such item"));
     }
-    let found = cached(&app.db, None, &[product.to_string()]).await?;
-    let Some((p, at)) = found.into_values().next() else {
-        return Err(AppError::NotFound("search for that product first"));
+    let (product_id, any_term, reply) = match (body.product_id.as_deref().map(str::trim), body.any_brand.as_deref()) {
+        (Some(product), None) => {
+            let found = cached(&app.db, None, &[product.to_string()]).await?;
+            let Some((p, at)) = found.into_values().next() else {
+                return Err(AppError::NotFound("search for that product first"));
+            };
+            let reply = json!({ "product": as_seen(p.clone(), Utc::now() - at), "chosen": true });
+            (Some(p.product_id), None, reply)
+        }
+        (None, Some(words)) => {
+            let term = term_of(words).ok_or(AppError::Invalid("search for 3-127 characters"))?;
+            let location = store_row(&app.db).await?.location_id.ok_or(AppError::Invalid("pick the Kroger store first"))?;
+            let mut budget = 1;
+            let ids: Vec<String> = search_ids(k, &app.db, &location, &term, &mut budget)
+                .await?
+                .ok_or(AppError::Upstream("couldn't reach Kroger"))?
+                .into_iter()
+                .take(ANY_BRAND_TOP)
+                .collect();
+            let products = products_for(k, &app.db, &location, &ids).await?;
+            let p = cheapest(&ids, &products).ok_or(AppError::NotFound("nothing found for that"))?;
+            let reply = json!({ "product": p, "chosen": true, "anyBrand": term });
+            (None, Some(term), reply)
+        }
+        _ => return Err(AppError::Invalid("send productId or anyBrand")),
     };
     sqlx::query(
-        "INSERT INTO kroger_choices (item_id, product_id, chosen_by) VALUES ($1, $2, $3)
-         ON CONFLICT (item_id) DO UPDATE SET product_id = $2, chosen_by = $3, chosen_at = now()",
+        "INSERT INTO kroger_choices (item_id, product_id, any_term, chosen_by) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (item_id) DO UPDATE SET product_id = $2, any_term = $3, chosen_by = $4, chosen_at = now()",
     )
     .bind(item)
-    .bind(&p.product_id)
+    .bind(product_id)
+    .bind(any_term)
     .bind(crate::who(&headers))
     .execute(&app.db)
     .await?;
-    Ok(Json(json!({ "product": as_seen(p, Utc::now() - at), "chosen": true })))
+    Ok(Json(reply))
 }
 
 async fn forget(State(app): State<App>, Path(item): Path<Uuid>) -> AppResult<Json<Value>> {
@@ -874,7 +983,7 @@ pub struct CartReport {
     pub sent: Vec<String>,
     /// Sent before with the same product and quantity (skipped unless `again`).
     pub already: Vec<String>,
-    /// No product picked yet, so nothing to send for them.
+    /// No product: nothing picked and nothing found searching its name.
     pub need_pick: Vec<String>,
 }
 
@@ -886,8 +995,9 @@ pub enum Stop {
 }
 
 /// Send the open lines at the Kroger store's list to the household's Kroger cart: those
-/// with a picked product, at the line's quantity. Lines already sent with the same product
-/// and quantity are skipped unless `again`. Never checks out.
+/// with a product (picked, or for "any brand", the default, the cheapest at this moment), at the line's
+/// quantity. Lines already sent with the same product and quantity are skipped unless
+/// `again`. Never checks out.
 async fn send_to_cart(app: &App, k: &Kroger, again: bool) -> AppResult<Result<CartReport, Stop>> {
     let Some(list_id) = store_row(&app.db).await?.list_id else {
         return Ok(Err(Stop::NoList));
@@ -897,7 +1007,29 @@ async fn send_to_cart(app: &App, k: &Kroger, again: bool) -> AppResult<Result<Ca
     }
     let (list, lines) = open_lines(&app.db, list_id).await?;
     let picked = choices(&app.db, &lines.iter().map(|l| l.item_id).collect::<Vec<_>>()).await?;
-    let products = cached(&app.db, None, &picked.values().cloned().collect::<Vec<_>>()).await?;
+    let meant = with_defaults(&lines, &picked);
+    let exact: Vec<String> = meant
+        .iter()
+        .filter_map(|(_, c, _)| match c {
+            Choice::Product(id) => Some(id.clone()),
+            Choice::AnyBrand(_) => None,
+        })
+        .collect();
+    let products = cached(&app.db, None, &exact).await?;
+    // "Any brand" (picked, or the default) is settled now, at today's prices (one batched
+    // refresh if they're stale).
+    let mut cheapest_now: HashMap<Uuid, String> = HashMap::new();
+    if let Some(location) = store_row(&app.db).await?.location_id {
+        let mut budget = SEARCHES_PER_LOOK;
+        let any = any_brand_ids(k, &app.db, &location, &meant, &mut budget).await?;
+        let fresh = products_for(k, &app.db, &location, &any.values().flatten().cloned().collect::<Vec<_>>()).await?;
+        for (item, ids) in &any {
+            if let Some(p) = cheapest(ids, &fresh) {
+                cheapest_now.insert(*item, p.upc.clone());
+            }
+        }
+    }
+    let meant: HashMap<Uuid, Choice> = meant.into_iter().map(|(item, c, _)| (item, c)).collect();
     let sent_before: HashMap<Uuid, (String, i32)> = sqlx::query_as::<_, (Uuid, String, i32)>(
         "SELECT entry_id, upc, quantity FROM kroger_cart_sends WHERE entry_id = ANY($1)",
     )
@@ -910,7 +1042,12 @@ async fn send_to_cart(app: &App, k: &Kroger, again: bool) -> AppResult<Result<Ca
     let mut report = CartReport { list, ..Default::default() };
     let mut going: Vec<(&Line, String)> = Vec::new();
     for line in &lines {
-        let upc = picked.get(&line.item_id).and_then(|id| products.get(id)).map(|(p, _)| p.upc.clone());
+        // Nothing found for an "any brand" line (or too short a name to search): it needs a pick.
+        let upc = match meant.get(&line.item_id) {
+            Some(Choice::Product(id)) => products.get(id).map(|(p, _)| p.upc.clone()),
+            Some(Choice::AnyBrand(_)) => cheapest_now.get(&line.item_id).cloned(),
+            None => None,
+        };
         match upc {
             None => report.need_pick.push(line.name.clone()),
             Some(upc) if !again && sent_before.get(&line.entry_id) == Some(&(upc.clone(), line.quantity)) => report.already.push(line.name.clone()),

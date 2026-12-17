@@ -9,7 +9,7 @@ import { close, open } from "./sheet";
 import { save, state } from "./state";
 import { alsoHere } from "./stores";
 import type { Entry, KLocation, KProduct } from "./types";
-import { aisleLabel, estimate, money, needsPick, priceLabel, stockLabel } from "./walk";
+import { aisleLabel, brandLabel, estimate, money, needsPick, priceLabel, stockLabel } from "./walk";
 
 let redraw: () => void = () => {};
 
@@ -75,11 +75,11 @@ export async function refreshKroger(force = false): Promise<void> {
   }
 }
 
-/** Small print for a line at the Kroger list: "Aisle 12 · $2.99 sale". Price and stock only for a picked product. */
+/** Small print for a line at the Kroger list: "Aisle 12 · Any brand · $2.99 sale". Price and stock only for a picked product. */
 export function krogerNotes(entry: Entry): string[] {
   if (!isKrogerList(state.list) || !entry.itemId) return [];
   const info = state.kroger.items[entry.itemId];
-  return [aisleLabel(info), info?.chosen ? priceLabel(info.product) : "", info?.chosen ? stockLabel(info.product) : ""].filter(Boolean);
+  return [aisleLabel(info), brandLabel(info), info?.chosen ? priceLabel(info.product) : "", info?.chosen ? stockLabel(info.product) : ""].filter(Boolean);
 }
 
 /** The line at the top of the Kroger list: about what it costs, how many need a product, and Send to cart. */
@@ -90,13 +90,13 @@ export function cartLead(): HTMLElement | null {
   const { cents } = estimate(lines, state.kroger.items);
   const pick = needsPick(lines, state.kroger.items).length;
   const words = [cents ? `About ${money(cents)}` : "", pick ? `${pick} to pick` : ""].filter(Boolean).join(" · ");
-  const action = state.kroger.status?.connected
-    ? button("link", () => void sendToCart(), "Send to cart")
-    : pick
-      ? button("link", pickAll, "Pick")
-      : undefined;
-  if (!words && !action) return null;
-  return el("p", { className: "lead" }, words, ...(action ? [action] : []));
+  // Pick stays next to Send to cart while lines still need a product (the owner asked, 2026-12-16).
+  const actions = [
+    ...(pick ? [button("link", pickAll, "Pick")] : []),
+    ...(state.kroger.status?.connected ? [button("link", () => void sendToCart(), "Send to cart")] : []),
+  ];
+  if (!words && !actions.length) return null;
+  return el("p", { className: "lead" }, words, ...(actions.length ? [el("span", { className: "actions" }, ...actions)] : []));
 }
 
 /** Pick a product for each open line that has none yet, one after another. */
@@ -147,24 +147,32 @@ export function openPicker(items: Pickable[], at = 0, back: () => void = close):
   const said = el("p", { className: "count late" }, "Looking");
   const words = el("input", { type: "search", value: item.name, maxLength: 60, enterKeyHint: "search", autocapitalize: "none", ariaLabel: "Search Kroger" });
   const form = el("form", { className: "newaisle" }, words, el("button", { className: "link" }, "Search"));
-  const choose = async (p: KProduct): Promise<void> => {
+  // The words the results on show came from: "Any brand" means the cheapest of those.
+  let shown = item.name;
+  const choose = async (choice: { productId: string } | { anyBrand: string }): Promise<void> => {
     try {
-      state.kroger.items[item.itemId] = await api.krogerChoose(item.itemId, p.productId);
+      state.kroger.items[item.itemId] = await api.krogerChoose(item.itemId, choice);
       save();
       redraw();
       next();
-    } catch {
-      notify("Couldn't save that. Try again.");
+    } catch (e) {
+      notify(e instanceof HttpError && e.status === 404 && "anyBrand" in choice ? "Nothing found for that. Try other words." : "Couldn't save that. Try again.");
     }
   };
+  const anyBrand = el("div", { className: "anybrand" });
   const look = async (q: string): Promise<void> => {
     said.textContent = "Looking";
     said.className = "count late";
     results.replaceChildren();
     try {
       const { products } = await api.krogerSearch(q);
+      shown = q;
       said.textContent = products.length ? "" : "Nothing found. Try other words.";
-      results.replaceChildren(...products.map((p) => productRow(p, !!current?.chosen && current.product.productId === p.productId, () => void choose(p))));
+      const exact = !!current?.chosen && !current.anyBrand;
+      results.replaceChildren(...products.map((p) => productRow(p, exact && current!.product.productId === p.productId, () => void choose({ productId: p.productId }))));
+      const already = !!current?.anyBrand && current.anyBrand === q.trim().toLowerCase().replace(/\s+/g, " ");
+      const any = Object.assign(button("wide", () => void choose({ anyBrand: shown }), "Any brand"), { ariaPressed: String(already) });
+      anyBrand.replaceChildren(...(products.length ? [any, el("small", {}, "Each time, the cheapest brand in the top result's size")] : []));
     } catch (e) {
       said.textContent = e instanceof HttpError && e.status === 422 ? "Type at least 3 letters." : "Couldn't reach Kroger. Try again.";
     }
@@ -192,8 +200,9 @@ export function openPicker(items: Pickable[], at = 0, back: () => void = close):
     ...(items.length > 1 ? [el("p", { className: "count" }, `${at + 1} of ${items.length}`)] : []),
     form,
     said,
+    anyBrand,
     results,
-    ...(current?.chosen ? [button("wide", () => void forget(), "Forget this pick")] : []),
+    ...(current?.chosen && !current.auto ? [button("wide", () => void forget(), "Back to the default: any brand")] : []),
     items.length > 1 ? button("link back", next, "Skip") : button("link back", back, "Back"),
   );
   void look(item.name);
@@ -203,7 +212,7 @@ export function openPicker(items: Pickable[], at = 0, back: () => void = close):
 export function productField(entry: Entry, back: () => void): HTMLElement | null {
   if (!krogerList() || !entry.itemId || entry.id.startsWith("tmp")) return null;
   const info = state.kroger.items[entry.itemId];
-  const label = info?.chosen ? info.product.description : "Pick one";
+  const label = info?.anyBrand ? `Any brand: ${info.product.description}` : info?.chosen ? info.product.description : "Pick one";
   const pick = (): void => openPicker([{ itemId: entry.itemId!, name: entry.name }], 0, back);
   return el("div", { className: "field" }, el("span", {}, `At ${storeName()}`), button("link", pick, label, `At ${storeName()}: ${label}. Change`));
 }

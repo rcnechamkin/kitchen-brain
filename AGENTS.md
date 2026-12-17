@@ -220,9 +220,12 @@ consumption, scans barcodes or types quantities.
   shows it, else every other Kroger route is 404 and the app shows nothing. Never print, log or
   commit the keys. One household store (`kroger_store`: Locations API id + the list that shops
   there, "Fred Meyer" to start). On that list the household's aisle headings stay (hand moves
-  win) but go in Kroger's aisle order; lines show "Aisle 12" ("Likely aisle 12" for a guess from
-  the top search result), and a picked product's price or sale price. A product is picked per
-  item (`kroger_choices`) and only picks go to the cart. Send to cart (app, or voice "send the
+  win) but go in Kroger's aisle order; lines show "Aisle 12" and the product's price or sale
+  price. Each item means one product picked (`kroger_choices`), or "Any brand" of some search
+  words, and with nothing picked, by default "Any brand" of its name (owner, 2026-12-16): the top
+  result sets the size, the cheapest in stock of that size among the top 10 wins, settled again
+  each look and at send time. The list's top line shows Pick next to Send to cart while lines
+  still need a product (names under 3 letters, or nothing found). Send to cart (app, or voice "send the
   Fred Meyer list to my cart", POST /api/v1/voice/kroger-cart) only adds to the household's
   Kroger cart (PUT /v1/cart/add): it never checks out, never ticks anything, and skips lines
   already sent with the same product and quantity. Kroger answers are cached in Postgres
@@ -233,6 +236,8 @@ consumption, scans barcodes or types quantities.
   `ng-rehearsal`, `ng-core`).
 
 ## Phone app design
+- "Who added / ticked it" shows people only: Kern (voice and the assistant) is a program, so its
+  name is never shown (`other()` in `web/src/state.ts`; owner, 2026-12-16). It's still stored.
 - Places in the bottom bar: List, Pantry, Tonight, and Kern (only when
   `KERN_ORIGIN` is set). Stores are text tabs inside
   List (Fred Meyer, Costco, Target, Natural Grocers to start; each phone can

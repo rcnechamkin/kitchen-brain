@@ -4,10 +4,17 @@ Fred Meyer is a Kroger banner, so Kroger's public API (developer.kroger.com, v1)
 Kitchen Brain four things for the list that shops there:
 
 1. **Aisles.** Each open line shows where it is in the household's store ("Aisle 12"),
-   and the list is in that store's walking order. A guess from the top search result
-   reads "Likely aisle 12".
+   and the list is in that store's walking order.
 2. **Products.** Pick once which Kroger product a list item means (for example, "Oat
    Milk" means Silk Oat Milk 64 oz). Kitchen Brain remembers the pick for that item.
+   **By default (nothing picked), an item is "any brand" of its name**: Kroger's top
+   search result sets the package size, and the item is the cheapest product in that size
+   among the top 10 results that the store has that day, sale prices counting. (Plain
+   cheapest would nearly always be the smallest package.) The line reads "Aisle 12 · Any
+   brand". To change it, pick one product, or search other words ("2% milk half gallon")
+   and tap **Any brand** for those. "Back to the default" undoes either. (Since
+   2026-12-16; before that, unpicked items were "Likely" guesses that never went to the
+   cart.)
 3. **Prices.** A picked product shows its price, or "$2.99 sale" when it's on sale. It
    also shows "Out at the store" when the store has none. The top of the list estimates
    the total for the picked lines.
@@ -128,7 +135,12 @@ connected yet". Connect again the same way.
   - A provisional guess (the top search result) is used for ordering, and is labelled
     "Likely".
 - **Picks.** A pick is per item, whichever store's list it's on.
-  - The cart only takes picks, never guesses.
+  - "Any brand" (picked, or the default) is settled again at send time: that moment's
+    cheapest in-stock product in the top result's size (one batched price refresh if
+    prices are a day old). A line whose name is too short to search (under 3 letters), or
+    whose search turns up nothing, needs a pick and isn't sent.
+  - A pick is either `product_id` or `any_term` in `kroger_choices`
+    (`migrations/0014_kroger_any_brand.sql`).
   - A line already sent with the same product and quantity isn't sent again (the app
     offers "Send again").
   - Sending never ticks anything off. The cart isn't the trip.
@@ -136,5 +148,7 @@ connected yet". Connect again the same way.
 ## Rollback
 
 The integration is off without `secrets/kroger.env`. To turn it off, delete the file
-(`rm secrets/kroger.env`) and restart the api. The tables can stay. The image before this
+(`rm secrets/kroger.env`) and restart the api. The tables can stay. To go back to an
+image from before "any brand" (`kitchen-brain-api:pre-anybrand`), first run
+`DELETE FROM kroger_choices WHERE any_term IS NOT NULL`. The image before this
 change is tagged in the deploy notes, and `migrations/0013_kroger.sql` only adds tables.

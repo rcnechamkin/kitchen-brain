@@ -81,6 +81,9 @@ export function priceLabel(p?: KProduct | null): string {
   return p?.price ? money(p.price) : "";
 }
 
+/** "Any brand" on a line whose pick is the cheapest of a search, rather than one product. */
+export const brandLabel = (i?: KInfo | null): string => (i?.chosen && i.anyBrand ? "Any brand" : "");
+
 /** Only worth saying when the store has none. */
 export const stockLabel = (p?: KProduct | null): string => (p?.stock === "TEMPORARILY_OUT_OF_STOCK" ? "Out at the store" : "");
 

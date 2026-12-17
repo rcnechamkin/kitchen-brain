@@ -287,3 +287,11 @@ h3 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em; overf
 .choices .choice .text small { white-space: normal; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Kroger: Pick and Send to cart side by side; the picker's "Any brand" with its one line. */
+.lead .actions { display: flex; gap: 16px; }
+.anybrand:empty { display: none; }
+.anybrand { margin: 4px 0 8px; }
+.anybrand .wide { margin-top: 4px; }
+.anybrand .wide[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.anybrand small { display: block; margin-top: 4px; color: var(--soft); font-size: 13px; }

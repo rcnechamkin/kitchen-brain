@@ -267,10 +267,14 @@ export interface KProduct {
   aisle?: KSpot | null;
 }
 
-/** The product an item means at the Kroger store: picked, or the top search result as a guess. */
+/** The product an item means at the Kroger store. With `anyBrand` (the search words) it is
+ *  "any brand": today's cheapest in the top result's size. `auto`: nothing was picked, so
+ *  it's the default, any brand of the item's name. (`chosen: false`, a guess, is no longer sent.) */
 export interface KInfo {
   product: KProduct;
   chosen: boolean;
+  anyBrand?: string;
+  auto?: boolean;
 }
 
 export interface KLocation {

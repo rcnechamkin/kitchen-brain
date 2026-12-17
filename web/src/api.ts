@@ -71,7 +71,8 @@ export const api = {
   kroger: () => call<KrogerStatus>("GET", "/kroger"),
   krogerItems: () => call<{ listId: string | null; items: Record<string, KInfo> }>("GET", "/kroger/items"),
   krogerSearch: (q: string) => call<{ products: KProduct[] }>("GET", `/kroger/search?q=${encodeURIComponent(q)}`),
-  krogerChoose: (itemId: string, productId: string) => call<KInfo>("PUT", `/kroger/choices/${itemId}`, { productId }),
+  /** One product, or `anyBrand`: the cheapest of what these search words turn up, each time. */
+  krogerChoose: (itemId: string, choice: { productId: string } | { anyBrand: string }) => call<KInfo>("PUT", `/kroger/choices/${itemId}`, choice),
   krogerForget: (itemId: string) => call<unknown>("DELETE", `/kroger/choices/${itemId}`),
   krogerLocations: (zip: string) => call<{ locations: KLocation[] }>("GET", `/kroger/locations?zip=${encodeURIComponent(zip)}`),
   setKrogerStore: (change: { locationId?: string; listId?: string }) => call<KrogerStatus>("PUT", "/kroger/store", change),

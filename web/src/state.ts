@@ -96,7 +96,11 @@ export const today = (): string => {
 };
 
 /** Someone else's name, if a row was added or ticked by them. */
-export const other = (who?: string): string => (state.settings.showWho && who && who !== state.me ? who : "");
+/** Programs that change lists for the household (voice through Kern): not a person, so not
+ *  shown as "who" (the owner, 2026-12-16). */
+const PROGRAMS = ["kern"];
+export const other = (who?: string): string =>
+  state.settings.showWho && who && who !== state.me && !PROGRAMS.includes(who.trim().toLowerCase()) ? who : "";
 
 /** Store tabs this phone shows: all but the hidden ones, unless something is still on them. */
 export const shownLists = (): ListSummary[] =>
