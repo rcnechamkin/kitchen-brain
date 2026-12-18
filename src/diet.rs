@@ -39,24 +39,58 @@ pub struct Diet {
 
 /// An allergen key and the words that mean it in an ingredient list or a name.
 const ALLERGENS: [(&str, &[&str], &[&str]); 14] = [
-    ("milk", &["milk", "dairy", "lactose"], &["milk", "buttermilk", "whey", "casein", "caseinate", "lactose", "butter", "cream", "cheese", "yogurt", "yoghurt", "ghee"]),
+    (
+        "milk",
+        &["milk", "dairy", "lactose"],
+        &["milk", "buttermilk", "whey", "casein", "caseinate", "lactose", "butter", "cream", "cheese", "yogurt", "yoghurt", "ghee"],
+    ),
     ("eggs", &["egg", "eggs"], &["egg", "eggs", "albumin", "mayonnaise"]),
     ("peanuts", &["peanut", "peanuts"], &["peanut", "peanuts", "groundnut"]),
     (
         "nuts",
         &["nut", "nuts", "tree nut", "tree nuts"],
-        &["almond", "almonds", "walnut", "walnuts", "cashew", "cashews", "pecan", "pecans", "hazelnut", "hazelnuts", "pistachio", "pistachios", "macadamia", "brazil nut", "tree nut", "tree nuts", "nuts"],
+        &[
+            "almond",
+            "almonds",
+            "walnut",
+            "walnuts",
+            "cashew",
+            "cashews",
+            "pecan",
+            "pecans",
+            "hazelnut",
+            "hazelnuts",
+            "pistachio",
+            "pistachios",
+            "macadamia",
+            "brazil nut",
+            "tree nut",
+            "tree nuts",
+            "nuts",
+        ],
     ),
     ("soybeans", &["soy", "soya", "soybean", "soybeans"], &["soy", "soya", "soybean", "soybeans", "edamame", "tofu", "tempeh", "miso"]),
     ("gluten", &["gluten", "wheat"], &["wheat", "gluten", "barley", "rye", "spelt", "malt", "semolina", "farina", "flour"]),
     ("fish", &["fish"], &["fish", "anchovy", "anchovies", "salmon", "tuna", "cod", "tilapia", "sardine", "sardines"]),
-    ("crustaceans", &["crustacean", "crustaceans", "shellfish", "shrimp", "crab", "lobster"], &["shrimp", "prawn", "prawns", "crab", "lobster", "crawfish", "crayfish", "krill"]),
-    ("molluscs", &["mollusc", "molluscs", "mollusk", "mollusks", "shellfish"], &["clam", "clams", "oyster", "oysters", "mussel", "mussels", "squid", "scallop", "scallops", "snail"]),
+    (
+        "crustaceans",
+        &["crustacean", "crustaceans", "shellfish", "shrimp", "crab", "lobster"],
+        &["shrimp", "prawn", "prawns", "crab", "lobster", "crawfish", "crayfish", "krill"],
+    ),
+    (
+        "molluscs",
+        &["mollusc", "molluscs", "mollusk", "mollusks", "shellfish"],
+        &["clam", "clams", "oyster", "oysters", "mussel", "mussels", "squid", "scallop", "scallops", "snail"],
+    ),
     ("sesame-seeds", &["sesame"], &["sesame", "tahini"]),
     ("mustard", &["mustard"], &["mustard"]),
     ("celery", &["celery"], &["celery", "celeriac"]),
     ("lupin", &["lupin", "lupine"], &["lupin", "lupine"]),
-    ("sulphur-dioxide-and-sulphites", &["sulfite", "sulfites", "sulphite", "sulphites"], &["sulfite", "sulfites", "sulphite", "sulphites", "sulphur dioxide", "sulfur dioxide"]),
+    (
+        "sulphur-dioxide-and-sulphites",
+        &["sulfite", "sulfites", "sulphite", "sulphites"],
+        &["sulfite", "sulfites", "sulphite", "sulphites", "sulphur dioxide", "sulfur dioxide"],
+    ),
 ];
 
 /// Lower-case, single-spaced, control characters out: how terms are stored.
@@ -85,8 +119,7 @@ fn has_word(text: &str, word: &str) -> bool {
         let rest = &text[end..];
         let tail = rest.strip_prefix("es").or_else(|| rest.strip_prefix('s')).unwrap_or(rest);
         let after_ok = rest.chars().next().is_none_or(|c| !c.is_alphanumeric()) || tail.chars().next().is_none_or(|c| !c.is_alphanumeric());
-        let plant_milk = word == "milk"
-            && text[..start].trim_end().rsplit(|c: char| !c.is_alphanumeric()).next().is_some_and(|prev| PLANT.contains(&prev));
+        let plant_milk = word == "milk" && text[..start].trim_end().rsplit(|c: char| !c.is_alphanumeric()).next().is_some_and(|prev| PLANT.contains(&prev));
         if before_ok && after_ok && !plant_milk {
             return true;
         }

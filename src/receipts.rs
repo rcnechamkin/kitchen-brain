@@ -185,8 +185,22 @@ fn time_in(tok: &str, next: Option<&str>) -> Option<NaiveTime> {
 /// The receipt id after a marker such as "TC#", "Order #" or "Receipt No".
 fn id_after(line: &str) -> Option<String> {
     const MARKERS: [&str; 16] = [
-        "tc#", "tc:", "trans#", "trans #", "trans:", "transaction#", "transaction #", "transaction:", "receipt#", "receipt #", "receipt no", "receipt:",
-        "order#", "order #", "order number", "ref #",
+        "tc#",
+        "tc:",
+        "trans#",
+        "trans #",
+        "trans:",
+        "transaction#",
+        "transaction #",
+        "transaction:",
+        "receipt#",
+        "receipt #",
+        "receipt no",
+        "receipt:",
+        "order#",
+        "order #",
+        "order number",
+        "ref #",
     ];
     let lower = line.to_lowercase();
     for m in MARKERS {
@@ -235,9 +249,36 @@ fn costco_id(line: &str) -> Option<String> {
 
 /// Words that begin a line that is not an item (tender, tax, savings...).
 const NOISE_START: [&str; 30] = [
-    "subtotal", "sub total", "total", "tax", "balance", "change", "cash", "visa", "mastercard", "amex", "discover", "debit", "credit", "tender", "amount",
-    "savings", "you saved", "coupon", "member", "payment", "approval", "items sold", "rewards", "fuel", "discount", "tip", "gift card", "mfr coupon",
-    "store coupon", "circle",
+    "subtotal",
+    "sub total",
+    "total",
+    "tax",
+    "balance",
+    "change",
+    "cash",
+    "visa",
+    "mastercard",
+    "amex",
+    "discover",
+    "debit",
+    "credit",
+    "tender",
+    "amount",
+    "savings",
+    "you saved",
+    "coupon",
+    "member",
+    "payment",
+    "approval",
+    "items sold",
+    "rewards",
+    "fuel",
+    "discount",
+    "tip",
+    "gift card",
+    "mfr coupon",
+    "store coupon",
+    "circle",
 ];
 /// Phrases that make a line a fee wherever they appear.
 const NOISE_ANYWHERE: [&str; 4] = ["bag fee", "bag charge", "bottle deposit", "crv"];
@@ -262,9 +303,8 @@ fn noisy(name: &str) -> bool {
     NOISE_START.iter().any(|n| has_run(&w, n, true)) || NOISE_ANYWHERE.iter().any(|n| has_run(&w, n, false))
 }
 
-const UNITS: [&str; 22] = [
-    "oz", "lb", "lbs", "gal", "ct", "pk", "pack", "l", "ml", "fl", "g", "kg", "qt", "pt", "dz", "doz", "ea", "each", "sht", "sheet", "roll", "rolls",
-];
+const UNITS: [&str; 22] =
+    ["oz", "lb", "lbs", "gal", "ct", "pk", "pack", "l", "ml", "fl", "g", "kg", "qt", "pt", "dz", "doz", "ea", "each", "sht", "sheet", "roll", "rolls"];
 
 /// "64OZ", "12CT", "1.5L" in one token; or a number token followed by a unit token.
 fn take_size(tokens: &mut Vec<String>) -> String {
@@ -407,7 +447,9 @@ pub fn parse_text(text: &str) -> Parsed {
             }
             Some(Modifier::Weight { size, price }) => {
                 match (name_only.take(), price) {
-                    (Some(name), Some(p)) => out.lines.push(Line { raw: format!("{name} {size}"), name, quantity: 1, size, price_cents: Some(p), code: None, kroger_upc: false }),
+                    (Some(name), Some(p)) => {
+                        out.lines.push(Line { raw: format!("{name} {size}"), name, quantity: 1, size, price_cents: Some(p), code: None, kroger_upc: false })
+                    }
                     _ => {
                         if let Some(last) = out.lines.last_mut() {
                             last.size = size;
@@ -510,7 +552,9 @@ pub fn parse_kroger(v: &Value) -> Vec<Parsed> {
             let mut p = Parsed {
                 retailer: Some("fred_meyer".into()),
                 id: field(r, &["receiptId", "transactionId", "receiptNumber", "id"]).and_then(text_of),
-                when: field(r, &["transactionTime", "transactionDate", "purchaseDate", "purchasedAt", "date"]).and_then(text_of).and_then(|s| when_from_str(&s)),
+                when: field(r, &["transactionTime", "transactionDate", "purchaseDate", "purchasedAt", "date"])
+                    .and_then(text_of)
+                    .and_then(|s| when_from_str(&s)),
                 total_cents: field(r, &["total", "totalPaid", "orderTotal"]).and_then(cents_from),
                 ..Parsed::default()
             };
@@ -520,7 +564,12 @@ pub fn parse_kroger(v: &Value) -> Vec<Parsed> {
             let items = field(r, &["items", "lineItems", "products"]).and_then(Value::as_array).cloned().unwrap_or_default();
             for it in &items {
                 let desc = field(it, &["description", "name", "productName"]).and_then(text_of).unwrap_or_default();
-                let quantity = field(it, &["quantity", "qty"]).and_then(Value::as_f64).filter(|q| q.fract() == 0.0).map(|q| q as i64).filter(|q| (1..=99).contains(q)).unwrap_or(1) as i32;
+                let quantity = field(it, &["quantity", "qty"])
+                    .and_then(Value::as_f64)
+                    .filter(|q| q.fract() == 0.0)
+                    .map(|q| q as i64)
+                    .filter(|q| (1..=99).contains(q))
+                    .unwrap_or(1) as i32;
                 let price = field(it, &["paidPrice", "extendedPrice", "totalPrice", "total", "amount", "price"]).and_then(cents_from);
                 if desc.is_empty() || price.is_none() || price.is_some_and(|p| p < 0) || noisy(&desc) || name_key(&desc).is_empty() {
                     p.skipped += 1;
@@ -571,11 +620,8 @@ pub fn code_of(retailer: &str, line: &Line) -> Option<(products::Source, String,
 pub fn suggest(key: &str, items: &[(Uuid, String, String)]) -> Vec<Uuid> {
     let line_words: Vec<&str> = key.split(' ').collect();
     let has = |w: &str| names::variants(w).iter().any(|v| line_words.contains(&v.as_str()));
-    let mut found: Vec<(usize, &str, Uuid)> = items
-        .iter()
-        .filter(|(_, _, k)| !k.is_empty() && k.split(' ').all(has))
-        .map(|(id, name, k)| (k.split(' ').count(), name.as_str(), *id))
-        .collect();
+    let mut found: Vec<(usize, &str, Uuid)> =
+        items.iter().filter(|(_, _, k)| !k.is_empty() && k.split(' ').all(has)).map(|(id, name, k)| (k.split(' ').count(), name.as_str(), *id)).collect();
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
     found.into_iter().take(5).map(|f| f.2).collect()
 }
@@ -743,19 +789,14 @@ async fn ingest_one(db: &PgPool, retailer: &str, format: &str, when: When, p: Pa
     let mut tx = db.begin().await?;
     let (at, day): (DateTime<Utc>, String) = match &when {
         When::Utc(t) => (*t, t.format("%Y-%m-%d").to_string()),
-        When::Local(n) => (
-            sqlx::query_scalar("SELECT ($1::timestamp AT TIME ZONE 'America/Los_Angeles')").bind(*n).fetch_one(&mut *tx).await?,
-            n.date().to_string(),
-        ),
+        When::Local(n) => {
+            (sqlx::query_scalar("SELECT ($1::timestamp AT TIME ZONE 'America/Los_Angeles')").bind(*n).fetch_one(&mut *tx).await?, n.date().to_string())
+        }
     };
     if at > Utc::now() + Duration::days(1) {
         return Err(AppError::Invalid("that receipt is dated in the future"));
     }
-    let prepared: Vec<Prepared> = p
-        .lines
-        .iter()
-        .map(|l| Prepared { key: name_key(&l.name), code: code_of(retailer, l), line: l.clone() })
-        .collect();
+    let prepared: Vec<Prepared> = p.lines.iter().map(|l| Prepared { key: name_key(&l.name), code: code_of(retailer, l), line: l.clone() }).collect();
     let canonical = format!(
         "{retailer}|{day}|{}",
         prepared
@@ -799,11 +840,8 @@ async fn ingest_one(db: &PgPool, retailer: &str, format: &str, when: When, p: Pa
     .await?;
     let Some(id) = id else {
         // A twin got in first (two posts at once): this one is the duplicate. Nothing is written.
-        let known: Uuid = sqlx::query_scalar("SELECT id FROM receipts WHERE retailer = $1 AND receipt_key = $2")
-            .bind(retailer)
-            .bind(&key)
-            .fetch_one(&mut *tx)
-            .await?;
+        let known: Uuid =
+            sqlx::query_scalar("SELECT id FROM receipts WHERE retailer = $1 AND receipt_key = $2").bind(retailer).bind(&key).fetch_one(&mut *tx).await?;
         return report(&mut tx, known, true, 0).await;
     };
 
@@ -1007,11 +1045,9 @@ pub async fn answer(db: &PgPool, line_id: Uuid, answer: Answer, remember: bool, 
     settle(&mut tx, &line, item, "person", who).await?;
     let mut also = 0;
     if remember {
-        for (kind, key) in [
-            ("gtin", line.gtin14.clone()),
-            ("code", line.code_key()),
-            ("name", (!line.key.is_empty()).then(|| format!("{}:{}", line.retailer, line.key))),
-        ] {
+        for (kind, key) in
+            [("gtin", line.gtin14.clone()), ("code", line.code_key()), ("name", (!line.key.is_empty()).then(|| format!("{}:{}", line.retailer, line.key)))]
+        {
             let Some(key) = key else { continue };
             sqlx::query(
                 "INSERT INTO receipt_aliases (kind, key, item_id, confirmed_by) VALUES ($1, $2, $3, $4)
@@ -1102,7 +1138,13 @@ async fn post_receipt(State(app): State<App>, headers: HeaderMap, Json(body): Js
     Ok(Json(
         ingest(
             &app.db,
-            Ingest { retailer: body.retailer.as_deref(), text: body.text.as_deref(), json: body.json.as_ref(), purchased_at: body.purchased_at.as_deref(), who: &who },
+            Ingest {
+                retailer: body.retailer.as_deref(),
+                text: body.text.as_deref(),
+                json: body.json.as_ref(),
+                purchased_at: body.purchased_at.as_deref(),
+                who: &who,
+            },
         )
         .await?,
     ))

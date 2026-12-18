@@ -561,8 +561,11 @@ async fn confirm_id(State(app): State<App>, Path(code): Path<String>, Json(body)
         .await?
         .rows_affected()
         > 0;
-    let known: Option<Option<String>> =
-        sqlx::query_scalar("SELECT gtin14 FROM product_ids WHERE source = $1 AND raw_id = $2 FOR UPDATE").bind(source.as_str()).bind(raw).fetch_optional(&mut *tx).await?;
+    let known: Option<Option<String>> = sqlx::query_scalar("SELECT gtin14 FROM product_ids WHERE source = $1 AND raw_id = $2 FOR UPDATE")
+        .bind(source.as_str())
+        .bind(raw)
+        .fetch_optional(&mut *tx)
+        .await?;
     match known.flatten() {
         Some(g) if g != gtin => return Err(AppError::Conflict("that id is already matched to another product")),
         Some(_) => {}

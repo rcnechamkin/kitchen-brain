@@ -102,7 +102,8 @@ pub fn rank(original: Option<&Product>, term: &str, brand: &Brand, household: &[
         }
         None => reconcile::words(term).into_iter().collect(),
     };
-    let reference_size = original.map(|o| o.size.as_str()).or_else(|| cands.iter().min_by_key(|c| c.rank).map(|c| c.product.size.as_str())).and_then(reconcile::parse_size);
+    let reference_size =
+        original.map(|o| o.size.as_str()).or_else(|| cands.iter().min_by_key(|c| c.rank).map(|c| c.product.size.as_str())).and_then(reconcile::parse_size);
 
     let mut left_out = Vec::new();
     let mut keep: Vec<((u8, u8, u8, u8, i64, usize, String), Suggestion)> = Vec::new();
@@ -185,7 +186,8 @@ struct Q {
 /// Kroger like the picker does (cached, at most one search and one batched price call).
 async fn substitutes(State(app): State<App>, Path(item): Path<Uuid>, Query(q): Query<Q>) -> AppResult<Json<Value>> {
     let k = app.kroger.as_deref().ok_or(AppError::NotFound("kroger is not set up"))?;
-    let name: String = sqlx::query_scalar("SELECT name FROM items WHERE id = $1").bind(item).fetch_optional(&app.db).await?.ok_or(AppError::NotFound("no such item"))?;
+    let name: String =
+        sqlx::query_scalar("SELECT name FROM items WHERE id = $1").bind(item).fetch_optional(&app.db).await?.ok_or(AppError::NotFound("no such item"))?;
     let location: String = sqlx::query_scalar::<_, Option<String>>("SELECT location_id FROM kroger_store")
         .fetch_optional(&app.db)
         .await?
@@ -255,7 +257,15 @@ mod tests {
     use super::*;
 
     fn prod(id: &str, brand: &str, desc: &str, size: &str, cents: i64) -> Product {
-        Product { product_id: id.into(), upc: id.into(), brand: brand.into(), description: desc.into(), size: size.into(), price: Some(cents), ..Product::default() }
+        Product {
+            product_id: id.into(),
+            upc: id.into(),
+            brand: brand.into(),
+            description: desc.into(),
+            size: size.into(),
+            price: Some(cents),
+            ..Product::default()
+        }
     }
 
     fn cand<'a>(p: &'a Product, rank: usize, known: Known) -> Cand<'a> {
@@ -277,7 +287,12 @@ mod tests {
         let same_size_other = prod("b", "Oatly", "Oatly Oat Milk", "64 fl oz", 599);
         let same_size_cheap = prod("c", "Kroger", "Kroger Oat Milk", "1.89 L", 349);
         let close = prod("d", "Silk", "Silk Oat Milk", "52 fl oz", 399);
-        let c = [cand(&same_brand_far, 0, Known::default()), cand(&same_size_other, 1, Known::default()), cand(&same_size_cheap, 2, Known::default()), cand(&close, 3, Known::default())];
+        let c = [
+            cand(&same_brand_far, 0, Known::default()),
+            cand(&same_size_other, 1, Known::default()),
+            cand(&same_size_cheap, 2, Known::default()),
+            cand(&close, 3, Known::default()),
+        ];
         let out = rank(Some(&orig), "oat milk", &Brand::Of("Silk".into()), &[], &c, &none(), 5);
         // Same size first: the cheaper Kroger one and the dearer Oatly one both before any other
         // size; brand matters before price, and neither is Silk, so price decides between them.
@@ -332,7 +347,13 @@ mod tests {
         let small = prod("s", "Kroger", "Kroger Chicken Broth", "14.5 oz", 99);
         let bulk = prod("u", "Kroger", "Kroger Chicken Broth", "12 ct", 999);
         let ok = prod("k", "Kroger", "Kroger Chicken Broth", "32 oz", 229);
-        let c = [cand(&orig, 0, Known::default()), cand(&out_of_stock, 1, Known::default()), cand(&small, 2, Known::default()), cand(&bulk, 3, Known::default()), cand(&ok, 4, Known::default())];
+        let c = [
+            cand(&orig, 0, Known::default()),
+            cand(&out_of_stock, 1, Known::default()),
+            cand(&small, 2, Known::default()),
+            cand(&bulk, 3, Known::default()),
+            cand(&ok, 4, Known::default()),
+        ];
         let out = rank(Some(&orig), "chicken broth", &Brand::Of("Swanson".into()), &[], &c, &none(), 5);
         assert_eq!(ids(&out), vec!["k"]);
         let why: Vec<(&str, &str)> = out.left_out.iter().map(|l| (l.product_id.as_str(), l.why.as_str())).collect();

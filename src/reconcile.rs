@@ -288,9 +288,7 @@ pub fn reconcile(kind: Kind, claims: &[Claim]) -> Field {
         })
         .collect();
     // Best first, by the fixed rule.
-    scored.sort_by(|(pa, a), (pb, b)| {
-        pb.cmp(pa).then(prior_pm(&b.source).cmp(&prior_pm(&a.source))).then(a.source.cmp(&b.source)).then(a.value.cmp(&b.value))
-    });
+    scored.sort_by(|(pa, a), (pb, b)| pb.cmp(pa).then(prior_pm(&b.source).cmp(&prior_pm(&a.source))).then(a.source.cmp(&b.source)).then(a.value.cmp(&b.value)));
     let candidates: Vec<Candidate> = scored.into_iter().map(|(_, c)| c).collect();
     let conflict = candidates.iter().skip(1).any(|c| !agree(kind, &candidates[0].value, &c.value));
     Field { display: candidates.first().cloned(), candidates, conflict }

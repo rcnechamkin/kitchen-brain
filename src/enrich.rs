@@ -162,7 +162,8 @@ pub fn parse_off(body: &str) -> Result<Reply, Unreadable> {
     let p = v.get("product").filter(|p| p.is_object()).ok_or(Unreadable)?;
     let source_id = text(&v, "code").or_else(|| text(p, "code")).ok_or(Unreadable)?;
     let english = p.get("lang").and_then(Value::as_str).is_none_or(|l| l == "en");
-    let ingredients = text(p, "ingredients_text_en").or_else(|| if english { text(p, "ingredients_text") } else { None }).map(|s| s.chars().take(4000).collect());
+    let ingredients =
+        text(p, "ingredients_text_en").or_else(|| if english { text(p, "ingredients_text") } else { None }).map(|s| s.chars().take(4000).collect());
     let nutriments = p.get("nutriments").cloned().unwrap_or(Value::Null);
     let mut n = BTreeMap::new();
     for (key, name) in [
@@ -204,9 +205,8 @@ pub fn parse_off(body: &str) -> Result<Reply, Unreadable> {
 pub fn parse_fdc(body: &str, gtin14: &str) -> Result<Reply, Unreadable> {
     let v: Value = serde_json::from_str(body).map_err(|_| Unreadable)?;
     let foods = v.get("foods").and_then(Value::as_array).ok_or(Unreadable)?;
-    let Some(f) = foods.iter().find(|f| {
-        f.get("gtinUpc").and_then(Value::as_str).and_then(|g| products::gtin14(g.trim()).ok()).is_some_and(|g| g == gtin14)
-    }) else {
+    let Some(f) = foods.iter().find(|f| f.get("gtinUpc").and_then(Value::as_str).and_then(|g| products::gtin14(g.trim()).ok()).is_some_and(|g| g == gtin14))
+    else {
         return Ok(Reply::NotFound);
     };
     let source_id = f.get("fdcId").and_then(Value::as_i64).map(|i| i.to_string()).ok_or(Unreadable)?;
@@ -253,7 +253,8 @@ pub fn parse_fdc(body: &str, gtin14: &str) -> Result<Reply, Unreadable> {
 // The client.
 // ---------------------------------------------------------------------------
 
-const OFF_FIELDS: &str = "code,product_name,brands,quantity,ingredients_text,ingredients_text_en,allergens_tags,traces_tags,nutriments,serving_size,image_front_url,lang";
+const OFF_FIELDS: &str =
+    "code,product_name,brands,quantity,ingredients_text,ingredients_text_en,allergens_tags,traces_tags,nutriments,serving_size,image_front_url,lang";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FetchErr {
@@ -483,7 +484,14 @@ pub fn spawn(db: PgPool, e: Enricher) {
         loop {
             let run = run_once(&db, &e, 5).await;
             if run.asked > 0 {
-                println!("enrich: asked {}, found {}, no entry {}, failed {}{}", run.asked, run.found, run.missed, run.failed, if run.busy { " (told to slow down)" } else { "" });
+                println!(
+                    "enrich: asked {}, found {}, no entry {}, failed {}{}",
+                    run.asked,
+                    run.found,
+                    run.missed,
+                    run.failed,
+                    if run.busy { " (told to slow down)" } else { "" }
+                );
             }
             tokio::time::sleep(Duration::from_secs(if run.busy { 3600 } else { 300 })).await;
         }
@@ -507,12 +515,11 @@ pub struct Row {
 }
 
 pub async fn rows(db: &PgPool, gtin14: &str) -> sqlx::Result<Vec<Row>> {
-    let raw: Vec<(String, String, Option<String>, String, DateTime<Utc>, DateTime<Utc>, String)> = sqlx::query_as(
-        "SELECT source, status, source_id, license, fetched_at, expires_at, facts::text FROM product_facts WHERE gtin14 = $1 ORDER BY source",
-    )
-    .bind(gtin14)
-    .fetch_all(db)
-    .await?;
+    let raw: Vec<(String, String, Option<String>, String, DateTime<Utc>, DateTime<Utc>, String)> =
+        sqlx::query_as("SELECT source, status, source_id, license, fetched_at, expires_at, facts::text FROM product_facts WHERE gtin14 = $1 ORDER BY source")
+            .bind(gtin14)
+            .fetch_all(db)
+            .await?;
     Ok(raw
         .into_iter()
         .map(|(source, status, source_id, license, fetched_at, expires_at, facts)| Row {
@@ -705,13 +712,26 @@ mod tests {
 
     #[test]
     fn the_view_shows_unknown_for_what_no_source_has_and_never_a_picture_to_load() {
-        let p = products::ProductFacts { provenance: "kroger".into(), brand: "Oatly".into(), name: "Oatly Dairy Free Original Oatmilk".into(), size: "64 fl oz".into() };
+        let p = products::ProductFacts {
+            provenance: "kroger".into(),
+            brand: "Oatly".into(),
+            name: "Oatly Dairy Free Original Oatmilk".into(),
+            size: "64 fl oz".into(),
+        };
         let none = view(&p, &[]);
         assert_eq!(none["ingredients"], json!({ "unknown": true, "display": null, "values": [] }));
         assert_eq!(none["conflicts"], json!([]));
         assert_eq!(none["reconciled"]["size"]["display"]["source"], "kroger");
         let f = found_of(parse_off(OAT)).facts;
-        let row = Row { source: "off".into(), status: "found".into(), source_id: Some("0190646641016".into()), license: OFF_LICENSE.into(), fetched_at: Utc::now(), expires_at: Utc::now(), facts: f };
+        let row = Row {
+            source: "off".into(),
+            status: "found".into(),
+            source_id: Some("0190646641016".into()),
+            license: OFF_LICENSE.into(),
+            fetched_at: Utc::now(),
+            expires_at: Utc::now(),
+            facts: f,
+        };
         let v = view(&p, &[row]);
         assert_eq!(v["allergens"]["display"]["value"], json!(["gluten"]));
         assert_eq!(v["allergens"]["display"]["license"], OFF_LICENSE);

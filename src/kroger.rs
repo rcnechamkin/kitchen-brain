@@ -67,9 +67,7 @@ impl Settings {
     /// unless both keys are there and the addresses are real URLs.
     pub fn load(file: &str) -> Option<Settings> {
         let from_file: HashMap<String, String> = std::fs::read_to_string(file).map(|t| parse_env(&t)).unwrap_or_default();
-        let var = |k: &str| {
-            std::env::var(k).ok().or_else(|| from_file.get(k).cloned()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
-        };
+        let var = |k: &str| std::env::var(k).ok().or_else(|| from_file.get(k).cloned()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let s = Settings {
             client_id: var("KROGER_CLIENT_ID")?,
             client_secret: var("KROGER_CLIENT_SECRET")?,
@@ -132,9 +130,7 @@ fn lasts(secs: Option<u64>) -> Duration {
 
 /// How long Kroger asked us to wait (Retry-After or ratelimit-reset), 1 minute to 1 hour; else 10 minutes.
 fn wait_from(headers: &HeaderMap) -> Duration {
-    let secs = ["retry-after", "ratelimit-reset"]
-        .iter()
-        .find_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok()));
+    let secs = ["retry-after", "ratelimit-reset"].iter().find_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok()));
     Duration::from_secs(secs.unwrap_or(600).clamp(60, 3600))
 }
 
@@ -154,11 +150,7 @@ pub struct Kroger {
 
 impl Kroger {
     pub fn new(s: Settings) -> Kroger {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("http client");
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build().expect("http client");
         Kroger {
             s,
             http,
@@ -231,14 +223,8 @@ impl Kroger {
                 return Err(Fail::Busy);
             }
             let token = self.app_token().await?;
-            let sent = self
-                .http
-                .get(format!("{}{path}", self.s.api_base))
-                .bearer_auth(&token)
-                .header(header::ACCEPT, "application/json")
-                .query(query)
-                .send()
-                .await;
+            let sent =
+                self.http.get(format!("{}{path}", self.s.api_base)).bearer_auth(&token).header(header::ACCEPT, "application/json").query(query).send().await;
             let res = match sent {
                 Ok(res) => res,
                 Err(_) => {
@@ -336,17 +322,12 @@ impl Kroger {
                 return Ok(token.clone());
             }
         }
-        let refresh: Option<String> =
-            sqlx::query_scalar("SELECT refresh_token FROM kroger_account").fetch_optional(db).await.map_err(|_| Fail::Down)?;
+        let refresh: Option<String> = sqlx::query_scalar("SELECT refresh_token FROM kroger_account").fetch_optional(db).await.map_err(|_| Fail::Down)?;
         let refresh = refresh.ok_or(Fail::NotConnected)?;
         match self.token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await {
             Ok(reply) => {
                 if let Some(next) = reply.refresh_token.as_deref() {
-                    sqlx::query("UPDATE kroger_account SET refresh_token = $1, refreshed_at = now()")
-                        .bind(next)
-                        .execute(db)
-                        .await
-                        .map_err(|_| Fail::Down)?;
+                    sqlx::query("UPDATE kroger_account SET refresh_token = $1, refreshed_at = now()").bind(next).execute(db).await.map_err(|_| Fail::Down)?;
                 }
                 *held = Some((reply.access_token.clone(), Instant::now() + lasts(reply.expires_in)));
                 Ok(reply.access_token)
@@ -462,11 +443,7 @@ pub struct Product {
 
 fn image_from(v: &Value) -> Option<String> {
     let images = v.get("images")?.as_array()?;
-    let pick = images
-        .iter()
-        .find(|i| i["perspective"] == "front")
-        .or_else(|| images.iter().find(|i| i["featured"] == true))
-        .or(images.first())?;
+    let pick = images.iter().find(|i| i["perspective"] == "front").or_else(|| images.iter().find(|i| i["featured"] == true)).or(images.first())?;
     let sizes = pick.get("sizes")?.as_array()?;
     ["medium", "small", "thumbnail", "large"]
         .iter()
@@ -589,8 +566,7 @@ pub(crate) async fn products_for(k: &Kroger, db: &PgPool, location: &str, ids: &
     let now = Utc::now();
     let ids: Vec<String> = ids.iter().cloned().collect::<HashSet<_>>().into_iter().collect();
     let mut have = cached(db, Some(location), &ids).await?;
-    let stale: Vec<String> =
-        ids.iter().filter(|id| have.get(*id).is_none_or(|(_, at)| now - *at > chrono::Duration::hours(PRICE_HOURS))).cloned().collect();
+    let stale: Vec<String> = ids.iter().filter(|id| have.get(*id).is_none_or(|(_, at)| now - *at > chrono::Duration::hours(PRICE_HOURS))).cloned().collect();
     if !stale.is_empty() {
         if let Ok(fresh) = k.by_ids(&stale, location).await {
             keep_products(db, location, &fresh).await?;
@@ -612,12 +588,11 @@ fn term_of(raw: &str) -> Option<String> {
 /// (while `budget` lasts) after that, and an older answer used for up to a week if
 /// Kroger can't be reached.
 pub(crate) async fn search_ids(k: &Kroger, db: &PgPool, location: &str, term: &str, budget: &mut usize) -> AppResult<Option<Vec<String>>> {
-    let row: Option<(Vec<String>, DateTime<Utc>)> =
-        sqlx::query_as("SELECT product_ids, fetched_at FROM kroger_searches WHERE location_id = $1 AND term = $2")
-            .bind(location)
-            .bind(term)
-            .fetch_optional(db)
-            .await?;
+    let row: Option<(Vec<String>, DateTime<Utc>)> = sqlx::query_as("SELECT product_ids, fetched_at FROM kroger_searches WHERE location_id = $1 AND term = $2")
+        .bind(location)
+        .bind(term)
+        .fetch_optional(db)
+        .await?;
     let age = |at: &DateTime<Utc>| Utc::now() - *at;
     if let Some((ids, at)) = &row {
         if age(at) <= chrono::Duration::hours(PRICE_HOURS) {
@@ -737,13 +712,7 @@ fn with_defaults(lines: &[Line], picked: &HashMap<Uuid, Choice>) -> Vec<(Uuid, C
 }
 
 /// The top search results for each "any brand" line (searching while `budget` lasts).
-async fn any_brand_ids(
-    k: &Kroger,
-    db: &PgPool,
-    location: &str,
-    meant: &[(Uuid, Choice, bool)],
-    budget: &mut usize,
-) -> AppResult<HashMap<Uuid, Vec<String>>> {
+async fn any_brand_ids(k: &Kroger, db: &PgPool, location: &str, meant: &[(Uuid, Choice, bool)], budget: &mut usize) -> AppResult<HashMap<Uuid, Vec<String>>> {
     let mut out = HashMap::new();
     for (item, choice, _) in meant {
         let Choice::AnyBrand(term) = choice else { continue };
@@ -843,7 +812,11 @@ struct StoreBody {
 fn location_id(raw: &str) -> AppResult<&str> {
     let id = raw.trim();
     let ok = id.len() == 8 && id.chars().all(|c| c.is_ascii_alphanumeric());
-    if ok { Ok(id) } else { Err(AppError::Invalid("locationId must be Kroger's 8-character store id")) }
+    if ok {
+        Ok(id)
+    } else {
+        Err(AppError::Invalid("locationId must be Kroger's 8-character store id"))
+    }
 }
 
 /// Pick the store (checked with Kroger) and/or the list that shops there.
@@ -869,12 +842,10 @@ async fn set_store(State(app): State<App>, Json(body): Json<StoreBody>) -> AppRe
         if !exists {
             return Err(AppError::NotFound("no such list"));
         }
-        sqlx::query(
-            "INSERT INTO kroger_store (id, list_id) VALUES (TRUE, $1) ON CONFLICT (id) DO UPDATE SET list_id = $1, updated_at = now()",
-        )
-        .bind(list)
-        .execute(&app.db)
-        .await?;
+        sqlx::query("INSERT INTO kroger_store (id, list_id) VALUES (TRUE, $1) ON CONFLICT (id) DO UPDATE SET list_id = $1, updated_at = now()")
+            .bind(list)
+            .execute(&app.db)
+            .await?;
     }
     status(State(app)).await
 }
@@ -909,10 +880,9 @@ async fn items(State(app): State<App>) -> AppResult<Json<Value>> {
     for (item, choice, auto) in &meant {
         let seen = match choice {
             Choice::Product(id) => products.get(id).map(|p| json!({ "product": p, "chosen": true })),
-            Choice::AnyBrand(term) => allowed
-                .get(item)
-                .and_then(|ids| cheapest(ids, &products))
-                .map(|p| json!({ "product": p, "chosen": true, "anyBrand": term, "auto": auto })),
+            Choice::AnyBrand(term) => {
+                allowed.get(item).and_then(|ids| cheapest(ids, &products)).map(|p| json!({ "product": p, "chosen": true, "anyBrand": term, "auto": auto }))
+            }
         };
         if let Some(seen) = seen {
             out.insert(item.to_string(), seen);
@@ -1067,15 +1037,14 @@ async fn send_to_cart(app: &App, k: &Kroger, again: bool) -> AppResult<Result<Ca
         }
     }
     let meant: HashMap<Uuid, Choice> = meant.into_iter().map(|(item, c, _)| (item, c)).collect();
-    let sent_before: HashMap<Uuid, (String, i32)> = sqlx::query_as::<_, (Uuid, String, i32)>(
-        "SELECT entry_id, upc, quantity FROM kroger_cart_sends WHERE entry_id = ANY($1)",
-    )
-    .bind(lines.iter().map(|l| l.entry_id).collect::<Vec<_>>())
-    .fetch_all(&app.db)
-    .await?
-    .into_iter()
-    .map(|(e, u, q)| (e, (u, q)))
-    .collect();
+    let sent_before: HashMap<Uuid, (String, i32)> =
+        sqlx::query_as::<_, (Uuid, String, i32)>("SELECT entry_id, upc, quantity FROM kroger_cart_sends WHERE entry_id = ANY($1)")
+            .bind(lines.iter().map(|l| l.entry_id).collect::<Vec<_>>())
+            .fetch_all(&app.db)
+            .await?
+            .into_iter()
+            .map(|(e, u, q)| (e, (u, q)))
+            .collect();
     let mut report = CartReport { list, ..Default::default() };
     let mut going: Vec<(&Line, String)> = Vec::new();
     for line in &lines {
@@ -1230,15 +1199,15 @@ async fn connect_page(State(app): State<App>, headers: HeaderMap) -> Response {
         return page(
             StatusCode::OK,
             "Connect from your PC",
-            &format!("<p>Kroger only sends you back to {o}, so open <a href=\"{url}\">{url}</a> on your PC (with the SSH tunnel to the G9 open).</p>", o = escape(&origin)),
+            &format!(
+                "<p>Kroger only sends you back to {o}, so open <a href=\"{url}\">{url}</a> on your PC (with the SSH tunnel to the G9 open).</p>",
+                o = escape(&origin)
+            ),
         );
     }
     let connected = connected(&app.db).await.unwrap_or(false);
-    let key = if app.cfg.api_key.is_some() {
-        "<p><label>Household key <input type=\"password\" name=\"key\" autocomplete=\"off\" required></label></p>"
-    } else {
-        ""
-    };
+    let key =
+        if app.cfg.api_key.is_some() { "<p><label>Household key <input type=\"password\" name=\"key\" autocomplete=\"off\" required></label></p>" } else { "" };
     let said = if connected { "<p>Your Kroger account is connected. Connect again to switch accounts.</p>" } else { "" };
     let mut res = page(
         StatusCode::OK,
@@ -1319,7 +1288,11 @@ async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Query<Ca
         match q.code.as_deref().map(str::trim).filter(|c| !c.is_empty() && c.len() <= 2048) {
             None => page(StatusCode::BAD_REQUEST, "Not connected", &format!("<p>Kroger didn't send a code.</p>{again}")),
             Some(code) => match k.connect(&app.db, code).await {
-                Ok(()) => page(StatusCode::OK, "Kroger's connected", "<p>Send the list to your cart from the app, or say \"send the Fred Meyer list to my cart\". You can close this tab.</p>"),
+                Ok(()) => page(
+                    StatusCode::OK,
+                    "Kroger's connected",
+                    "<p>Send the list to your cart from the app, or say \"send the Fred Meyer list to my cart\". You can close this tab.</p>",
+                ),
                 Err(_) => page(StatusCode::BAD_GATEWAY, "Not connected", &format!("<p>Kroger didn't take the code.</p>{again}")),
             },
         }

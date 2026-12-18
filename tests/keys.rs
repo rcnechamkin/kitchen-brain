@@ -58,7 +58,13 @@ async fn read_key_reads_and_cannot_write(pool: PgPool) {
     assert_eq!(send(&app, k, "", "GET", "/api/v1/lists", None).await.0, StatusCode::OK);
     assert_eq!(send(&app, k, "", "POST", "/api/v1/voice/list", Some(json!({ "item": "x" }))).await.0, StatusCode::OK);
     assert_eq!(send(&app, k, "", "POST", "/api/v1/voice/running-low", Some(json!({}))).await.0, StatusCode::OK);
-    for (m, p) in [("POST", "/api/v1/voice/add"), ("POST", "/api/v1/voice/have"), ("POST", "/api/v1/voice/clear"), ("DELETE", "/api/v1/shopping"), ("POST", "/api/v1/inventory")] {
+    for (m, p) in [
+        ("POST", "/api/v1/voice/add"),
+        ("POST", "/api/v1/voice/have"),
+        ("POST", "/api/v1/voice/clear"),
+        ("DELETE", "/api/v1/shopping"),
+        ("POST", "/api/v1/inventory"),
+    ] {
         let (s, v) = send(&app, k, "", m, p, Some(json!({ "item": "oat milk" }))).await;
         assert_eq!(s, StatusCode::FORBIDDEN, "{m} {p}");
         assert_eq!(v["detail"], "this key can only read");
@@ -80,7 +86,9 @@ async fn unknown_or_missing_keys_are_refused_even_with_scoped_keys(pool: PgPool)
 #[sqlx::test]
 async fn person_key_forces_who_and_service_key_keeps_it(pool: PgPool) {
     let app = app(pool.clone(), Some(MASTER));
-    let who = |pool: PgPool| async move { sqlx::query_scalar::<_, String>("SELECT who FROM item_events ORDER BY at DESC LIMIT 1").fetch_one(&pool).await.unwrap_or_default() };
+    let who = |pool: PgPool| async move {
+        sqlx::query_scalar::<_, String>("SELECT who FROM item_events ORDER BY at DESC LIMIT 1").fetch_one(&pool).await.unwrap_or_default()
+    };
     // A phone with its own key claims to be someone else: the key wins.
     let (s, _) = send(&app, Some("cody-phone-key-0123456789"), "partner", "POST", "/api/v1/voice/add", Some(json!({ "item": "paper towels" }))).await;
     assert_eq!(s, StatusCode::OK);

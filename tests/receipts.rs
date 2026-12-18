@@ -67,7 +67,8 @@ async fn count(pool: &PgPool, table: &str) -> i64 {
 async fn snapshot(pool: &PgPool) -> String {
     let mut out = String::new();
     for table in ["items", "item_events", "list_entries"] {
-        let rows: String = sqlx::query_scalar(&format!("SELECT coalesce(json_agg(t ORDER BY t::text), '[]')::text FROM {table} t")).fetch_one(pool).await.unwrap();
+        let rows: String =
+            sqlx::query_scalar(&format!("SELECT coalesce(json_agg(t ORDER BY t::text), '[]')::text FROM {table} t")).fetch_one(pool).await.unwrap();
         out.push_str(&rows);
     }
     out
@@ -85,13 +86,19 @@ async fn list_id(app: &Router, name: &str) -> String {
 /// Links an item to a GTIN the way a Kroger pick does.
 async fn link(pool: &PgPool, key: &str, gtin: &str) {
     sqlx::query("INSERT INTO products (gtin14, provenance) VALUES ($1, 'kroger') ON CONFLICT DO NOTHING").bind(gtin).execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO item_products (item_id, gtin14, how) VALUES ($1, $2, 'kroger_pick')").bind(item(pool, key).await).bind(gtin).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO item_products (item_id, gtin14, how) VALUES ($1, $2, 'kroger_pick')")
+        .bind(item(pool, key).await)
+        .bind(gtin)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 #[sqlx::test]
 async fn the_migrations_make_the_tables_and_a_receipt_event_source(pool: PgPool) {
     for v in [20, 21] {
-        let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = $1 AND success)").bind(v).fetch_one(&pool).await.unwrap();
+        let ok: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = $1 AND success)").bind(v).fetch_one(&pool).await.unwrap();
         assert!(ok, "migration {v}");
     }
     let r = sqlx::query("INSERT INTO item_events (item_id, kind, source) SELECT id, 'BOUGHT', 'receipt' FROM items LIMIT 1").execute(&pool).await;
@@ -112,7 +119,9 @@ async fn a_text_receipt_logs_what_is_certain_and_queues_the_rest(pool: PgPool) {
     assert_eq!(rec["totalCents"], 3410);
 
     // Certain: an exact name, a plural ("BANANAS" is Banana), with the size taken out ("EGGS 12 CT").
-    for (name, key, how) in [("BANANAS", "banana", "name"), ("EGGS", "eggs", "name"), ("CHEDDAR CHEESE", "cheddar cheese", "name"), ("BUTTER", "butter", "name")] {
+    for (name, key, how) in
+        [("BANANAS", "banana", "name"), ("EGGS", "eggs", "name"), ("CHEDDAR CHEESE", "cheddar cheese", "name"), ("BUTTER", "butter", "name")]
+    {
         let l = line(&r, name);
         assert_eq!((l["status"].as_str(), l["how"].as_str()), (Some("bought"), Some(how)), "{name}");
         assert_eq!(state(&pool, key).await, "STOCKED", "{name}");
@@ -207,7 +216,11 @@ async fn ticked_off(app: &Router, pool: &PgPool, item_name: &str, hours_ago: i64
     let entry = added["item"]["id"].as_str().unwrap();
     let (status, _) = call(app, "PATCH", &format!("/api/v1/entries/{entry}"), Some(json!({ "checked": true }))).await;
     assert_eq!(status, StatusCode::OK);
-    sqlx::query("UPDATE item_events SET at = at - make_interval(hours => $1::int) WHERE kind IN ('BOUGHT', 'OUT')").bind(hours_ago as i32).execute(pool).await.unwrap();
+    sqlx::query("UPDATE item_events SET at = at - make_interval(hours => $1::int) WHERE kind IN ('BOUGHT', 'OUT')")
+        .bind(hours_ago as i32)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 #[sqlx::test]
@@ -249,7 +262,12 @@ async fn the_window_is_exactly_a_day_either_side(pool: PgPool) {
     let eggs = item(&pool, "eggs").await;
     let at = Utc::now() - Duration::days(3);
     // A person's purchase 23h50m after the receipt's time: inside. 24h10m before another: outside.
-    sqlx::query("INSERT INTO item_events (item_id, kind, source, at) VALUES ($1, 'BOUGHT', 'voice', $2)").bind(eggs).bind(at + Duration::minutes(23 * 60 + 50)).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO item_events (item_id, kind, source, at) VALUES ($1, 'BOUGHT', 'voice', $2)")
+        .bind(eggs)
+        .bind(at + Duration::minutes(23 * 60 + 50))
+        .execute(&pool)
+        .await
+        .unwrap();
     let r = post(&app, json!({ "retailer": "costco", "purchasedAt": at.to_rfc3339(), "text": "EGGS 7.49 A\nTC# 1" })).await;
     assert_eq!(line(&r, "EGGS")["status"], "covered");
     let r = post(&app, json!({ "retailer": "costco", "purchasedAt": (at - Duration::minutes(5)).to_rfc3339(), "text": "EGGS 7.49 A\nTC# 2" })).await;
@@ -302,7 +320,8 @@ async fn a_receipt_must_say_when_and_never_in_the_future(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no store named or found");
     let (status, _) = call(&app, "POST", "/api/v1/receipts", Some(json!({ "retailer": "costco", "purchasedAt": "2026-12-01" }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, _) = call(&app, "POST", "/api/v1/receipts", Some(json!({ "retailer": "costco", "purchasedAt": "2026-12-01", "text": "no prices here" }))).await;
+    let (status, _) =
+        call(&app, "POST", "/api/v1/receipts", Some(json!({ "retailer": "costco", "purchasedAt": "2026-12-01", "text": "no prices here" }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(count(&pool, "receipts").await, 0);
 }
@@ -414,7 +433,8 @@ async fn a_kroger_export_matches_by_gtin_when_an_item_is_linked_to_it(pool: PgPo
     assert_eq!(r["counts"], json!({ "lines": 4, "bought": 2, "covered": 0, "pending": 2, "ignored": 0 }));
 
     // The product ids were registered with their GTINs (Kroger's check-dropped upc, done right).
-    let gtin: Option<String> = sqlx::query_scalar("SELECT gtin14 FROM product_ids WHERE source = 'kroger_upc13' AND raw_id = '0019064664101'").fetch_one(&pool).await.unwrap();
+    let gtin: Option<String> =
+        sqlx::query_scalar("SELECT gtin14 FROM product_ids WHERE source = 'kroger_upc13' AND raw_id = '0019064664101'").fetch_one(&pool).await.unwrap();
     assert_eq!(gtin.as_deref(), Some("00190646641016"));
     // Pasting the export again changes nothing.
     let before = snapshot(&pool).await;
@@ -462,7 +482,8 @@ async fn costco_item_numbers_wait_for_a_person_and_are_remembered(pool: PgPool) 
     let tissue = line(&r, "KS BATH TISSUE");
     assert_eq!(tissue["status"], "pending");
     // The item number is on record as unconfirmed, never a GTIN.
-    let (gtin, why): (Option<String>, Option<String>) = sqlx::query_as("SELECT gtin14, no_gtin FROM product_ids WHERE source = 'costco_item' AND raw_id = '1850733'").fetch_one(&pool).await.unwrap();
+    let (gtin, why): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT gtin14, no_gtin FROM product_ids WHERE source = 'costco_item' AND raw_id = '1850733'").fetch_one(&pool).await.unwrap();
     assert_eq!((gtin, why.as_deref()), (None, Some("unconfirmed")));
     // A person says it is toilet paper, once; next month's receipt knows by the item number alone.
     let tp = item(&pool, "toilet paper").await;
@@ -475,7 +496,8 @@ async fn costco_item_numbers_wait_for_a_person_and_are_remembered(pool: PgPool) 
 
 #[sqlx::test]
 async fn the_receipt_routes_need_the_household_key(pool: PgPool) {
-    let app = router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("k".into()), kern_origin: None, kroger: None });
+    let app =
+        router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("k".into()), kern_origin: None, kroger: None });
     for (m, p) in [("GET", "/api/v1/receipts"), ("GET", "/api/v1/receipts/review"), ("POST", "/api/v1/receipts"), ("GET", "/api/v1/replenish")] {
         let (status, _) = call(&app, m, p, Some(json!({}))).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{m} {p}");

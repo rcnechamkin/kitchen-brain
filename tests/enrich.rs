@@ -100,11 +100,21 @@ async fn has(pool: &PgPool, gtin: &str, brand: &str, name: &str, size: &str, ite
     let f = Facts { gtin14: gtin.into(), brand: brand.into(), name: name.into(), size: size.into(), provenance: "kroger" };
     products::register(pool, &[f], &[]).await.unwrap();
     let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM items WHERE name_key = $1").bind(item).fetch_one(pool).await.unwrap();
-    sqlx::query("INSERT INTO item_products (item_id, gtin14, how) VALUES ($1, $2, 'kroger_pick') ON CONFLICT DO NOTHING").bind(id).bind(gtin).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO item_products (item_id, gtin14, how) VALUES ($1, $2, 'kroger_pick') ON CONFLICT DO NOTHING")
+        .bind(id)
+        .bind(gtin)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 async fn row(pool: &PgPool, gtin: &str, source: &str) -> (String, Option<String>, String, i32) {
-    sqlx::query_as("SELECT status, source_id, license, attempts FROM product_facts WHERE gtin14 = $1 AND source = $2").bind(gtin).bind(source).fetch_one(pool).await.unwrap()
+    sqlx::query_as("SELECT status, source_id, license, attempts FROM product_facts WHERE gtin14 = $1 AND source = $2")
+        .bind(gtin)
+        .bind(source)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 #[sqlx::test]
@@ -113,7 +123,13 @@ async fn only_products_the_household_has_are_fetched_once_with_provenance(pool: 
     has(&pool, OATLY, "Oatly", "Oatly Dairy Free Original Oatmilk", "64 fl oz", "oat milk").await;
     has(&pool, MILK, "Fred Meyer", "Fred Meyer 2% Reduced Fat Milk Gallon", "1 gal", "milk").await;
     // A product Kroger showed in a search but nobody picked: not the household's, never fetched.
-    products::register(&pool, &[Facts { gtin14: BROTH.into(), brand: "Swanson".into(), name: "Swanson Chicken Broth".into(), size: "32 oz".into(), provenance: "kroger" }], &[]).await.unwrap();
+    products::register(
+        &pool,
+        &[Facts { gtin14: BROTH.into(), brand: "Swanson".into(), name: "Swanson Chicken Broth".into(), size: "32 oz".into(), provenance: "kroger" }],
+        &[],
+    )
+    .await
+    .unwrap();
 
     let e = enricher(&base, None);
     let run = enrich::run_once(&pool, &e, 10).await;
@@ -138,9 +154,19 @@ async fn only_products_the_household_has_are_fetched_once_with_provenance(pool: 
     // Past the TTL it is due again, and only that one.
     sqlx::query("UPDATE product_facts SET expires_at = now() - interval '1 minute' WHERE gtin14 = $1").bind(OATLY).execute(&pool).await.unwrap();
     assert_eq!(enrich::run_once(&pool, &e, 10).await.asked, 1);
-    let days: f64 = sqlx::query_scalar("SELECT (extract(epoch FROM expires_at - fetched_at) / 86400)::float8 FROM product_facts WHERE gtin14 = $1 AND source = 'off'").bind(OATLY).fetch_one(&pool).await.unwrap();
+    let days: f64 =
+        sqlx::query_scalar("SELECT (extract(epoch FROM expires_at - fetched_at) / 86400)::float8 FROM product_facts WHERE gtin14 = $1 AND source = 'off'")
+            .bind(OATLY)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert!((days - 90.0).abs() < 0.01, "{days}");
-    let days: f64 = sqlx::query_scalar("SELECT (extract(epoch FROM expires_at - fetched_at) / 86400)::float8 FROM product_facts WHERE gtin14 = $1 AND source = 'off'").bind(MILK).fetch_one(&pool).await.unwrap();
+    let days: f64 =
+        sqlx::query_scalar("SELECT (extract(epoch FROM expires_at - fetched_at) / 86400)::float8 FROM product_facts WHERE gtin14 = $1 AND source = 'off'")
+            .bind(MILK)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert!((days - 14.0).abs() < 0.01, "{days}");
 }
 
@@ -178,7 +204,11 @@ async fn offline_changes_nothing_and_a_failure_never_erases_what_we_know(pool: P
     assert_eq!((run.asked, run.failed), (1, 1));
     let (status, _, _, attempts) = row(&pool, OATLY, "off").await;
     assert_eq!((status.as_str(), attempts), ("found", 1), "still the facts we had");
-    let hours: f64 = sqlx::query_scalar("SELECT (extract(epoch FROM expires_at - now()) / 3600)::float8 FROM product_facts WHERE gtin14 = $1").bind(OATLY).fetch_one(&pool).await.unwrap();
+    let hours: f64 = sqlx::query_scalar("SELECT (extract(epoch FROM expires_at - now()) / 3600)::float8 FROM product_facts WHERE gtin14 = $1")
+        .bind(OATLY)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!((0.9..1.1).contains(&hours), "retry in about an hour, not now: {hours}");
     assert_eq!(enrich::run_once(&pool, &e, 10).await.asked, 0);
 
@@ -190,7 +220,11 @@ async fn offline_changes_nothing_and_a_failure_never_erases_what_we_know(pool: P
     assert_eq!(row(&pool, MILK, "off").await.0, "error");
     sqlx::query("UPDATE product_facts SET expires_at = now() - interval '1 minute' WHERE gtin14 = $1").bind(MILK).execute(&pool).await.unwrap();
     enrich::run_once(&pool, &dead, 10).await;
-    let hours: f64 = sqlx::query_scalar("SELECT (extract(epoch FROM expires_at - now()) / 3600)::float8 FROM product_facts WHERE gtin14 = $1").bind(MILK).fetch_one(&pool).await.unwrap();
+    let hours: f64 = sqlx::query_scalar("SELECT (extract(epoch FROM expires_at - now()) / 3600)::float8 FROM product_facts WHERE gtin14 = $1")
+        .bind(MILK)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!((1.9..2.1).contains(&hours), "the second failure waits two hours: {hours}");
     assert_eq!(row(&pool, MILK, "off").await.3, 2);
 
@@ -267,7 +301,8 @@ async fn the_product_route_shows_every_fact_with_its_source_and_unknown_for_the_
     let size = &en["reconciled"]["size"];
     assert_eq!(size["conflict"], true);
     assert_eq!(size["display"]["source"], "kroger");
-    let all: Vec<(String, String)> = size["candidates"].as_array().unwrap().iter().map(|c| (c["source"].as_str().unwrap().into(), c["value"].as_str().unwrap().into())).collect();
+    let all: Vec<(String, String)> =
+        size["candidates"].as_array().unwrap().iter().map(|c| (c["source"].as_str().unwrap().into(), c["value"].as_str().unwrap().into())).collect();
     assert_eq!(all, vec![("kroger".to_string(), "14.5 oz".to_string()), ("fdc".into(), "32.0 ONZ".into()), ("off".into(), "32oz".into())]);
     assert!(size["candidates"][0]["confidence"].as_f64().unwrap() > size["candidates"][2]["confidence"].as_f64().unwrap());
     // Nutrition: FDC's 4 kcal against OFF's 10 is a real disagreement in what the sources say.
@@ -303,10 +338,17 @@ async fn migrations_18_and_19_apply_and_guard_their_tables(pool: PgPool) {
     assert_eq!(applied, 2);
     products::register(&pool, &[Facts { gtin14: OATLY.into(), brand: "".into(), name: "".into(), size: "".into(), provenance: "kroger" }], &[]).await.unwrap();
     for (source, status) in [("usda", "found"), ("off", "weird")] {
-        let r = sqlx::query("INSERT INTO product_facts (gtin14, source, status, license, expires_at) VALUES ($1, $2, $3, 'x', now())").bind(OATLY).bind(source).bind(status).execute(&pool).await;
+        let r = sqlx::query("INSERT INTO product_facts (gtin14, source, status, license, expires_at) VALUES ($1, $2, $3, 'x', now())")
+            .bind(OATLY)
+            .bind(source)
+            .bind(status)
+            .execute(&pool)
+            .await;
         assert!(r.is_err(), "{source} {status}");
     }
-    let r = sqlx::query("INSERT INTO product_facts (gtin14, source, status, license, expires_at) VALUES ('00000000000001', 'off', 'found', 'x', now())").execute(&pool).await;
+    let r = sqlx::query("INSERT INTO product_facts (gtin14, source, status, license, expires_at) VALUES ('00000000000001', 'off', 'found', 'x', now())")
+        .execute(&pool)
+        .await;
     assert!(r.is_err(), "facts belong to a product");
     let r = sqlx::query("INSERT INTO diet_exclusions (term) VALUES ('Peanut')").execute(&pool).await;
     assert!(r.is_err(), "terms are stored lower case");

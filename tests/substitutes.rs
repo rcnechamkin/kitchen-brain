@@ -88,7 +88,12 @@ fn config(api_base: Option<&str>) -> Config {
         web_dir: "web/dist".into(),
         api_key: None,
         kern_origin: None,
-        kroger: api_base.map(|base| Settings { client_id: "id".into(), client_secret: "secret".into(), api_base: base.into(), redirect_uri: "http://localhost:8600/kroger/callback".into() }),
+        kroger: api_base.map(|base| Settings {
+            client_id: "id".into(),
+            client_secret: "secret".into(),
+            api_base: base.into(),
+            redirect_uri: "http://localhost:8600/kroger/callback".into(),
+        }),
     }
 }
 
@@ -159,7 +164,8 @@ async fn when_the_pick_is_out_substitutes_rank_by_size_then_brand_then_price(poo
     assert_eq!(s["suggestions"][0]["size"], "same");
     assert!(s["suggestions"][0]["reasons"].as_array().unwrap().contains(&json!("same brand")));
     assert_eq!(s["suggestions"][2]["size"], "same", "1.89 L is 64 fl oz");
-    let left: Vec<(String, String)> = s["leftOut"].as_array().unwrap().iter().map(|l| (l["productId"].as_str().unwrap().into(), l["why"].as_str().unwrap().into())).collect();
+    let left: Vec<(String, String)> =
+        s["leftOut"].as_array().unwrap().iter().map(|l| (l["productId"].as_str().unwrap().into(), l["why"].as_str().unwrap().into())).collect();
     assert!(left.contains(&(SMALL.to_string(), "out of stock".to_string())), "{left:?}");
     assert!(left.iter().any(|(id, why)| id == PACK && why.starts_with("package size")), "{left:?}");
 
@@ -246,7 +252,12 @@ async fn products_with_excluded_allergens_are_never_suggested(pool: PgPool) {
 #[sqlx::test]
 async fn the_diet_setting_is_validated_and_replaced_as_a_whole(pool: PgPool) {
     let app = router(pool.clone(), config(None));
-    for bad in [json!({ "exclude": ["a"] }), json!({ "exclude": ["x".repeat(41)] }), json!({ "exclude": ["bell\u{7}x"] }), json!({ "exclude": (0..31).map(|i| format!("thing {i}")).collect::<Vec<_>>() })] {
+    for bad in [
+        json!({ "exclude": ["a"] }),
+        json!({ "exclude": ["x".repeat(41)] }),
+        json!({ "exclude": ["bell\u{7}x"] }),
+        json!({ "exclude": (0..31).map(|i| format!("thing {i}")).collect::<Vec<_>>() }),
+    ] {
         assert_eq!(call(&app, "PUT", "/api/v1/household/diet", Some(bad)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     }
     let (_, d) = call(&app, "PUT", "/api/v1/household/diet", Some(json!({ "exclude": ["Peanut", "peanut", "Tree Nuts"], "allowUnverified": true }))).await;
