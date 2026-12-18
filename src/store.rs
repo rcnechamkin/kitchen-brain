@@ -1949,6 +1949,14 @@ async fn match_name(tx: &mut PgConnection, raw: &str) -> AppResult<Found> {
     if picks.is_empty() {
         return Ok(Found::Unknown);
     }
+    // Each statement sees what has been committed by the time it starts. A simultaneous request may have made THIS
+    // very item after the exact lookup above missed it and before the listing was read: the listing then holds it
+    // as a "near" name and Kern would ask the person "did you mean <the name they just said>?". Whatever is in the
+    // listing was committed before the listing was read, so one more exact lookup now finds it (race found by the
+    // sprint 2 loop test `the_loser_of_a_simultaneous_create_does_not_report_created`, ~1 in 5 under CPU load).
+    if let Some((id, _, _)) = find_item(&mut *tx, raw).await? {
+        return Ok(Found::Item(id));
+    }
     let mut out = Vec::with_capacity(picks.len());
     for at in picks {
         out.push(item_now(&mut *tx, all[at].0).await?);

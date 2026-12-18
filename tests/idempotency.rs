@@ -156,13 +156,22 @@ async fn a_client_that_hangs_up_mid_request_leaves_no_half_finished_claim(pool: 
         let (rid, name) = (format!("phone-hangup-{i:04}"), format!("Hangup Aisle {i}"));
         let sent = call(&app, Some(&rid), "POST", "/api/v1/aisles", Some(json!({ "name": name })));
         tokio::select! { _ = sent => {}, _ = tokio::time::sleep(std::time::Duration::from_micros(i * 300)) => {} }
-        // The client is gone (its future dropped). Let whatever the server started finish.
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        let open: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_requests WHERE request_id = $1 AND reply = '{}'::jsonb")
-            .bind(format!("hdr:{rid}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        // The client is gone (its future dropped). The server finishes what it started (the claim, the handler and the
+        // stored answer run as one spawned task), so the claim is open only while that task runs. How long that takes
+        // depends on the machine (a loaded CI runner needed more than the 150 ms this once waited), so wait until it
+        // has settled, up to 10 s: a claim that never closes is the bug this test is for.
+        let mut open = 1i64;
+        for _ in 0..200 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            open = sqlx::query_scalar("SELECT count(*) FROM applied_requests WHERE request_id = $1 AND reply = '{}'::jsonb")
+                .bind(format!("hdr:{rid}"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            if open == 0 {
+                break;
+            }
+        }
         assert_eq!(open, 0, "hang-up after {} us left a claim without an answer", i * 300);
         let (s, v, _) = call(&app, Some(&rid), "POST", "/api/v1/aisles", Some(json!({ "name": name }))).await;
         assert_eq!(s, StatusCode::OK, "the retry after a hang-up at {} us: {v}", i * 300);
