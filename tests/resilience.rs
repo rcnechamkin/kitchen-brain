@@ -17,7 +17,17 @@ use tower::ServiceExt;
 const KEY: &str = "race-key-123";
 
 fn app(pool: PgPool) -> Router {
-    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some(KEY.into()), kern_origin: None, kroger: None })
+    router(
+        pool,
+        Config {
+            default_list: "Fred Meyer".into(),
+            web_dir: "web/dist".into(),
+            api_key: Some(KEY.into()),
+            kern_origin: None,
+            kroger: None,
+            tz: kitchen_brain::DEFAULT_TZ.into(),
+        },
+    )
 }
 
 async fn call(app: &Router, who: &str, method: &str, path: impl AsRef<str>, body: Option<Value>) -> (StatusCode, Value) {

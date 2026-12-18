@@ -665,6 +665,8 @@ pub struct Ingest<'a> {
     pub json: Option<&'a Value>,
     pub purchased_at: Option<&'a str>,
     pub who: &'a str,
+    /// IANA zone for a receipt time with no offset.
+    pub tz: &'a str,
 }
 
 struct Prepared {
@@ -777,7 +779,7 @@ pub async fn ingest(db: &PgPool, req: Ingest<'_>) -> AppResult<Value> {
         if p.lines.len() > MAX_LINES {
             return Err(AppError::Invalid("too many lines in one receipt"));
         }
-        reports.push(ingest_one(db, &retailer, format, when, p, req.who).await?);
+        reports.push(ingest_one(db, &retailer, format, when, p, req.who, req.tz).await?);
     }
     let sum = |k: &str| reports.iter().map(|r| r["counts"][k].as_i64().unwrap_or(0)).sum::<i64>();
     let counts = json!({ "lines": sum("lines"), "bought": sum("bought"), "covered": sum("covered"), "pending": sum("pending"), "ignored": sum("ignored") });
@@ -785,13 +787,11 @@ pub async fn ingest(db: &PgPool, req: Ingest<'_>) -> AppResult<Value> {
     Ok(json!({ "duplicate": duplicate, "counts": counts, "receipts": reports }))
 }
 
-async fn ingest_one(db: &PgPool, retailer: &str, format: &str, when: When, p: Parsed, who: &str) -> AppResult<Value> {
+async fn ingest_one(db: &PgPool, retailer: &str, format: &str, when: When, p: Parsed, who: &str, tz: &str) -> AppResult<Value> {
     let mut tx = db.begin().await?;
     let (at, day): (DateTime<Utc>, String) = match &when {
         When::Utc(t) => (*t, t.format("%Y-%m-%d").to_string()),
-        When::Local(n) => {
-            (sqlx::query_scalar("SELECT ($1::timestamp AT TIME ZONE 'America/Los_Angeles')").bind(*n).fetch_one(&mut *tx).await?, n.date().to_string())
-        }
+        When::Local(n) => (sqlx::query_scalar("SELECT ($1::timestamp AT TIME ZONE $2)").bind(*n).bind(tz).fetch_one(&mut *tx).await?, n.date().to_string()),
     };
     if at > Utc::now() + Duration::days(1) {
         return Err(AppError::Invalid("that receipt is dated in the future"));
@@ -1144,6 +1144,7 @@ async fn post_receipt(State(app): State<App>, headers: HeaderMap, Json(body): Js
                 json: body.json.as_ref(),
                 purchased_at: body.purchased_at.as_deref(),
                 who: &who,
+                tz: &app.cfg.tz,
             },
         )
         .await?,

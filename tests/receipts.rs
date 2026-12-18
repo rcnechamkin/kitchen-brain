@@ -19,7 +19,17 @@ const COSTCO: &str = include_str!("fixtures/receipts/costco.txt");
 const KROGER: &str = include_str!("fixtures/receipts/kroger_purchase_history.json");
 
 fn app(pool: PgPool) -> Router {
-    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: None, kroger: None })
+    router(
+        pool,
+        Config {
+            default_list: "Fred Meyer".into(),
+            web_dir: "web/dist".into(),
+            api_key: None,
+            kern_origin: None,
+            kroger: None,
+            tz: kitchen_brain::DEFAULT_TZ.into(),
+        },
+    )
 }
 
 async fn call(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -496,8 +506,17 @@ async fn costco_item_numbers_wait_for_a_person_and_are_remembered(pool: PgPool) 
 
 #[sqlx::test]
 async fn the_receipt_routes_need_the_household_key(pool: PgPool) {
-    let app =
-        router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("k".into()), kern_origin: None, kroger: None });
+    let app = router(
+        pool,
+        Config {
+            default_list: "Fred Meyer".into(),
+            web_dir: "web/dist".into(),
+            api_key: Some("k".into()),
+            kern_origin: None,
+            kroger: None,
+            tz: kitchen_brain::DEFAULT_TZ.into(),
+        },
+    );
     for (m, p) in [("GET", "/api/v1/receipts"), ("GET", "/api/v1/receipts/review"), ("POST", "/api/v1/receipts"), ("GET", "/api/v1/replenish")] {
         let (status, _) = call(&app, m, p, Some(json!({}))).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{m} {p}");
@@ -663,4 +682,19 @@ async fn before_and_after_on_a_synthetic_household(pool: PgPool) {
     assert_eq!(a, b);
     let shaky = kitchen_brain::replenish::shaky(&store::stats(&pool).await.unwrap());
     assert_eq!(shaky.len(), 3, "rice, butter and garlic");
+}
+
+#[sqlx::test]
+async fn a_receipt_time_without_an_offset_is_read_in_the_configured_zone(pool: PgPool) {
+    // The same receipt text read as Tokyo time (KB_TZ) lands at 17:42 in Tokyo, not in Los Angeles.
+    let tokyo = router(
+        pool.clone(),
+        Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: None, kroger: None, tz: "Asia/Tokyo".into() },
+    );
+    post(&tokyo, json!({ "text": fred(3) })).await;
+    let at = bought(&pool, "eggs").await[0].1;
+    let tokyo_local: String = sqlx::query_scalar("SELECT to_char($1 AT TIME ZONE 'Asia/Tokyo', 'HH24:MI')").bind(at).fetch_one(&pool).await.unwrap();
+    let la_local: String = sqlx::query_scalar("SELECT to_char($1 AT TIME ZONE 'America/Los_Angeles', 'HH24:MI')").bind(at).fetch_one(&pool).await.unwrap();
+    assert_eq!(tokyo_local, "17:42");
+    assert_ne!(la_local, "17:42", "the zone came from the configuration, not a built-in");
 }

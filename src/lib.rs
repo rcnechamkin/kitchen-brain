@@ -48,7 +48,12 @@ pub struct Config {
     /// The Kroger app's keys (secrets/kroger.env). None keeps the Kroger integration off:
     /// its routes say 404 and the phone app shows nothing of it.
     pub kroger: Option<kroger::Settings>,
+    /// The household's IANA time zone (`KB_TZ`), used to read a receipt time that carries no offset.
+    pub tz: String,
 }
+
+/// Where the household is, unless `KB_TZ` says otherwise.
+pub const DEFAULT_TZ: &str = "America/Los_Angeles";
 
 #[derive(Clone)]
 pub(crate) struct App {
