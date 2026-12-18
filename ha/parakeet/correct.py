@@ -19,7 +19,13 @@ Conservative on purpose. A fuzzy rewrite needs
   * a close match on both a sound key and the spelling, and one best candidate (ties: no change),
   * for spans made only of common English words: either one word off in a same-length
     phrase ("oak milk" -> "oat milk") or the same sound run together ("cost go" -> "Costco").
-A single common word is never fuzzily rewritten.
+A single common word is never fuzzily rewritten. "Common" = common_words.txt (everyday English)
+plus food_words.txt (ordinary grocery words), so "pesto", "tomato paste" and "pancake mix" are
+left alone instead of becoming Pasta or Panko.
+A multi-word span never starts or ends on a request verb or article ("Add edamami" is not a
+name), except an article glued on by the recognizer when the letters then match a name exactly
+("a rugula" is Arugula). Same letters with other spacing ("cost co", "Kirk land") is safe.
+Measured on the synthetic set in eval/ (eval_corrector.py): see eval/README.md.
 """
 from __future__ import annotations
 
@@ -39,7 +45,10 @@ CUE = re.compile(
 )
 WORD = re.compile(r"[\w']+")
 # A multi-word span never starts or ends on one of these ("Aprica to" is not "apricot").
-EDGE_STOP = {"a", "an", "the", "to", "of", "on", "in", "at", "for", "and", "or", "is", "it", "my", "our", "some", "any", "more", "from", "off", "with"}
+EDGE_STOP = {"a", "an", "the", "to", "of", "on", "in", "at", "for", "and", "or", "is", "it", "my", "our", "some", "any", "more", "from", "off", "with",
+             # request verbs ("Add edamami" is not a name), so a spelled-out item never swallows the verb
+             "add", "put", "move", "take", "remove", "need", "needs", "buy", "get", "grab", "have", "got", "bought", "ran", "run",
+             "we", "i", "do", "does", "did", "are", "was", "were", "be", "there", "that", "this"}
 
 
 def _plain(s: str) -> str:
@@ -127,11 +136,14 @@ def spell_sim(a: str, b: str) -> float:
 
 
 def _load_common() -> set[str]:
-    try:
-        with open(os.path.join(HERE, "common_words.txt"), encoding="utf-8") as f:
-            return {w for line in f for w in line.split() if not line.startswith("#")}
-    except OSError:
-        return set()
+    out: set[str] = set()
+    for name in ("common_words.txt", "food_words.txt"):
+        try:
+            with open(os.path.join(HERE, name), encoding="utf-8") as f:
+                out |= {w for line in f if not line.startswith("#") for w in line.split()}
+        except OSError:
+            pass
+    return out
 
 
 COMMON = _load_common()
@@ -153,6 +165,7 @@ class Vocab:
     known_words: set[str] = field(default_factory=set)  # every word of every name
     rules: list[tuple[re.Pattern, str]] = field(default_factory=list)
     protected: set[str] = field(default_factory=set)    # COMMON + known_words
+    memo: dict = field(default_factory=dict)             # span -> match, valid for this vocabulary only
 
     @classmethod
     def build(cls, phrases: list[str], corrections: str = "") -> "Vocab":
@@ -202,6 +215,18 @@ class Vocab:
 
 
 def _match(span_words: list[str], v: Vocab) -> tuple[float, Entry] | None:
+    """Memoized per vocabulary (a new Vocab is built whenever vocab.json changes): the household says
+    the same few requests again and again."""
+    key = " ".join(span_words)
+    if key in v.memo:
+        return v.memo[key]
+    if len(v.memo) > 20000:
+        v.memo.clear()
+    v.memo[key] = out = _match_uncached(span_words, v)
+    return out
+
+
+def _match_uncached(span_words: list[str], v: Vocab) -> tuple[float, Entry] | None:
     span = " ".join(span_words)
     if _phrase_forms(span) & v.names:
         return None  # already a household name
@@ -209,15 +234,17 @@ def _match(span_words: list[str], v: Vocab) -> tuple[float, Entry] | None:
     if len(j) < (5 if len(span_words) == 1 else 4):
         return None
     if len(span_words) > 1 and (span_words[0] in EDGE_STOP or span_words[-1] in EDGE_STOP):
-        return None
+        glued_article = span_words[0] in ("a", "an") and span_words[-1] not in EDGE_STOP
+        if not (glued_article and any(e.joined == j for e in v.entries)):
+            return None
     s = sound(j)
     all_common = all(_forms(w) & v.protected for w in span_words)
     if len(span_words) == 1 and all_common:
         return None
     best: list[tuple[float, Entry]] = []
     for e in v.entries:
-        if abs(len(e.words) - len(span_words)) > 1 or _same_word(j, e.joined):
-            continue
+        if abs(len(e.words) - len(span_words)) > 1 or (j != e.joined and _same_word(j, e.joined)):
+            continue  # (same letters, other spacing, is the safe "cost co" case below)
         if len(span_words) == 1 and len(e.words) > 1:
             continue  # one heard word never grows into a longer name
         if e.joined == j:  # same letters, different spacing ("cost co"): safe
@@ -234,13 +261,25 @@ def _match(span_words: list[str], v: Vocab) -> tuple[float, Entry] | None:
             elif len(e.words) == 1 and len(span_words) == 2 and s == e.sound and spell_sim(j, e.joined) >= 0.8 and len(j) >= 5:
                 score = 1.0
         else:
-            sp = spell_sim(j, e.joined)
-            if s == e.sound and len(s) >= 3 and (sp >= 0.5 or (len(s) >= 4 and sp >= 0.4)):
-                score = 1.0 + sp
-            elif lev(s, e.sound) <= 1 and len(e.sound) >= 3 and sp >= 0.75:
-                score = 0.5 + sp
+            # Same outcome as scoring every entry by spelling first, but the cheap sound-key test
+            # runs first: most entries are nowhere near, and the spelling distance (the costly
+            # part, ~90% of the time) is only worked out for the few that are.
+            if s == e.sound:
+                near_sound = 0
+            elif abs(len(s) - len(e.sound)) <= 1:
+                near_sound = lev(s, e.sound)
             else:
+                near_sound = 2
+            if near_sound > 1:
                 score = 0.0
+            else:
+                sp = spell_sim(j, e.joined)
+                if near_sound == 0 and len(s) >= 3 and (sp >= 0.5 or (len(s) >= 4 and sp >= 0.4)):
+                    score = 1.0 + sp
+                elif len(e.sound) >= 3 and sp >= 0.75:
+                    score = 0.5 + sp
+                else:
+                    score = 0.0
         if score > 0:
             best.append((score, e))
     if not best:
