@@ -69,8 +69,13 @@ pub fn content_security_policy(kern_origin: Option<&str>) -> String {
 /// A Kern origin is only scheme://host[:port]: anything else would widen the CSP.
 pub fn valid_origin(raw: &str) -> Option<String> {
     let url = reqwest::Url::parse(raw.trim()).ok()?;
-    let bare = matches!(url.scheme(), "https" | "http") && url.host_str().is_some() && url.path() == "/" && url.query().is_none()
-        && url.fragment().is_none() && url.username().is_empty() && url.password().is_none();
+    let bare = matches!(url.scheme(), "https" | "http")
+        && url.host_str().is_some()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none();
     bare.then(|| url.origin().ascii_serialization())
 }
 
@@ -265,7 +270,11 @@ fn authorize(app: &App, headers: &HeaderMap) -> AppResult<()> {
     match &app.cfg.api_key {
         Some(expected) => {
             let given = headers.get("x-api-key").map(|v| v.as_bytes()).unwrap_or_default();
-            if same_key(given, expected.as_bytes()) { Ok(()) } else { Err(AppError::Unauthorized) }
+            if same_key(given, expected.as_bytes()) {
+                Ok(())
+            } else {
+                Err(AppError::Unauthorized)
+            }
         }
         None => Ok(()),
     }
@@ -379,8 +388,7 @@ async fn voice_list(State(app): State<App>, headers: HeaderMap, Json(body): Json
     };
     let detail = store::list(&app.db, target.id).await?;
     // What can be bought there: its own lines, then ones on other lists that any store (or this one) sells.
-    let open: Vec<String> =
-        detail.items.into_iter().filter(|e| !e.checked).chain(detail.also_here).map(|e| e.name).collect();
+    let open: Vec<String> = detail.items.into_iter().filter(|e| !e.checked).chain(detail.also_here).map(|e| e.name).collect();
     Ok(Json(json!({ "list": detail.name, "items": open, "speech": voice::read_list(&detail.name, &open) })))
 }
 
@@ -449,8 +457,7 @@ struct RemoveBody {
 /// key when one is set. See `store::remove_from_list`.
 async fn list_remove(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Json(raw): Json<Value>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
-    let body: RemoveBody =
-        serde_json::from_value(raw.clone()).map_err(|_| AppError::Invalid("body must be {requestId, items: [names]}"))?;
+    let body: RemoveBody = serde_json::from_value(raw.clone()).map_err(|_| AppError::Invalid("body must be {requestId, items: [names]}"))?;
     let rid = request_id(&body.request_id)?;
     if body.items.is_empty() || body.items.len() > store::MAX_REMOVE {
         return Err(AppError::Invalid("items must hold 1-20 names"));
@@ -463,23 +470,13 @@ async fn list_remove(State(app): State<App>, headers: HeaderMap, Path(id): Path<
     Ok(Json(store::remove_from_list(&app.db, rid, &request, list_id, &items, &who(&headers)).await?))
 }
 
-async fn add_to_list(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-    Json(body): Json<AddBody>,
-) -> AppResult<Json<store::Added>> {
+async fn add_to_list(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<AddBody>) -> AppResult<Json<store::Added>> {
     let detail = store::list(&app.db, id).await?;
     let target = store::ListSummary { id: detail.id, name: detail.name, main: false };
     Ok(Json(store::add(&app.db, Some(&target), &target, clean(&body.item)?, body.quantity, Source::App, &who(&headers)).await?))
 }
 
-async fn update_entry(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-    Json(body): Json<EntryBody>,
-) -> AppResult<Json<Value>> {
+async fn update_entry(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<EntryBody>) -> AppResult<Json<Value>> {
     if body.quantity.is_some() || body.note.is_some() || body.list_id.is_some() {
         store::update_entry(&app.db, id, body.quantity, body.note.as_deref(), body.list_id).await?;
     }
@@ -601,12 +598,7 @@ async fn keep(State(app): State<App>, Json(body): Json<AddBody>) -> AppResult<Js
     Ok(Json(store::keep(&app.db, clean(&body.item)?).await?))
 }
 
-async fn set_stock(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-    Json(body): Json<StockReq>,
-) -> AppResult<Json<Value>> {
+async fn set_stock(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<StockReq>) -> AppResult<Json<Value>> {
     let who = who(&headers);
     let state = match body.state {
         StockBody::Unknown => Stock::Unknown,
@@ -660,10 +652,7 @@ async fn done_shopping(State(app): State<App>, headers: HeaderMap) -> AppResult<
 /// A full copy as JSON, downloaded from the app.
 async fn export(State(app): State<App>) -> AppResult<impl IntoResponse> {
     Ok((
-        [
-            (header::CONTENT_TYPE, "application/json"),
-            (header::CONTENT_DISPOSITION, "attachment; filename=\"kitchen-export.json\""),
-        ],
+        [(header::CONTENT_TYPE, "application/json"), (header::CONTENT_DISPOSITION, "attachment; filename=\"kitchen-export.json\"")],
         store::export(&app.db).await?,
     ))
 }
@@ -691,16 +680,19 @@ struct LookQuery {
 /// A request id: 8-100 letters, digits and `-_.:` (a UUID is fine).
 fn request_id(raw: &str) -> AppResult<&str> {
     let ok = (8..=100).contains(&raw.len()) && raw.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c));
-    if ok { Ok(raw) } else { Err(AppError::Invalid("requestId must be 8-100 letters, digits or -_.:")) }
+    if ok {
+        Ok(raw)
+    } else {
+        Err(AppError::Invalid("requestId must be 8-100 letters, digits or -_.:"))
+    }
 }
 
 /// For other programs (Kern's assistant): "we're out of / low on / have / bought X",
 /// once per request id. Needs the API key when one is set. See `store::apply_change`.
 async fn inventory_change(State(app): State<App>, headers: HeaderMap, Json(raw): Json<Value>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
-    let body: ChangeBody = serde_json::from_value(raw.clone()).map_err(|_| {
-        AppError::Invalid("body must be {requestId, action: out|low|have|bought, item or itemId, list?, quantity?, create?}")
-    })?;
+    let body: ChangeBody = serde_json::from_value(raw.clone())
+        .map_err(|_| AppError::Invalid("body must be {requestId, action: out|low|have|bought, item or itemId, list?, quantity?, create?}"))?;
     let id = request_id(&body.request_id)?;
     // Exactly one of item / itemId, checked before anything is claimed or looked up.
     match (&body.item, &body.item_id) {

@@ -18,20 +18,139 @@ use crate::names;
 
 /// Words that say how much: dropped from the front of a line.
 const UNITS: &[&str] = &[
-    "cup", "cups", "c", "tablespoon", "tablespoons", "tbsp", "tbs", "tbsps", "teaspoon", "teaspoons", "tsp", "tsps", "oz", "ounce",
-    "ounces", "fl", "lb", "lbs", "pound", "pounds", "g", "gram", "grams", "kg", "ml", "l", "liter", "liters", "litre", "litres", "quart",
-    "quarts", "pint", "pints", "can", "cans", "jar", "jars", "clove", "cloves", "pinch", "pinches", "dash", "dashes", "package",
-    "packages", "pkg", "packet", "packets", "bunch", "bunches", "slice", "slices", "stick", "sticks", "sprig", "sprigs", "handful",
-    "handfuls", "head", "heads", "piece", "pieces", "bag", "bags", "box", "boxes", "bottle", "bottles", "container", "containers",
-    "drop", "drops", "inch", "inches", "dozen", "of", "x", "a", "an", "one", "two", "three", "four", "five", "six",
+    "cup",
+    "cups",
+    "c",
+    "tablespoon",
+    "tablespoons",
+    "tbsp",
+    "tbs",
+    "tbsps",
+    "teaspoon",
+    "teaspoons",
+    "tsp",
+    "tsps",
+    "oz",
+    "ounce",
+    "ounces",
+    "fl",
+    "lb",
+    "lbs",
+    "pound",
+    "pounds",
+    "g",
+    "gram",
+    "grams",
+    "kg",
+    "ml",
+    "l",
+    "liter",
+    "liters",
+    "litre",
+    "litres",
+    "quart",
+    "quarts",
+    "pint",
+    "pints",
+    "can",
+    "cans",
+    "jar",
+    "jars",
+    "clove",
+    "cloves",
+    "pinch",
+    "pinches",
+    "dash",
+    "dashes",
+    "package",
+    "packages",
+    "pkg",
+    "packet",
+    "packets",
+    "bunch",
+    "bunches",
+    "slice",
+    "slices",
+    "stick",
+    "sticks",
+    "sprig",
+    "sprigs",
+    "handful",
+    "handfuls",
+    "head",
+    "heads",
+    "piece",
+    "pieces",
+    "bag",
+    "bags",
+    "box",
+    "boxes",
+    "bottle",
+    "bottles",
+    "container",
+    "containers",
+    "drop",
+    "drops",
+    "inch",
+    "inches",
+    "dozen",
+    "of",
+    "x",
+    "a",
+    "an",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
 ];
 
 /// Words that say how it's cut or how big, not what it is.
 const PREP: &[&str] = &[
-    "chopped", "diced", "minced", "sliced", "grated", "shredded", "crushed", "beaten", "melted", "softened", "divided", "peeled", "seeded",
-    "cubed", "halved", "quartered", "trimmed", "rinsed", "drained", "cooked", "uncooked", "fresh", "freshly", "finely", "roughly",
-    "coarsely", "thinly", "large", "medium", "small", "extra", "about", "heaping", "level", "packed", "cold", "warm", "hot", "lightly",
-    "good", "quality", "ripe", "very",
+    "chopped",
+    "diced",
+    "minced",
+    "sliced",
+    "grated",
+    "shredded",
+    "crushed",
+    "beaten",
+    "melted",
+    "softened",
+    "divided",
+    "peeled",
+    "seeded",
+    "cubed",
+    "halved",
+    "quartered",
+    "trimmed",
+    "rinsed",
+    "drained",
+    "cooked",
+    "uncooked",
+    "fresh",
+    "freshly",
+    "finely",
+    "roughly",
+    "coarsely",
+    "thinly",
+    "large",
+    "medium",
+    "small",
+    "extra",
+    "about",
+    "heaping",
+    "level",
+    "packed",
+    "cold",
+    "warm",
+    "hot",
+    "lightly",
+    "good",
+    "quality",
+    "ripe",
+    "very",
 ];
 
 /// Out of the tap or the freezer: never a thing to buy or check, even though the
@@ -214,7 +333,13 @@ pub fn view(r: &Recipe, catalog: &Catalog) -> RecipeView {
         source_url: r.source_url.clone(),
         example: r.example,
         last_made: r.last_made,
-        status: if missing > 0 { "short" } else if check > 0 { "check" } else { "ready" },
+        status: if missing > 0 {
+            "short"
+        } else if check > 0 {
+            "check"
+        } else {
+            "ready"
+        },
         have: count(Need::Have),
         low: count(Need::Low),
         missing,
@@ -279,7 +404,11 @@ pub const EXAMPLES: &[(&str, &str, &[&str], &[&str])] = &[
         "Pancakes",
         "4",
         &["1 1/2 cups flour", "2 tbsp sugar", "2 tsp baking powder", "1 1/4 cups milk", "1 egg", "3 tbsp butter, melted", "maple syrup, for serving"],
-        &["Whisk the dry things together.", "Whisk in the milk, egg and butter until just mixed.", "Cook ladlefuls on a hot pan until bubbles show, then flip."],
+        &[
+            "Whisk the dry things together.",
+            "Whisk in the milk, egg and butter until just mixed.",
+            "Cook ladlefuls on a hot pan until bubbles show, then flip.",
+        ],
     ),
     (
         "Tomato pasta",
@@ -308,7 +437,15 @@ pub const EXAMPLES: &[(&str, &str, &[&str], &[&str])] = &[
     (
         "Black bean chili",
         "6",
-        &["1 tbsp olive oil", "1 onion, chopped", "2 (15 oz) cans black beans, drained", "1 (28 oz) can diced tomatoes", "2 tbsp chili powder", "1 tsp cumin", "sour cream, optional"],
+        &[
+            "1 tbsp olive oil",
+            "1 onion, chopped",
+            "2 (15 oz) cans black beans, drained",
+            "1 (28 oz) can diced tomatoes",
+            "2 tbsp chili powder",
+            "1 tsp cumin",
+            "sour cream, optional",
+        ],
         &["Soften the onion in the oil.", "Add everything else and simmer 30 minutes."],
     ),
 ];
@@ -391,7 +528,11 @@ pub fn plain_text(raw: &str) -> String {
 }
 
 fn clip(s: String, most: usize) -> String {
-    if s.chars().count() <= most { s } else { s.chars().take(most).collect() }
+    if s.chars().count() <= most {
+        s
+    } else {
+        s.chars().take(most).collect()
+    }
 }
 
 fn is_recipe(v: &Value) -> bool {
@@ -411,10 +552,7 @@ fn find_recipe(v: &Value, depth: usize) -> Option<&Value> {
             if is_recipe(v) {
                 return Some(v);
             }
-            ["@graph", "mainEntity", "mainEntityOfPage", "itemListElement"]
-                .iter()
-                .filter_map(|k| map.get(*k))
-                .find_map(|child| find_recipe(child, depth + 1))
+            ["@graph", "mainEntity", "mainEntityOfPage", "itemListElement"].iter().filter_map(|k| map.get(*k)).find_map(|child| find_recipe(child, depth + 1))
         }
         Value::Array(items) => items.iter().find_map(|child| find_recipe(child, depth + 1)),
         _ => None,
@@ -690,14 +828,34 @@ mod tests {
 
     #[test]
     fn only_public_addresses_are_fetched() {
-        for bad in ["127.0.0.1", "10.0.0.144", "192.168.1.5", "172.20.0.1", "100.101.102.103", "169.254.169.254", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"] {
+        for bad in [
+            "127.0.0.1",
+            "10.0.0.144",
+            "192.168.1.5",
+            "172.20.0.1",
+            "100.101.102.103",
+            "169.254.169.254",
+            "0.0.0.0",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+        ] {
             assert!(!public_ip(bad.parse().unwrap()), "{bad}");
         }
         for good in ["93.184.216.34", "2606:2800:220:1::1"] {
             assert!(public_ip(good.parse().unwrap()), "{good}");
         }
         assert!(check_url("https://example.com/recipe").is_ok());
-        for bad in ["ftp://example.com", "https://user:pw@example.com/", "http://example.com:8600/", "http://10.0.0.144/", "http://[::1]/", "file:///etc/passwd", "javascript:alert(1)"] {
+        for bad in [
+            "ftp://example.com",
+            "https://user:pw@example.com/",
+            "http://example.com:8600/",
+            "http://10.0.0.144/",
+            "http://[::1]/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+        ] {
             assert!(check_url(bad).is_err(), "{bad}");
         }
     }
