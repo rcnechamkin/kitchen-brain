@@ -169,3 +169,20 @@ async fn a_read_key_may_look_and_ask_but_gets_the_contract_error_on_writes(pool:
     let after: i64 = sqlx::query_scalar("SELECT count(*) FROM item_events").fetch_one(&pool).await.unwrap();
     assert_eq!(before, after, "the refused write changed nothing");
 }
+
+/// S1: the export is the whole database, with who did what. A `read` key is for looking at the lists, so it
+/// cannot fetch it; the household, `write` and `person` keys can.
+#[sqlx::test]
+async fn a_read_key_cannot_download_the_export(pool: PgPool) {
+    let app = app(pool, Some(MASTER));
+    let (s, v) = send(&app, Some("ha-read-key-0123456789"), "", "GET", "/api/v1/export", None).await;
+    assert_eq!((s, v["detail"].as_str()), (StatusCode::FORBIDDEN, Some("this key can only read")));
+    // Still allowed for a read key: ordinary lists and stock.
+    assert_eq!(send(&app, Some("ha-read-key-0123456789"), "", "GET", "/api/v1/stock", None).await.0, StatusCode::OK);
+    for key in [MASTER, "kern-write-key-0123456789", "cody-phone-key-0123456789"] {
+        let (s, v) = send(&app, Some(key), "Cody", "GET", "/api/v1/export", None).await;
+        assert_eq!(s, StatusCode::OK, "{key}");
+        assert!(v.is_object() || v.is_array());
+    }
+    assert!(!kitchen_brain::keys::is_read_request(&axum::http::Method::GET, "/api/v1/export"));
+}

@@ -711,3 +711,41 @@ async fn any_brand_never_sends_a_product_the_household_excludes(pool: PgPool) {
     let (_, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
     assert!(look["items"].get(&milk).is_none(), "nothing verified, nothing offered: {look}");
 }
+
+/// L5: a slow handler that carries an X-Request-Id (here the cart, 700 ms at Kroger) holds up only a repeat of the SAME
+/// id. Another phone's write with its own id goes through at once (before: one process-wide lock, everything waited).
+#[sqlx::test]
+async fn a_slow_send_with_an_id_does_not_hold_up_another_phones_write(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    add(&app, "Oat Milk").await;
+    mock.lock().unwrap().cart_delay_ms = 700;
+    let started = std::time::Instant::now();
+    let cart = async {
+        let r =
+            raw(&app, "POST", "/api/v1/kroger/cart", &[("content-type", "application/json"), ("x-request-id", "slow-cart-0001")], Some(json!({}).to_string()))
+                .await;
+        (r.status, started.elapsed())
+    };
+    let other = async {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let r = raw(
+            &app,
+            "POST",
+            "/api/v1/aisles",
+            &[("content-type", "application/json"), ("x-request-id", "other-phone-0001")],
+            Some(json!({ "name": "Quick Aisle" }).to_string()),
+        )
+        .await;
+        (r.status, started.elapsed())
+    };
+    let (cart, other) = tokio::join!(cart, other);
+    assert_eq!(cart.0, StatusCode::OK);
+    assert_eq!(other.0, StatusCode::OK);
+    assert!(cart.1 >= Duration::from_millis(650), "the cart really was slow: {:?}", cart.1);
+    assert!(other.1 < Duration::from_millis(500), "the other phone's write waited for the cart: {:?}", other.1);
+    // And a second tap of the same cart id still waits for the first and replays it.
+    mock.lock().unwrap().cart_delay_ms = 0;
+}

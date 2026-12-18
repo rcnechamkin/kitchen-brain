@@ -169,3 +169,51 @@ async fn a_client_that_hangs_up_mid_request_leaves_no_half_finished_claim(pool: 
         assert_eq!(aisle_names(&app).await.iter().filter(|n| **n == name).count(), 1);
     }
 }
+
+/// L4: a body the API accepts without the header is accepted with it (before, 1 MiB with the header, 2 MiB without).
+#[sqlx::test]
+async fn a_big_body_is_treated_the_same_with_and_without_a_request_id(pool: PgPool) {
+    let app = app(pool);
+    let big = |n: usize, c: char| Some(json!({ "name": c.to_string().repeat(n) }));
+    for n in [10, 1_500_000] {
+        // different names: the same name twice would be a conflict, which is not what is measured here
+        let without = call(&app, None, "POST", "/api/v1/aisles", big(n, 'x')).await.0;
+        let with = call(&app, Some(&format!("size-{n}-aaaa")), "POST", "/api/v1/aisles", big(n, 'y')).await.0;
+        assert_eq!(without, with, "{n} bytes: same answer with and without X-Request-Id");
+        assert_ne!(with, StatusCode::PAYLOAD_TOO_LARGE, "{n} bytes is under the limit");
+    }
+    let over = || big(kitchen_brain::BODY_LIMIT + 10, 'z');
+    assert_eq!(call(&app, None, "POST", "/api/v1/aisles", over()).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(call(&app, Some("size-over-0001"), "POST", "/api/v1/aisles", over()).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// L3: two requests that create the same new item at the same instant: exactly one of them created it.
+#[sqlx::test]
+async fn the_loser_of_a_simultaneous_create_does_not_report_created(pool: PgPool) {
+    let app = app(pool);
+    // names that are not alike: a near match would be offered as a question instead of being created
+    let words = ["Blorptan", "Vexlinum", "Quorzel", "Plimbus", "Snorvik", "Drabbleton", "Krellix", "Wumbato"];
+    for (round, word) in words.iter().enumerate() {
+        let name = word.to_string();
+        let send = |id: String| {
+            let app = app.clone();
+            let name = name.clone();
+            async move { call(&app, None, "POST", "/api/v1/inventory", Some(json!({ "requestId": id, "action": "out", "item": name, "create": true }))).await }
+        };
+        let (a, b) = tokio::join!(send(format!("race-{round}-aaaaaaaa")), send(format!("race-{round}-bbbbbbbb")));
+        assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK), "{} {}", a.1, b.1);
+        let made = [&a.1, &b.1].iter().filter(|r| r["created"] == true).count();
+        assert_eq!(made, 1, "round {round}: exactly one reply says created: {} / {}", a.1, b.1);
+        assert_eq!(a.1["item"]["id"], b.1["item"]["id"], "one item");
+    }
+}
+
+/// L6: the phone gets the household's zone from the server, the same one receipts are read in.
+#[sqlx::test]
+async fn the_phone_is_told_the_household_time_zone(pool: PgPool) {
+    let app = app(pool);
+    let (_, _, _) = call(&app, None, "GET", "/api/v1/kern", None).await;
+    let (status, kern, _) = call(&app, None, "GET", "/api/v1/kern", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(kern["tz"], kitchen_brain::DEFAULT_TZ);
+}
