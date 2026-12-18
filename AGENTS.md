@@ -193,10 +193,13 @@ consumption, scans barcodes or types quantities.
 - `ops/kb-test/` is a separate test copy for Kern (compose project `kb-test`,
   port 8611, its own database, made-up data from `seed.sh`). It never holds
   household data. How to run it: kern repo `docs/phase-0.5/kb-test-env.md`.
-- Database backups: `ops/backup-db.sh`, nightly from cron on NetBox at 03:30
-  UTC, to `~/kitchen/backups` and a copy in Avrana's `~/backups/kitchen-brain`,
-  30 days each. Restoring is tested. Each run reports to Home Assistant through
-  a webhook whose URL is in NetBox's `~/kitchen/backups/.ha-webhook` (not in git).
+- Database backups: `ops/backup-db.sh`, nightly from the G9 user crontab at 03:30 UTC (NetBox has no cron).
+  Target `KB_BACKUP_DIR`, default `/srv/kern/backups/kitchen-brain` (LUKS volume; the script falls back to
+  `~/kitchen/backups` with a warning until the owner creates it), files 0600 in a 0700 directory, age-encrypted
+  when `<dir>/.age-recipients` exists, 30 days kept, optional best-effort copy (`KB_BACKUP_COPY_TO`). The
+  encrypted off-site job in the Kern repo (`ops/g9/backup`) also covers this database once the owner enables it.
+  Test: `sh ops/test-backup-db.sh`. Owner steps: `docs/OWNER-STEPS.md`. Each run reports to Home Assistant through
+  a webhook whose URL is in `<dir>/.ha-webhook` (or `~/kitchen/backups/.ha-webhook`; not in git).
 - Alerts: `ha/kitchen_alerts.yaml` (HA package) watches:
   - Kitchen Brain's `/healthz`;
   - Parakeet and Piper;

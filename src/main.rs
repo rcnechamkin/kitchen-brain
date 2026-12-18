@@ -1,7 +1,8 @@
 use std::env;
 use std::net::SocketAddr;
 
-use kitchen_brain::{router, Config};
+use kitchen_brain::keys::KeyRing;
+use kitchen_brain::{router_with_keys, Config};
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
@@ -15,6 +16,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         kern_origin: env::var("KERN_ORIGIN").ok().filter(|o| !o.trim().is_empty()),
         kroger: kitchen_brain::kroger::Settings::load(&env::var("KROGER_ENV_FILE").unwrap_or_else(|_| kitchen_brain::kroger::SECRETS_FILE.into())),
     };
+    // Optional scoped keys (src/keys.rs); the household key stays the master key.
+    let spec = match env::var("BRAIN_SCOPED_KEYS_FILE").ok().filter(|p| !p.trim().is_empty()) {
+        Some(p) => std::fs::read_to_string(&p).map_err(|e| format!("BRAIN_SCOPED_KEYS_FILE {p}: {}", e.kind()))?,
+        None => env::var("BRAIN_SCOPED_KEYS").unwrap_or_default(),
+    };
+    let keys = KeyRing::parse(&spec)?;
+    if !keys.is_empty() && cfg.api_key.is_none() {
+        return Err("scoped keys need BRAIN_API_KEY (the household key) set as well".into());
+    }
+    for (name, scope) in keys.names() {
+        println!("key: {name} ({scope:?})");
+    }
     // Never the keys themselves.
     println!("kroger: {}", if cfg.kroger.is_some() { "on" } else { "off (no keys in secrets/kroger.env)" });
     if cfg.api_key.is_none() {
@@ -38,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("kitchen-brain listening on {addr}");
-    axum::serve(listener, router(db, cfg))
+    axum::serve(listener, router_with_keys(db, cfg, keys))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
