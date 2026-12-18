@@ -298,6 +298,10 @@ pub async fn proposal(db: &PgPool, reading: &Reading, tz: &str) -> AppResult<Val
             flags.push("arithmetic");
         }
         flags.dedup();
+        // A line only the model found, or one whose sum the model could not make add up, is never pre-answered: a person looks.
+        if note.added || flags.contains(&"arithmetic") {
+            certain = false;
+        }
         sum += l.price_cents.unwrap_or(0);
         let on_list: Option<String> = match &item {
             Some((id, _)) => {
