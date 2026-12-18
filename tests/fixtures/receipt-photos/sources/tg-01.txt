@@ -1,0 +1,13 @@
+TARGET
+Store T-1234  Made-Up Mall
+Order # 102030405
+12/12/2026 11:03 AM
+
+073-01-0123 SPAGHETTI 16OZ        1.49 F
+071-02-0456 GV YOGURT 32OZ        3.19 F
+Circle Offer                       -0.30
+Subtotal                            4.38
+Tax                                 0.00
+Total                               4.38
+DEBIT                               4.38
+THANK YOU FOR SHOPPING

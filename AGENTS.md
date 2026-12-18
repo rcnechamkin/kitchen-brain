@@ -20,6 +20,10 @@ consumption, scans barcodes or types quantities.
                    one normalizer per source, the startup backfill; its own SQL too; see `docs/products.md`
 - `src/receipts.rs` receipts: text and Kroger purchase-history JSON -> lines -> certain matches become BOUGHT
                    (through `store::bought_from_receipt`), the rest wait in the review queue; its own SQL; see `docs/receipts.md`
+- `src/ocr.rs`     photo -> text: image sniff, preprocess (grayscale, scale, contrast stretch, adaptive threshold, deskew), tesseract
+- `src/scan.rs`    photo receipts: `receipt_scans`, the background reading, the proposal a person checks, confirm / undo /
+                   discard, retention sweep; see `docs/receipts-photo-api.md`
+- `src/jobs.rs`    client of the optional kern-jobs runner (`receipt_extract`) and the validation of everything it says
 - `src/replenish.rs` buying rhythm ("usually every ~N days", how sure) from `store::stats`, and the `shaky` set
                    that breaks ties in Tonight's ranking; no quantities
 - `src/recipes.rs` recipe lines -> catalog items, "what can we make" ranking, recipe-page import (no model)
@@ -296,6 +300,22 @@ consumption, scans barcodes or types quantities.
   side) is the same purchase and is not logged twice. The same receipt (retailer + id, or content) again changes
   nothing. One BOUGHT per item per receipt; quantities and prices (integer cents) are kept, never used for stock.
   The synthetic fixtures are `tests/fixtures/receipts`; `fixtures/` is never read.
+- Photo receipts (`docs/receipts-photo-api.md`): `PUT /api/v1/receipts/scans/{uuid}` (a JPEG or PNG, up to 12 MiB, the
+  uuid makes a retry the same scan) reads in the background (preprocess, tesseract, `receipts::parse_text`, optionally the
+  job runner) into a proposal. **Nothing is applied until a person confirms** (`POST .../confirm` with their answer for each
+  line: item / new / ignore); the confirm goes through the same `receipts::ingest_one` with the receipt format `photo`.
+  A receipt purchase **ticks** the list line (it is not deleted); `receipt_lines.entry_id` makes `POST /receipts/{id}/undo`
+  exact. One global advisory lock (`7331001`) serialises receipt writes and `store::lock_item` serialises per item, so the
+  same trip as photo, text and Kroger JSON, and a tick-off before or after, are one purchase in any order. A tick-off
+  or a Pantry "Bought" right after a receipt BOUGHT (newest event, inside `RECEIPT_WINDOW`) adds nothing; un-ticking never
+  deletes a receipt's BOUGHT. Prices go to `price_observations` (item, retailer, day, cents; `GET /items/{id}/prices`).
+  The model, if any, is a suggestion: `jobs::validate` keeps a field only when the OCR text itself shows it.
+  **Retention**: photos live only in `RECEIPT_IMAGE_DIR` (files 0600, dir 0700) and are deleted on confirm or discard; an
+  unconfirmed scan and its photo expire after 7 days (a failed one after 1); the OCR text and the proposal stay with a
+  confirmed receipt.
+  Env: `RECEIPT_IMAGE_DIR` (unset = capture off), `TESSERACT_BIN`, `RECEIPT_OCR_PSM` (6), `RECEIPT_OCR_SECS` (120),
+  `RECEIPT_PREPROCESS=off|light|full` (light), `RECEIPT_MODEL=off|auto|always` (auto), `RECEIPT_MODEL_WAIT_SECS` (90), `KERN_JOBS_URL`,
+  `KERN_JOBS_TOKEN_FILE`. The eval harness is `tests/receipt_eval.rs` with `tools/receipt-eval/`.
 - Buying rhythm (`GET /api/v1/replenish`): usual gap in days, confidence, and "due" (the existing rule). Tonight's
   ranking has one more key after missing, check and low: fewer Have lines whose item is overdue by its own
   rhythm (`replenish::shaky`). With no history the order is exactly as before.
@@ -407,7 +427,7 @@ consumption, scans barcodes or types quantities.
 
 ## Not built yet
 HTTPS and access away from home (and with it Web Push and Siri Shortcuts from
-outside the house), sign-in, database backup, price history, posting a receipt from the phone, photo OCR,
+outside the house), sign-in, database backup,
 managing lists from the app, a Mealie
 bridge, and the Home Assistant to-do entity. See
 `docs/research/2026-12-11-next.md`.

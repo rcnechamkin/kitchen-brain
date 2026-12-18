@@ -1,0 +1,59 @@
+{
+  "id": "fm-06",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-13",
+  "time": "12:48",
+  "receiptId": "4821009311772488",
+  "subtotalCents": 1143,
+  "totalCents": 1143,
+  "savingsCents": 100,
+  "arithmeticOff": false,
+  "notItems": 5,
+  "lines": [
+    {
+      "name": "TORTILLA CHIPS",
+      "qty": 1,
+      "size": "13 OZ",
+      "priceCents": 349,
+      "code": null,
+      "item": "Tortilla chip",
+      "itemCertain": true
+    },
+    {
+      "name": "SALSA",
+      "qty": 1,
+      "size": "16 OZ",
+      "priceCents": 329,
+      "code": null,
+      "item": "Salsa",
+      "itemCertain": true
+    },
+    {
+      "name": "AVOCADOS",
+      "qty": 4,
+      "size": "",
+      "priceCents": 356,
+      "code": null,
+      "item": "Avocado",
+      "itemCertain": true
+    },
+    {
+      "name": "LIMES",
+      "qty": 1,
+      "size": "",
+      "priceCents": 100,
+      "code": null,
+      "item": "Lime",
+      "itemCertain": true
+    },
+    {
+      "name": "CILANTRO",
+      "qty": 1,
+      "size": "",
+      "priceCents": 99,
+      "code": null,
+      "item": "Cilantro",
+      "itemCertain": true
+    }
+  ]
+}

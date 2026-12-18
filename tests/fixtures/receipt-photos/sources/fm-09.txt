@@ -1,0 +1,31 @@
+FRED MEYER
+Store 123  Made-Up Plaza
+Portland OR
+
+11/28/2026 03:55 PM
+TC# 4821 0093 1176 5540
+
+BANANAS
+2.31 lb @ 0.59/lb                 1.36 F
+APPLES 3 LB                       4.49 F
+STRAWBERRIES 16 OZ                3.99 F
+LETTUCE                           2.49 F
+TOMATOES
+1.4 lb @ 1.99/lb                  2.79 F
+MILK 1 GAL                        3.49 F
+EGGS 12 CT                        6.58 F
+2 @ 3.29
+BACON 12 OZ                       6.29 F
+BREAD                             2.49 F
+ORANGE JUICE 52 OZ                3.99 F
+SALMON
+1.18 lb @ 9.99/lb                11.79 F
+DISH SOAP                         3.49 T
+PAPER PLATES 50 CT                3.99 T
+DOG FOOD 30 LB                   29.99 T
+SAVINGS                            -2.25
+SUBTOTAL                           84.97
+TAX                                 3.09
+TOTAL                              88.06
+MASTERCARD                         88.06
+THANK YOU FOR SHOPPING

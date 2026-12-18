@@ -1,0 +1,59 @@
+{
+  "id": "tg-04",
+  "retailer": "target",
+  "purchasedAt": "2026-11-26",
+  "time": "10:12",
+  "receiptId": "102029100",
+  "subtotalCents": 3445,
+  "totalCents": 3680,
+  "savingsCents": 250,
+  "arithmeticOff": false,
+  "notItems": 6,
+  "lines": [
+    {
+      "name": "COFFEE",
+      "qty": 1,
+      "size": "12OZ",
+      "priceCents": 849,
+      "code": "072-01-0777",
+      "item": "Coffee",
+      "itemCertain": true
+    },
+    {
+      "name": "CAT LITTER",
+      "qty": 1,
+      "size": "20LB",
+      "priceCents": 1299,
+      "code": "070-02-4410",
+      "item": "Cat litter",
+      "itemCertain": true
+    },
+    {
+      "name": "SHAMPOO",
+      "qty": 1,
+      "size": "13OZ",
+      "priceCents": 599,
+      "code": "250-01-3321",
+      "item": "Shampoo",
+      "itemCertain": true
+    },
+    {
+      "name": "CONDITIONER",
+      "qty": 1,
+      "size": "13OZ",
+      "priceCents": 599,
+      "code": "250-01-3322",
+      "item": "Conditioner",
+      "itemCertain": true
+    },
+    {
+      "name": "TOOTHPASTE",
+      "qty": 1,
+      "size": "4.1OZ",
+      "priceCents": 349,
+      "code": "250-02-1100",
+      "item": "Toothpaste",
+      "itemCertain": true
+    }
+  ]
+}

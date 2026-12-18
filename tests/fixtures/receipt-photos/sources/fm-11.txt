@@ -1,0 +1,16 @@
+FRED MEYER
+Store 123  Made-Up Plaza
+Portland OR
+
+12/10/26 11:03 PM
+TC# 4821 0093 1177 1422
+
+ICE CREAM 48 OZ                   5.99 F
+FROZEN PIZZA                      7.49 F
+HOT DOGS 8 CT                     3.49 F
+KETCHUP 20 OZ                     2.29 F
+YELLOW MUSTARD 8 OZ               1.29 F
+SUBTOTAL                           20.55
+TOTAL                              20.55
+VISA                               20.55
+THANK YOU FOR SHOPPING

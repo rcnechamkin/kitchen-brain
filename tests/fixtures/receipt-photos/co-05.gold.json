@@ -1,0 +1,50 @@
+{
+  "id": "co-05",
+  "retailer": "costco",
+  "purchasedAt": "2026-12-16",
+  "time": "12:12",
+  "receiptId": "210-880-1-307",
+  "subtotalCents": 4796,
+  "totalCents": 4796,
+  "savingsCents": 200,
+  "arithmeticOff": true,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "COFFEE",
+      "qty": 1,
+      "size": "2.5 LB",
+      "priceCents": 1699,
+      "code": "1052237",
+      "item": "Coffee",
+      "itemCertain": true
+    },
+    {
+      "name": "PEANUT BUTTER",
+      "qty": 1,
+      "size": "28 OZ",
+      "priceCents": 799,
+      "code": "1089211",
+      "item": "Peanut Butter",
+      "itemCertain": true
+    },
+    {
+      "name": "HONEY",
+      "qty": 1,
+      "size": "3 LB",
+      "priceCents": 1199,
+      "code": "1012204",
+      "item": "Honey",
+      "itemCertain": true
+    },
+    {
+      "name": "KS GRANOLA BARS",
+      "qty": 1,
+      "size": "40 CT",
+      "priceCents": 1299,
+      "code": "1330874",
+      "item": "Granola bars",
+      "itemCertain": false
+    }
+  ]
+}

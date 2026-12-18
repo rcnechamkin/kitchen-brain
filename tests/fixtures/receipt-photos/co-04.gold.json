@@ -1,0 +1,59 @@
+{
+  "id": "co-04",
+  "retailer": "costco",
+  "purchasedAt": "2026-11-30",
+  "time": "10:05",
+  "receiptId": "123-455-7-630",
+  "subtotalCents": 5933,
+  "totalCents": 5933,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "MILK",
+      "qty": 1,
+      "size": "2 GAL",
+      "priceCents": 569,
+      "code": "1100229",
+      "item": "Milk",
+      "itemCertain": true
+    },
+    {
+      "name": "EGGS",
+      "qty": 1,
+      "size": "24CT",
+      "priceCents": 749,
+      "code": "1000001",
+      "item": "Eggs",
+      "itemCertain": true
+    },
+    {
+      "name": "GREEK YOGURT",
+      "qty": 1,
+      "size": "48 OZ",
+      "priceCents": 799,
+      "code": "1049553",
+      "item": "Greek yogurt",
+      "itemCertain": true
+    },
+    {
+      "name": "SALMON",
+      "qty": 1,
+      "size": "3.12 lb",
+      "priceCents": 3117,
+      "code": "1233417",
+      "item": "Salmon",
+      "itemCertain": true
+    },
+    {
+      "name": "STRAWBERRIES",
+      "qty": 1,
+      "size": "2 LB",
+      "priceCents": 699,
+      "code": "34231",
+      "item": "Strawberry",
+      "itemCertain": true
+    }
+  ]
+}

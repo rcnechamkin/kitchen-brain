@@ -1,0 +1,59 @@
+{
+  "id": "tg-08",
+  "retailer": "target",
+  "purchasedAt": "2026-12-01",
+  "time": "19:21",
+  "receiptId": "102029980",
+  "subtotalCents": 2145,
+  "totalCents": 2178,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "ICE CREAM",
+      "qty": 1,
+      "size": "48OZ",
+      "priceCents": 549,
+      "code": "071-08-0101",
+      "item": "Ice cream",
+      "itemCertain": true
+    },
+    {
+      "name": "POPCORN",
+      "qty": 1,
+      "size": "",
+      "priceCents": 299,
+      "code": "071-06-0500",
+      "item": "Popcorn",
+      "itemCertain": true
+    },
+    {
+      "name": "CHOCOLATE CHIP",
+      "qty": 1,
+      "size": "12OZ",
+      "priceCents": 349,
+      "code": "071-06-0640",
+      "item": "Chocolate chip",
+      "itemCertain": true
+    },
+    {
+      "name": "SPARKLING WATER",
+      "qty": 1,
+      "size": "12PK",
+      "priceCents": 549,
+      "code": "071-09-0201",
+      "item": "Sparkling water",
+      "itemCertain": true
+    },
+    {
+      "name": "PAPER PLATES",
+      "qty": 1,
+      "size": "50CT",
+      "priceCents": 399,
+      "code": "249-07-0050",
+      "item": "Paper plates",
+      "itemCertain": true
+    }
+  ]
+}

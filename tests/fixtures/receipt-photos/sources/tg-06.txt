@@ -1,0 +1,15 @@
+TARGET
+Store T-1234  Made-Up Mall
+Order # 102030720
+12/13/2026 09:58 AM
+
+249-03-1002 DISH SOAP 19OZ        3.69 T
+249-03-1040 HAND SOAP 11OZ        2.99 T
+249-03-2201 CLOROX WIPES 75CT     4.49 T
+249-03-2211 GLASS CLEANER 23OZ    2.99 T
+250-05-0066 RAZORS 4CT           12.99 T
+Subtotal                           27.15
+Tax                                 2.24
+Total                              29.39
+DEBIT                              29.39
+THANK YOU FOR SHOPPING

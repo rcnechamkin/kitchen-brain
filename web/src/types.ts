@@ -339,3 +339,80 @@ export interface ReceiptReview {
   total: number;
   lines: ReceiptLine[];
 }
+
+// ---- Photo receipts (docs/receipts-photo-api.md) ----
+
+export type ScanState = "queued" | "reading" | "extracting" | "ready" | "failed" | "confirmed" | "discarded";
+
+export interface ScanItem {
+  id: string;
+  name: string;
+  how?: "name" | "gtin" | "alias";
+}
+
+export interface ScanLine {
+  n: number;
+  raw: string;
+  name: string;
+  quantity: number;
+  size: string;
+  priceCents: number | null;
+  code: string | null;
+  item: ScanItem | null;
+  certain: boolean;
+  candidates: { id: string; name: string }[];
+  flags: ("price" | "name" | "arithmetic" | "model")[];
+  onList: { list: string } | null;
+  ignored: boolean;
+}
+
+export interface ScanProposal {
+  retailer: string | null;
+  purchasedAt: string | null;
+  time: string | null;
+  totalCents: number | null;
+  subtotalCents: number | null;
+  sumCents: number;
+  checks: { store: "ok" | "missing"; date: "ok" | "missing" | "odd"; arithmetic: "ok" | "off" | "unknown" };
+  model: "off" | "used" | "failed" | "skipped";
+  sameTrip: { receiptId: string; retailer: string; purchasedAt: string; lines: number } | null;
+  lines: ScanLine[];
+}
+
+export interface ScanView {
+  id: string;
+  state: ScanState;
+  step: string;
+  createdAt: string;
+  error: string | null;
+  receiptId: string | null;
+  proposal: ScanProposal | null;
+}
+
+export interface CaptureInfo {
+  enabled: boolean;
+  reason: string | null;
+  maxBytes: number;
+}
+
+export type ConfirmLine =
+  | { n: number; action: "item"; itemId: string; name?: string; quantity?: number; priceCents?: number | null; remember?: boolean }
+  | { n: number; action: "ignore"; remember?: boolean }
+  | { n: number; action: "new"; itemName: string; name?: string; quantity?: number; priceCents?: number | null };
+
+export interface ConfirmBody {
+  retailer: string | null;
+  purchasedAt: string | null;
+  time: string | null;
+  totalCents: number | null;
+  lines: ConfirmLine[];
+}
+
+export interface ConfirmResult {
+  receiptId: string;
+  duplicate: boolean;
+  counts: { bought: number; covered: number; ignored: number; created: number };
+  ticked: string[];
+  stocked: string[];
+  lines: { n: number; status: "bought" | "covered" | "ignored"; item: { id: string; name: string } | null }[];
+}

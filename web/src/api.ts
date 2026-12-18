@@ -1,5 +1,5 @@
 import { state } from "./state";
-import type { Added, Aisle, CartReport, Category, Entry, KInfo, KLocation, KProduct, KrogerStatus, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, ReceiptAlias, ReceiptReview, Recipe, RecipeDraft, Rhythm, Shopper, Staple, StockChange, Tonight } from "./types";
+import type { Added, Aisle, CaptureInfo, CartReport, Category, ConfirmBody, ConfirmResult, Entry, KInfo, KLocation, KProduct, KrogerStatus, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, ReceiptAlias, ReceiptReview, Recipe, RecipeDraft, Rhythm, ScanView, Shopper, Staple, StockChange, Tonight } from "./types";
 
 export class HttpError extends Error {
   constructor(
@@ -45,6 +45,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function authHeaders(): Record<string, string> {
+  return headers();
 }
 
 /** The one cart send in flight (or lost): taps while it is unanswered reuse its id, so a double tap or a retry after a
@@ -125,6 +129,15 @@ export const api = {
   receiptAliases: () => call<{ aliases: ReceiptAlias[] }>("GET", "/receipts/aliases"),
   forgetReceiptAlias: (a: { kind: string; key: string }) => call<unknown>("DELETE", `/receipts/aliases?kind=${encodeURIComponent(a.kind)}&key=${encodeURIComponent(a.key)}`),
   ignoreReceiptLine: (id: string) => call<unknown>("POST", `/receipts/lines/${id}/ignore`, {}),
+  /** Photo receipts (docs/receipts-photo-api.md). */
+  capture: () => call<CaptureInfo>("GET", "/receipts/capture"),
+  scans: () => call<{ scans: ScanView[] }>("GET", "/receipts/scans"),
+  scan: (id: string) => call<ScanView>("GET", `/receipts/scans/${id}`),
+  receiptItems: (q: string) => call<{ items: { id: string; name: string }[] }>("GET", `/receipts/items?q=${encodeURIComponent(q)}`),
+  confirmScan: (id: string, body: ConfirmBody) => call<ConfirmResult>("POST", `/receipts/scans/${id}/confirm`, body),
+  discardScan: (id: string) => call<unknown>("POST", `/receipts/scans/${id}/discard`, {}),
+  undoReceipt: (id: string) => call<unknown>("POST", `/receipts/${id}/undo`, {}),
+  itemPrices: (id: string) => call<{ prices: { retailer: string; day: string; cents: number; quantity: number; size: string }[] }>("GET", `/items/${id}/prices`),
   /** The export, fetched with the key (a plain link can't send it). */
   exportFile: async (): Promise<Blob> => {
     const res = await fetch("/api/v1/export", { headers: headers() });

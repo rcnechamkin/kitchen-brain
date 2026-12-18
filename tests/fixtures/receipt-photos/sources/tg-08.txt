@@ -1,0 +1,15 @@
+TARGET
+Store T-1234  Made-Up Mall
+Order # 102029980
+12/01/2026 07:21 PM
+
+071-08-0101 ICE CREAM 48OZ        5.49 F
+071-06-0500 POPCORN               2.99 F
+071-06-0640 CHOCOLATE CHIP 12OZ   3.49 F
+071-09-0201 SPARKLING WATER 12PK  5.49 F
+249-07-0050 PAPER PLATES 50CT     3.99 T
+Subtotal                           21.45
+Tax                                 0.33
+Total                              21.78
+VISA                               21.78
+THANK YOU FOR SHOPPING

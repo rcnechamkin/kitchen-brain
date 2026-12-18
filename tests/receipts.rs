@@ -316,7 +316,8 @@ async fn a_receipt_older_than_a_run_out_is_history_only(pool: PgPool) {
     let after = (Utc::now() - Duration::hours(2)).to_rfc3339();
     post(&app, json!({ "retailer": "fred meyer", "purchasedAt": after, "text": "MILK 3.49 F\nTC# 10" })).await;
     assert_eq!(state(&pool, "milk").await, "STOCKED");
-    assert_eq!(count(&pool, "list_entries").await, 0);
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM list_entries WHERE NOT checked").fetch_one(&pool).await.unwrap();
+    assert_eq!(open, 0, "ticked off the list by the receipt");
 }
 
 #[sqlx::test]

@@ -1,0 +1,32 @@
+{
+  "id": "tg-01",
+  "retailer": "target",
+  "purchasedAt": "2026-12-12",
+  "time": "11:03",
+  "receiptId": "102030405",
+  "subtotalCents": 438,
+  "totalCents": 438,
+  "savingsCents": 30,
+  "arithmeticOff": false,
+  "notItems": 5,
+  "lines": [
+    {
+      "name": "SPAGHETTI",
+      "qty": 1,
+      "size": "16OZ",
+      "priceCents": 149,
+      "code": "073-01-0123",
+      "item": "Spaghetti",
+      "itemCertain": true
+    },
+    {
+      "name": "GV YOGURT",
+      "qty": 1,
+      "size": "32OZ",
+      "priceCents": 319,
+      "code": "071-02-0456",
+      "item": "Yogurt",
+      "itemCertain": false
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "id": "mk-04",
+  "retailer": "hearth_and_crumb_bakery",
+  "purchasedAt": "2026-12-07",
+  "time": "08:21",
+  "receiptId": "55012",
+  "subtotalCents": null,
+  "totalCents": 2750,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 2,
+  "lines": [
+    {
+      "name": "Sourdough",
+      "qty": 1,
+      "size": "",
+      "priceCents": 800,
+      "code": null,
+      "item": "Sourdough bread",
+      "itemCertain": false
+    },
+    {
+      "name": "Croissant",
+      "qty": 2,
+      "size": "",
+      "priceCents": 900,
+      "code": null,
+      "item": "Croissant",
+      "itemCertain": true
+    },
+    {
+      "name": "Baguette",
+      "qty": 1,
+      "size": "",
+      "priceCents": 450,
+      "code": null,
+      "item": "Baguette",
+      "itemCertain": true
+    },
+    {
+      "name": "Bagel",
+      "qty": 4,
+      "size": "",
+      "priceCents": 600,
+      "code": null,
+      "item": "Bagel",
+      "itemCertain": true
+    }
+  ]
+}

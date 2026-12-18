@@ -1,0 +1,41 @@
+{
+  "id": "co-01",
+  "retailer": "costco",
+  "purchasedAt": "2026-12-10",
+  "time": "14:20",
+  "receiptId": "123-456-4-789",
+  "subtotalCents": 4547,
+  "totalCents": 4547,
+  "savingsCents": 300,
+  "arithmeticOff": false,
+  "notItems": 5,
+  "lines": [
+    {
+      "name": "EGGS",
+      "qty": 1,
+      "size": "24CT",
+      "priceCents": 749,
+      "code": "1000001",
+      "item": "Eggs",
+      "itemCertain": true
+    },
+    {
+      "name": "KS BATH TISSUE",
+      "qty": 1,
+      "size": "30 ROLL",
+      "priceCents": 2199,
+      "code": "1850733",
+      "item": "Toilet Paper",
+      "itemCertain": false
+    },
+    {
+      "name": "OLIVE OIL",
+      "qty": 1,
+      "size": "2L",
+      "priceCents": 1899,
+      "code": "1417444",
+      "item": "Olive Oil",
+      "itemCertain": true
+    }
+  ]
+}

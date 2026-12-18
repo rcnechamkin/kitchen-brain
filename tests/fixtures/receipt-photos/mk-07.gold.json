@@ -1,0 +1,59 @@
+{
+  "id": "mk-07",
+  "retailer": "natural_grocers",
+  "purchasedAt": "2026-12-10",
+  "time": "17:10",
+  "receiptId": "330418",
+  "subtotalCents": 2481,
+  "totalCents": 2559,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "ORG MILK",
+      "qty": 1,
+      "size": "64OZ",
+      "priceCents": 549,
+      "code": null,
+      "item": "Milk",
+      "itemCertain": false
+    },
+    {
+      "name": "EGGS",
+      "qty": 1,
+      "size": "12CT",
+      "priceCents": 599,
+      "code": null,
+      "item": "Eggs",
+      "itemCertain": true
+    },
+    {
+      "name": "BULK ALMONDS",
+      "qty": 1,
+      "size": "0.55 lb",
+      "priceCents": 385,
+      "code": null,
+      "item": "Almond",
+      "itemCertain": false
+    },
+    {
+      "name": "KOMBUCHA",
+      "qty": 1,
+      "size": "16OZ",
+      "priceCents": 349,
+      "code": null,
+      "item": null,
+      "itemCertain": false
+    },
+    {
+      "name": "TOOTHPASTE",
+      "qty": 1,
+      "size": "4OZ",
+      "priceCents": 599,
+      "code": null,
+      "item": "Toothpaste",
+      "itemCertain": true
+    }
+  ]
+}

@@ -106,11 +106,9 @@ small function in `store.rs` (`bought_from_receipt`), because the inventory rule
 
 ### Known gaps
 
-- **Tick-off after receipt.** If a receipt is ingested first and the same item is ticked off on a
-  list *later* within the window, the tick-off writes its own BOUGHT (the existing path is not
-  changed). Receipts arrive after shopping in practice, so this should be rare. Making the
-  tick-off path look for a receipt-sourced event is a store.rs change to a core rule: left to the
-  owner (see the report).
+- **Tick-off after receipt** (closed in sprint 2). A tick-off (and the Pantry's "Bought") whose item's newest event is a
+  receipt BOUGHT inside `RECEIPT_WINDOW` adds nothing (`store::receipt_has_it`); a receipt ticks the list line instead of
+  deleting it, so either order is one purchase. Un-ticking never deletes a receipt's BOUGHT.
 - A wrong "remember" logs wrong purchases silently on later receipts. So nothing is remembered unless
   the person ticks "Remember this next time" (API default false), and "Saved answers" on the review screen
   lists each one with a Forget button (`DELETE /receipts/aliases`). Forgetting does not undo purchases
@@ -144,10 +142,34 @@ the voice "what can we make" through `ranked_recipes` in `lib.rs`.
 Kitchen sheet -> "Receipts to check (N)" (only when something waits). One line at a time: what the
 receipt printed (name, size, price, store, day), one button per suggested item, "Not an item" and
 "Skip". Same sheet, row and hairline conventions as the rest of the app; no new element types, no
-inline styles, no network beyond `/api/v1`. Posting a receipt from the phone is not built (paste it
-with the API or a Shortcut); the screen is the confirm/ignore queue.
+inline styles, no network beyond `/api/v1`. A receipt can also be photographed from the phone: see section 7.
 
 ## 6. Migrations
 
 `0020_receipts.sql`: `receipt` as an `item_events.source`, `receipts`, `receipt_lines` (with its
 rollback notes). `0021_receipt_aliases.sql`: what a person confirmed.
+
+## 7. Photos (sprint 2)
+
+Photograph -> `PUT /api/v1/receipts/scans/{uuid}` -> preprocess, tesseract (local, no network), `parse_text` -> a proposal
+-> a person checks it (each line: the match, another item, a new item, or ignore; store and day are required) -> confirm
+-> purchases through the same rules as text (`format = photo`, ticks the list, price history), with **undo**
+(`POST /receipts/{id}/undo`). The full contract is `docs/receipts-photo-api.md`.
+
+- OCR noise is repaired in the parser, not guessed: digit confusables inside price/date tokens (`O`->0, `l`->1, `@`->0,
+  `2626` -> `2026`), a comma decimal, a glued flag (`3.49F`), edge marks (`|`, `!`, `{`) and a lone mark at the line start.
+  Dates need a year; month names work; a date printed beside "exp", "valid thru", "return by" is never the purchase date
+  (rev2 L8); a shop name that is none of the known chains is offered as a guess (`checks.store = "guess"`).
+- A brand or description printed on the line above an item joins it ("ORGANIC VALLEY / WHOLE MILK 1 GAL"), so it does not
+  match "Milk" by name alone.
+- The model step is optional (`RECEIPT_MODEL`), asks the kern-jobs runner (`receipt_extract`) and may fill a missing store,
+  date or total and add a line the parser missed, but only when the OCR text shows it (words found, price a printed price,
+  arithmetic holds); a repaired name is only a suggestion; a model-made match is never certain. Absent, slow, failing or
+  wrong = the deterministic reading, unchanged.
+- **Retention**: see AGENTS.md; the photo is deleted when the receipt is confirmed or the scan discarded.
+- Migrations: `0033_receipt_scans.sql` (scans, the `photo` format, `receipt_lines.entry_id`), `0034_price_observations.sql`
+  (prices, `receipts.day`).
+- **Preprocessing** (`RECEIPT_PREPROCESS`): `light` (default) scales to about 1400-2600 px wide, stretches contrast and deskews
+  without binarising; `full` also binarises (adaptive threshold); `off` sends the photo as is. On the 37 degraded synthetic
+  photos (deterministic arm, line F1): light 0.60, off 0.50, full 0.42; median time 2.4 s, 0.2 s, 1.9 s (G9, 2 threads).
+  Synthetic renders are not real phone photos: re-measure on real receipts before trusting these.

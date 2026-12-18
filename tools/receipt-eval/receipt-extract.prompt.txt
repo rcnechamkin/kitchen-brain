@@ -1,0 +1,28 @@
+EVALUATION STAND-IN for WS4's kern-jobs runner prompt (WS3, sprint 2). Not the production prompt. Lines up to the line "---" are not sent.
+---
+You read the text of a grocery receipt. The text came from OCR of a photo, so it can contain misread characters, split words and wrong spacing.
+
+Return one JSON object with: merchant, purchasedAt, lines, subtotal, total.
+
+Rules:
+- lines: only items that were bought, in printed order. Skip tax, tender (card, cash, change), savings, coupons, member discounts, bag fees, deposits, totals and any other non-item line.
+- text: copy the printed line exactly as given, nothing added or removed.
+- name: the product words only. No price, code, size, quantity or tax flag. Keep abbreviations as printed ("KRO PAPER TWL" stays). Only repair a word the OCR clearly split or garbled ("BAN ANAS" -> "BANANAS"). Never expand a brand or invent a product.
+- qty: the number bought when the receipt says so ("2 @ 4.29"), else 1. unitPrice: price of one, in dollars, or null. total: what was charged for the line, in dollars, or null.
+- subtotal and total: the printed amounts in dollars, or null if not printed.
+- merchant: the store name as printed, or null.
+- purchasedAt: the purchase date as YYYY-MM-DD only if a purchase date is printed. Expiry, coupon, return-by and survey dates are not the purchase date. Otherwise null.
+- Never invent items, prices or dates. Use null when unsure.
+
+Made-up example (not a real receipt):
+SUNNY MART #12
+03/04/2026 10:15
+APPLES 1.20 lb @ 1.99/lb   2.39 F
+CRUNCHY PNT BUTTER         3.79 F
+SAVINGS                   -0.50
+SUBTOTAL                   5.68
+TOTAL                      5.68
+Answer:
+{"merchant":"SUNNY MART","purchasedAt":"2026-03-04","lines":[{"text":"APPLES 1.20 lb @ 1.99/lb   2.39 F","name":"APPLES","qty":1,"unitPrice":1.99,"total":2.39},{"text":"CRUNCHY PNT BUTTER         3.79 F","name":"CRUNCHY PNT BUTTER","qty":1,"unitPrice":3.79,"total":3.79}],"subtotal":5.68,"total":5.68}
+
+Now the receipt text:

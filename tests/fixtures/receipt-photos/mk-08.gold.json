@@ -1,0 +1,50 @@
+{
+  "id": "mk-08",
+  "retailer": "riverbend_farmers_market",
+  "purchasedAt": "2026-12-13",
+  "time": null,
+  "receiptId": null,
+  "subtotalCents": null,
+  "totalCents": 3600,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "Strawberry jam",
+      "qty": 1,
+      "size": "",
+      "priceCents": 800,
+      "code": null,
+      "item": "Jam",
+      "itemCertain": false
+    },
+    {
+      "name": "Apple butter",
+      "qty": 1,
+      "size": "",
+      "priceCents": 900,
+      "code": null,
+      "item": "Apple butter",
+      "itemCertain": true
+    },
+    {
+      "name": "Pickles",
+      "qty": 1,
+      "size": "",
+      "priceCents": 700,
+      "code": null,
+      "item": "Pickle",
+      "itemCertain": true
+    },
+    {
+      "name": "Maple syrup",
+      "qty": 1,
+      "size": "8oz",
+      "priceCents": 1200,
+      "code": null,
+      "item": "Maple Syrup",
+      "itemCertain": true
+    }
+  ]
+}

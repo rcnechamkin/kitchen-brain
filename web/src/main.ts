@@ -4,6 +4,7 @@ import { checkStatus, loadOrigin, onKernChange, pairFromAddress } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
+import { flushScans } from "./scan";
 import { askWho, openAislePicker } from "./sheet";
 import { state } from "./state";
 import { notify } from "./notice";
@@ -61,9 +62,10 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return markSeen();
   void keepAwake();
   void sync();
+  flushScans();
   if (state.view === "kern") void checkStatus();
 });
-addEventListener("online", () => void sync());
+addEventListener("online", () => (void sync(), flushScans()));
 addEventListener("offline", () => {
   state.online = false;
   render();
@@ -91,5 +93,6 @@ keyFromAddress();
 pairFromAddress();
 render();
 void sync();
+flushScans();
 void loadNames();
 void loadOrigin().then(checkStatus);

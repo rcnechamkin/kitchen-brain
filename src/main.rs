@@ -2,7 +2,7 @@ use std::env;
 use std::net::SocketAddr;
 
 use kitchen_brain::keys::KeyRing;
-use kitchen_brain::{router_with_keys, Config};
+use kitchen_brain::{router_full, Config};
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
@@ -66,10 +66,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => println!("enrichment: off (set ENRICHMENT=on to look up product facts online)"),
     }
 
+    // Photo receipts: finish scans a restart interrupted, and delete photos past retention.
+    let scan = kitchen_brain::scan::ScanCfg::from_env();
+    println!(
+        "receipt photos: {}, job runner: {}",
+        if scan.dir.is_some() { "on (RECEIPT_IMAGE_DIR set)" } else { "off (set RECEIPT_IMAGE_DIR)" },
+        if scan.jobs.is_some() { "on" } else { "off (optional)" }
+    );
+    let scan = std::sync::Arc::new(scan);
+    kitchen_brain::scan::spawn_sweeper(db.clone());
+    tokio::spawn(kitchen_brain::scan::resume(db.clone(), scan.clone(), cfg.tz.clone()));
+
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("kitchen-brain listening on {addr}");
-    axum::serve(listener, router_with_keys(db, cfg, keys))
+    axum::serve(listener, router_full(db, cfg, keys, scan))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

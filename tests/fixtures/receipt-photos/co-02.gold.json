@@ -1,0 +1,59 @@
+{
+  "id": "co-02",
+  "retailer": "costco",
+  "purchasedAt": "2026-12-12",
+  "time": "11:38",
+  "receiptId": "210-871-9-022",
+  "subtotalCents": 4595,
+  "totalCents": 4595,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "ROTISSERIE CHICKEN",
+      "qty": 1,
+      "size": "",
+      "priceCents": 499,
+      "code": "87745",
+      "item": "Rotisserie chicken",
+      "itemCertain": true
+    },
+    {
+      "name": "KS ORGANIC BANANAS",
+      "qty": 1,
+      "size": "3LB",
+      "priceCents": 199,
+      "code": "30669",
+      "item": "Banana",
+      "itemCertain": false
+    },
+    {
+      "name": "KS BUTTER",
+      "qty": 1,
+      "size": "4 CT",
+      "priceCents": 1099,
+      "code": "20285",
+      "item": "Butter",
+      "itemCertain": false
+    },
+    {
+      "name": "KS ALMOND BUTTER",
+      "qty": 1,
+      "size": "27 OZ",
+      "priceCents": 899,
+      "code": "1244558",
+      "item": "Almond butter",
+      "itemCertain": false
+    },
+    {
+      "name": "BACON",
+      "qty": 1,
+      "size": "4 PK",
+      "priceCents": 1899,
+      "code": "1128273",
+      "item": "Bacon",
+      "itemCertain": true
+    }
+  ]
+}

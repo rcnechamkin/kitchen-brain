@@ -1,0 +1,20 @@
+FRED MEYER
+Store 123  Made-Up Plaza
+Portland OR
+
+12/14/2026 05:42 PM
+TC# 4821 0093 1177 2650
+
+BANANAS
+1.62 lb @ 0.59/lb                 0.96 F
+EGGS 12 CT                        3.29 F
+MILK 1 GAL                        3.49 F
+BUTTER                            8.58 F
+2 @ 4.29
+BREAD                             2.49 F
+CHEDDAR CHEESE                    4.49 F
+SAVINGS                            -0.50
+SUBTOTAL                           22.80
+TOTAL                              22.80
+VISA                               22.80
+THANK YOU FOR SHOPPING

@@ -1,0 +1,77 @@
+{
+  "id": "fm-12",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-11-22",
+  "time": "13:31",
+  "receiptId": "4821009311762019",
+  "subtotalCents": 1561,
+  "totalCents": 1561,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "PEPPERS",
+      "qty": 1,
+      "size": "3 CT",
+      "priceCents": 399,
+      "code": null,
+      "item": null,
+      "itemCertain": false
+    },
+    {
+      "name": "CUCUMBER",
+      "qty": 1,
+      "size": "",
+      "priceCents": 79,
+      "code": null,
+      "item": "Cucumber",
+      "itemCertain": true
+    },
+    {
+      "name": "CELERY",
+      "qty": 1,
+      "size": "",
+      "priceCents": 249,
+      "code": null,
+      "item": "Celery",
+      "itemCertain": true
+    },
+    {
+      "name": "SWEET POTATOES",
+      "qty": 1,
+      "size": "2.60 lb",
+      "priceCents": 257,
+      "code": null,
+      "item": "Sweet Potatoes",
+      "itemCertain": true
+    },
+    {
+      "name": "KALE",
+      "qty": 1,
+      "size": "",
+      "priceCents": 199,
+      "code": null,
+      "item": "Kale",
+      "itemCertain": true
+    },
+    {
+      "name": "MUSHROOMS",
+      "qty": 1,
+      "size": "8 OZ",
+      "priceCents": 279,
+      "code": null,
+      "item": "Mushroom",
+      "itemCertain": true
+    },
+    {
+      "name": "GREEN ONIONS",
+      "qty": 1,
+      "size": "",
+      "priceCents": 99,
+      "code": null,
+      "item": "Green onion",
+      "itemCertain": true
+    }
+  ]
+}
