@@ -11,11 +11,16 @@ intents:
           - "(add|put) {shop_item} (to|on) [the|my] {shop_list} list"
       - sentences:
           - "(add|put) {shop_item} (to|on) [the|my] list"
+      # "...Costco list for this weekend": the reason is spoken, not stored (stock is coarse on purpose).
+      - sentences:
+          - "(add|put) {shop_item} (to|on) [the|my] {shop_list} list for {purpose}"
+          - "(add|put) {shop_item} (to|on) [the|my] list for {purpose}"
       - sentences:
           - "(I'm|I am|we're|we are) [all] out of {shop_item}"
           - "(I|we) ran out of {shop_item}"
           - "(I've|we've|I have|we have) run out of {shop_item}"
           - "(I|we) need [more] {shop_item}"
+          - "out of {shop_item}"
   KitchenHaveItem:
     data:
       - sentences:
@@ -24,12 +29,16 @@ intents:
     data:
       - sentences:
           - "(I|we) [just] (bought|picked up|grabbed) [more|some] {shop_item}"
+          - "mark {shop_item} as (bought|purchased)"
   KitchenLowItem:
     data:
       - sentences:
           - "(I'm|I am|we're|we are) (running|getting) low on {shop_item}"
           - "(I'm|I am|we're|we are) almost out of {shop_item}"
           - "(I'm|I am|we're|we are) low on {shop_item}"
+          - "(I'm|I am|we're|we are) (nearly|pretty much) out of {shop_item}"
+          - "(running|getting) low on {shop_item}"
+          - "low on {shop_item}"
   KitchenRemoveItem:
     data:
       - sentences:
@@ -57,6 +66,12 @@ intents:
       - sentences:
           - "what do (I|we) need"
           - "(what's|what is|whats) on [the|my] list"
+          - "read [me] [the|my] list"
+          - "what do (I|we) need to (buy|get)"
+          - "what (should|do) (I|we) (buy|get)"
+      - sentences:
+          - "read [me] [the|my] {shop_list} list"
+          - "what do (I|we) need to (buy|get) (from|at) [the] {shop_list}"
   KitchenCheckItem:
     data:
       - sentences:
@@ -65,6 +80,10 @@ intents:
           - "is there [any] {shop_item} [left] [(at home|in the house|in the pantry|in the fridge)]"
           - "how are we (on|for) {shop_item}"
           - "(have|got) (we|I) got [any] {shop_item} [left] [(at home|in the house|in the pantry|in the fridge)]"
+          - "got any {shop_item} [left]"
+          - "any {shop_item} left"
+          # Questions, not reports: they read the stock and change nothing.
+          - "(are|am) (we|I) (low|running low|almost out|nearly out) (on|of) {shop_item}"
   KitchenRunningLow:
     data:
       - sentences:
@@ -84,6 +103,7 @@ intents:
       - sentences:
           - "what can (we|I) (make|cook|have) [for dinner] [tonight]"
           - "what('s| is) for dinner [tonight]"
+          - "what should (we|I) (make|cook|have) [for dinner] [tonight]"
   # Only fills the Kroger cart (Fred Meyer is a Kroger store); checking out stays in the Fred Meyer app.
   KitchenKrogerCart:
     data:
@@ -94,4 +114,6 @@ lists:
   shop_item:
     wildcard: true
   shop_list:
+    wildcard: true
+  purpose:
     wildcard: true

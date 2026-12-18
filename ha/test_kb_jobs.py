@@ -319,6 +319,15 @@ class TtsWarm(unittest.TestCase):
         self.assertTrue(any(s.startswith("Reply for check") for s in sentences))
         self.assertTrue(any(s.startswith("Reply for list") for s in sentences))
 
+    def test_busiest_items_are_warmed_for_every_store_and_undo(self):
+        with fake_kb() as kb:
+            sentences, n, failed = self.run_kitchen(kb, "")
+        # Oat Milk has the most events: every store, not just its usual Costco; Gochujang (in stock, no events) only the main one
+        self.assertIn("Okay, added oat milk to the Fred Meyer list.", sentences)
+        self.assertIn("Okay, took oat milk back off the Costco list.", sentences)
+        self.assertIn("Okay, added gochujang to the Costco list.", sentences)
+        self.assertIn("Okay, added greek yogurt to the Fred Meyer list.", sentences)  # an event-only item is "busiest" here (top=40)
+
     def test_key_on_sends_the_key_on_every_call(self):
         with fake_kb(key="k") as kb:
             sentences, n, failed = self.run_kitchen(kb, "k")
@@ -398,6 +407,14 @@ class Shell(unittest.TestCase):
         self.assertEqual(run(KB_API_KEY_FILE=keyfile), "fromkeyfile")
         self.assertEqual(run(KB_API_KEY_FILE=keyfile, BRAIN_API_KEY="fromenv"), "fromenv")
         self.assertEqual(run(KB_API_KEY_FILE=keyfile, BRAIN_API_KEY="fromenv", KITCHEN_API_KEY="fromkitchen"), "fromkitchen")
+
+    def test_kb_key_from_ha_secrets(self):
+        sec = self.write("secrets.yaml", "other: 1\nkitchen_brain_api_key: 'from-secrets'\n")
+        self.assertEqual(self.sh('. ./kb-key.sh; kb_key', HA_SECRETS_FILE=sec).stdout.strip(), "from-secrets")
+        self.write("kitchen/kitchen-brain/.env", "BRAIN_API_KEY=fromenvfile\n")
+        self.assertEqual(self.sh('. ./kb-key.sh; kb_key', HA_SECRETS_FILE=sec).stdout.strip(), "from-secrets")  # HA's value wins over .env
+        empty = self.write("secrets2.yaml", "kitchen_brain_api_key: \n")
+        self.assertEqual(self.sh('. ./kb-key.sh; kb_key', HA_SECRETS_FILE=empty).stdout.strip(), "fromenvfile")
 
     def test_kb_key_unreadable_key_file_is_an_error(self):
         r = self.sh('. ./kb-key.sh; kb_key', KB_API_KEY_FILE=os.path.join(self.tmp, "nope"))

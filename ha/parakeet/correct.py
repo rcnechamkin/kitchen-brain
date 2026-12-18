@@ -290,9 +290,27 @@ def _match_uncached(span_words: list[str], v: Vocab) -> tuple[float, Entry] | No
     return best[0]
 
 
+def collapse_repeat(text: str) -> str:
+    """"Never mind Never mind" -> "Never mind": the recognizer sometimes says a short request twice
+    (or the speaker did). Only a whole utterance that is one phrase of two or more words said
+    exactly twice; "bye bye", "no no no" and anything longer or different are left alone."""
+    toks = [(m.start(), m.end(), m.group(0).lower()) for m in WORD.finditer(text)]
+    n = len(toks)
+    if n < 4 or n % 2 or any(c.isalnum() for c in text[:toks[0][0]]):
+        return text
+    half = n // 2
+    if [t[2] for t in toks[:half]] != [t[2] for t in toks[half:]]:
+        return text
+    return text[:toks[half - 1][1]]
+
+
 def correct(text: str, v: Vocab) -> tuple[str, list[tuple[str, str]]]:
     """Returns (corrected text, [(heard, replaced with)])."""
     changes: list[tuple[str, str]] = []
+    once = collapse_repeat(text)
+    if once != text:
+        changes.append((text, once))
+        text = once
     if v.entries and CUE.search(text):
         text = _fuzzy(text, v, changes)
     for pat, say in v.rules:

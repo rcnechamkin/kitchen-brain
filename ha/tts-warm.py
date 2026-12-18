@@ -86,7 +86,8 @@ def kitchen(key, top):
     for e in events:
         count[e["name"]] = count.get(e["name"], 0) + 1
     items = {i["name"]: [names[x] for x in i.get("usualListIds") or [] if x in names] for i in stock}
-    for n, _ in sorted(count.items(), key=lambda kv: -kv[1])[:top]:
+    busiest = {n for n, _ in sorted(count.items(), key=lambda kv: -kv[1])[:top]}
+    for n in busiest:
         items.setdefault(n, [])
     out = []
     failed_reads = 0
@@ -107,9 +108,14 @@ def kitchen(key, top):
         out += [f"Yes, we have {n}.", f"We're running low on {n}.", f"No, we're out of {n}.",
                 f"Not sure. Nobody has marked {n} yet.", f"Okay, we have {n}.",
                 f"Okay, marked {n} as running low.", f"Okay, logged {n} as bought."]
-        for l in usual or ([main] if main else []):
+        # Usual stores for every item; for the most-used ones also every other store, because "add X to
+        # the Target list" names a store the item doesn't usually go to, and undo has its own wording.
+        stores = usual or ([main] if main else [])
+        if name in busiest:
+            stores = list(dict.fromkeys(stores + [l["name"] for l in lists]))
+        for l in stores:
             out += [f"Okay, added {n} to the {l} list.", f"You've already got {n} on the {l} list.",
-                    f"Okay, took {n} off the {l} list."]
+                    f"Okay, took {n} off the {l} list.", f"Okay, took {n} back off the {l} list."]
         # What "do we have X?" says right now (includes " Already on the Y list.").
         out.append(read("check", {"item": name}))
     out.append(read("running-low", {}))

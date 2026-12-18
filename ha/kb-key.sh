@@ -4,8 +4,9 @@
 #
 #   kb_key       prints Kitchen Brain's API key, or nothing when none is configured (key OFF).
 #                Order: $KITCHEN_API_KEY, $BRAIN_API_KEY, the first line of $KB_API_KEY_FILE,
-#                BRAIN_API_KEY= in $KB_ENV_FILE (default ~/kitchen/kitchen-brain/.env, the file the
-#                server itself starts from).
+#                `kitchen_brain_api_key:` in $HA_SECRETS_FILE (HA's own secrets.yaml, the key
+#                ha/kitchen_package.yaml sends), BRAIN_API_KEY= in $KB_ENV_FILE (default
+#                ~/kitchen/kitchen-brain/.env, the file the server itself starts from).
 #   kb_key_line  prints `KBKEY=<key>` (one line) when there is a key, nothing otherwise: the
 #                optional line the jobs read from stdin after the HA token.
 #   ha_token     prints the HA token from $HA_TOKEN_FILE (default ~/.config/ha-ops/token); exits the
@@ -19,6 +20,10 @@ kb_key() {
   if [ -n "${KB_API_KEY_FILE:-}" ]; then
     [ -r "$KB_API_KEY_FILE" ] || { echo "$(date -Is) ERROR KB_API_KEY_FILE=$KB_API_KEY_FILE is not readable" >&2; return 1; }
     head -n 1 "$KB_API_KEY_FILE" | tr -d '\r\n'; echo; return 0
+  fi
+  if [ -n "${HA_SECRETS_FILE:-}" ] && [ -r "$HA_SECRETS_FILE" ]; then
+    k="$(sed -n 's/^kitchen_brain_api_key:[[:space:]]*//p' "$HA_SECRETS_FILE" | head -n 1 | tr -d '\r"'"'"' ')"
+    if [ -n "$k" ]; then printf '%s\n' "$k"; return 0; fi
   fi
   env_file="${KB_ENV_FILE:-$HOME/kitchen/kitchen-brain/.env}"
   if [ -r "$env_file" ]; then
