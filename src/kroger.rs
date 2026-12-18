@@ -1004,6 +1004,11 @@ pub enum Stop {
 /// `again`. Never checks out.
 async fn send_to_cart(app: &App, k: &Kroger, again: bool) -> AppResult<Result<CartReport, Stop>> {
     let _turn = k.send_turn.lock().await;
+    send_to_cart_locked(app, k, again).await
+}
+
+/// `send_to_cart` for a caller that already holds `k.send_turn`.
+async fn send_to_cart_locked(app: &App, k: &Kroger, again: bool) -> AppResult<Result<CartReport, Stop>> {
     let Some(list_id) = store_row(&app.db).await?.list_id else {
         return Ok(Err(Stop::NoList));
     };
@@ -1102,30 +1107,38 @@ async fn cart(State(app): State<App>, body: axum::body::Bytes) -> AppResult<Json
     } else {
         serde_json::from_slice::<CartBody>(&body).map_err(|_| AppError::Invalid("body must be {again?: bool, requestId?: string}"))?
     };
-    // Claim the request id first: the same id in flight waits here for the first to finish.
+    // Take our turn first: the same id in flight waits here for the first to finish. The claim below is its own
+    // short transaction, so no database connection is held while Kroger is slow.
+    let _turn = k.send_turn.lock().await;
     let mut claim = None;
     if let Some(id) = body.request_id.as_deref() {
         // The same rule as /inventory's ids (one namespace in `applied_requests`).
         if !(8..=100).contains(&id.len()) || !id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)) {
             return Err(AppError::Invalid("requestId must be 8-100 letters, digits or -_.:"));
         }
-        let mut tx = app.db.begin().await?;
-        if let Some(first) = store::claim_request(&mut tx, id, &json!({ "cart": true, "again": body.again })).await? {
+        if let Some(first) = store::claim_for_send(&app.db, id, &json!({ "cart": true, "again": body.again })).await? {
             return Ok(Json(first));
         }
-        claim = Some((id, tx));
+        claim = Some(id);
     }
-    match send_to_cart(&app, k, body.again).await? {
+    let sent = send_to_cart_locked(&app, k, body.again).await;
+    // A failed send is not remembered (the claim is released), so the same id can be retried.
+    if !matches!(sent, Ok(Ok(_))) {
+        if let Some(id) = claim {
+            store::release_request(&app.db, id).await;
+        }
+    }
+    match sent? {
         Ok(report) => {
             let mut reply = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
             reply["replayed"] = json!(false);
-            if let Some((id, tx)) = claim {
+            if let Some(id) = claim {
                 reply["requestId"] = json!(id);
-                store::keep_reply(tx, id, reply.clone()).await?;
+                // The lines are already marked sent, so if this write is lost a retry skips them.
+                store::finish_request(&app.db, id, reply.clone()).await?;
             }
             Ok(Json(reply))
         }
-        // A failed send is not remembered (the claim rolls back), so the same id can be retried.
         Err(Stop::NoList) => Err(AppError::Invalid("pick which list shops at Kroger first")),
         Err(Stop::NotConnected) => Err(Fail::NotConnected.into()),
         Err(Stop::Trouble(e)) => Err(e.into()),

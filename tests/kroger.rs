@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -178,6 +179,7 @@ fn config(api_base: Option<&str>, api_key: Option<&str>) -> Config {
         web_dir: "web/dist".into(),
         api_key: api_key.map(str::to_string),
         kern_origin: None,
+        tz: kitchen_brain::DEFAULT_TZ.into(),
         kroger: api_base.map(|base| Settings { client_id: "id".into(), client_secret: "secret".into(), api_base: base.into(), redirect_uri: REDIRECT.into() }),
     }
 }
@@ -633,6 +635,54 @@ async fn a_send_that_failed_is_not_remembered_and_nothing_is_recorded_as_sent(po
     mock.lock().unwrap().cart_down = false;
     let (status, retry) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "try-0001" }))).await;
     assert_eq!((status, retry["sent"].clone(), retry["replayed"].clone()), (StatusCode::OK, json!(["Oat Milk"]), json!(false)));
+    assert_eq!(mock.lock().unwrap().carts.len(), 1);
+}
+
+#[sqlx::test]
+async fn the_claim_is_committed_before_kroger_is_called_so_no_connection_is_held_meanwhile(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    add(&app, "Oat Milk").await;
+    mock.lock().unwrap().cart_delay_ms = 600;
+    let watcher = async {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        // Mid-send: the claim is a committed row (visible to another connection), not an open transaction.
+        let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_requests WHERE request_id = 'slow-0001'").fetch_one(&pool).await.unwrap();
+        let open: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction' AND datname = current_database()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        (seen, open)
+    };
+    let (sent, (seen, open)) = tokio::join!(call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "slow-0001" }))), watcher);
+    assert_eq!(sent.0, StatusCode::OK);
+    assert_eq!((seen, open), (1, 0), "claim visible and no transaction left open while Kroger is slow");
+}
+
+#[sqlx::test]
+async fn a_lost_reply_after_the_cart_add_does_not_add_the_lines_again_on_retry(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    add(&app, "Oat Milk").await;
+    let (status, first) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "lost-0001" }))).await;
+    assert_eq!((status, first["sent"].clone()), (StatusCode::OK, json!(["Oat Milk"])));
+    assert_eq!(mock.lock().unwrap().carts.len(), 1);
+    // The cart PUT worked and the lines are marked sent, but the answer was never recorded (a crash or a lost write).
+    sqlx::query("UPDATE applied_requests SET reply = '{}'::jsonb WHERE request_id = 'lost-0001'").execute(&pool).await.unwrap();
+
+    let (status, retry) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "lost-0001" }))).await;
+    assert_eq!(status, StatusCode::OK, "{retry}");
+    assert_eq!(retry["sent"], json!([]), "nothing is added a second time");
+    assert_eq!(retry["already"], json!(["Oat Milk"]));
+    assert_eq!(retry["replayed"], json!(false), "it was not a recorded answer");
+    assert_eq!(mock.lock().unwrap().carts.len(), 1, "Kroger saw one add in total");
+    // And now the answer is kept: a third try is a plain replay.
+    let (_, third) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "lost-0001" }))).await;
+    assert_eq!(third["replayed"], json!(true));
     assert_eq!(mock.lock().unwrap().carts.len(), 1);
 }
 

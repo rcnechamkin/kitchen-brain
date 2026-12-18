@@ -2032,6 +2032,43 @@ pub async fn remove_from_list(db: &PgPool, request_id: &str, request: &Value, li
     keep_reply(tx, request_id, reply).await
 }
 
+/// For callers that do slow work (a network call) between claiming and answering: the claim is its own short
+/// transaction, committed at once, so no connection or row lock is held meanwhile. The caller must serialise
+/// same-id requests itself (the cart holds `send_turn`). `Some(reply)` is the first answer, as `claim_request`.
+/// A claim with no reply yet, found while the caller holds that turn, can only be left by a crash or a lost
+/// write after the work was done: it is taken over (the work itself skips what it already did).
+pub(crate) async fn claim_for_send(db: &PgPool, request_id: &str, request: &Value) -> AppResult<Option<Value>> {
+    let mut tx = db.begin().await?;
+    match claim_request(&mut tx, request_id, request).await? {
+        Some(first) if first.get("requestId").is_some() => {
+            tx.commit().await?;
+            Ok(Some(first))
+        }
+        Some(_) => {
+            // Same body, no reply kept: take it over.
+            sqlx::query("UPDATE applied_requests SET at = now() WHERE request_id = $1").bind(request_id).execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(None)
+        }
+        None => {
+            tx.commit().await?;
+            Ok(None)
+        }
+    }
+}
+
+/// Records the reply of a claim made by `claim_for_send`.
+pub(crate) async fn finish_request(db: &PgPool, request_id: &str, reply: Value) -> AppResult<()> {
+    sqlx::query("UPDATE applied_requests SET reply = $2::jsonb WHERE request_id = $1").bind(request_id).bind(reply.to_string()).execute(db).await?;
+    Ok(())
+}
+
+/// Forgets a claim whose work failed, so the same id can be tried again. Best effort: a claim left behind is
+/// taken over by the next try (see `claim_for_send`).
+pub(crate) async fn release_request(db: &PgPool, request_id: &str) {
+    let _ = sqlx::query("DELETE FROM applied_requests WHERE request_id = $1 AND reply = '{}'::jsonb").bind(request_id).execute(db).await;
+}
+
 pub(crate) async fn keep_reply(mut tx: sqlx::Transaction<'_, sqlx::Postgres>, request_id: &str, reply: Value) -> AppResult<Value> {
     sqlx::query("UPDATE applied_requests SET reply = $2::jsonb WHERE request_id = $1").bind(request_id).bind(reply.to_string()).execute(&mut *tx).await?;
     tx.commit().await?;
