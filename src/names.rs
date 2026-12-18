@@ -140,7 +140,11 @@ pub fn closest(heard: &str, names: &[String]) -> Option<usize> {
         return None;
     }
     let same: Vec<usize> = names.iter().enumerate().filter(|(_, n)| bones(n) == wanted).map(|(at, _)| at).collect();
-    if same.len() == 1 { Some(same[0]) } else { None }
+    if same.len() == 1 {
+        Some(same[0])
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

@@ -120,7 +120,11 @@ pub fn running_low(low: &[String], out: &[String]) -> String {
     let say = |names: &[String]| {
         let words: Vec<String> = names.iter().take(MOST).map(|n| n.to_lowercase()).collect();
         let more = names.len().saturating_sub(MOST);
-        if more > 0 { format!("{}, and {more} more", words.join(", ")) } else { join(&words) }
+        if more > 0 {
+            format!("{}, and {more} more", words.join(", "))
+        } else {
+            join(&words)
+        }
     };
     match (low.is_empty(), out.is_empty()) {
         (true, true) => "Nothing's marked as running low.".to_string(),
@@ -177,11 +181,20 @@ pub enum CartSaid<'a> {
     NotConnected,
     /// Kroger didn't answer, or turned it down.
     Trouble,
-    Done { list: &'a str, sent: usize, already: usize, pick: usize },
+    Done {
+        list: &'a str,
+        sent: usize,
+        already: usize,
+        pick: usize,
+    },
 }
 
 fn things(n: usize) -> String {
-    if n == 1 { "one thing".to_string() } else { format!("{n} things") }
+    if n == 1 {
+        "one thing".to_string()
+    } else {
+        format!("{n} things")
+    }
 }
 
 /// "Send the Fred Meyer list to my cart": how many went in, and how many still need a
@@ -318,7 +331,10 @@ mod tests {
         assert_eq!(removed(Some(("Eggs", true)), "eggs", None), "Okay, took eggs off the list.");
         let moved_eggs = crate::store::Moved::Moved { name: "Eggs".into(), from: "Fred Meyer".into() };
         assert_eq!(moved(&moved_eggs, "eggs", "Costco"), "Okay, moved eggs from Fred Meyer to Costco.");
-        assert_eq!(cleared("Costco", &names(&["Eggs", "Milk"])), "Okay, cleared 2 things off the Costco list. They're saved in the app as Cleared from Costco.");
+        assert_eq!(
+            cleared("Costco", &names(&["Eggs", "Milk"])),
+            "Okay, cleared 2 things off the Costco list. They're saved in the app as Cleared from Costco."
+        );
         assert_eq!(no_store(""), "Which list? Say the store, like clear the Costco list.");
         assert_eq!(check(Some(("Eggs", "STOCKED", None)), "eggs"), "Yes, we have eggs.");
         assert_eq!(check(Some(("Eggs", "OUT", Some("Costco"))), "eggs"), "No, we're out of eggs. Already on the Costco list.");

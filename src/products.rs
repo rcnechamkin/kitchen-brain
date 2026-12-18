@@ -321,14 +321,12 @@ pub async fn register(db: &PgPool, facts: &[Facts], seen: &[Seen]) -> sqlx::Resu
     // An id with a GTIN nobody described yet still gets its (bare) product.
     let ids: Vec<&&Seen> = ids.values().collect();
     let bare: Vec<(String, String)> = ids.iter().filter_map(|s| s.norm.as_ref().ok().map(|g| (g.clone(), s.source.as_str().to_string()))).collect();
-    changed.products += sqlx::query(
-        "INSERT INTO products (gtin14, provenance) SELECT * FROM UNNEST($1::text[], $2::text[]) ON CONFLICT (gtin14) DO NOTHING",
-    )
-    .bind(bare.iter().map(|b| b.0.clone()).collect::<Vec<_>>())
-    .bind(bare.iter().map(|b| b.1.clone()).collect::<Vec<_>>())
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    changed.products += sqlx::query("INSERT INTO products (gtin14, provenance) SELECT * FROM UNNEST($1::text[], $2::text[]) ON CONFLICT (gtin14) DO NOTHING")
+        .bind(bare.iter().map(|b| b.0.clone()).collect::<Vec<_>>())
+        .bind(bare.iter().map(|b| b.1.clone()).collect::<Vec<_>>())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     changed.ids += sqlx::query(
         "INSERT INTO product_ids AS p (source, raw_id, gtin14, no_gtin, first_seen_at, seen_at)
          SELECT s, r, g, n, t, t FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[]) AS u(s, r, g, n, t)
@@ -386,11 +384,10 @@ async fn link_kroger_picks(db: &PgPool) -> sqlx::Result<u64> {
 /// seen when it was fetched) and every Kroger pick. Run at startup; running it again
 /// changes nothing.
 pub async fn backfill(db: &PgPool) -> sqlx::Result<Changed> {
-    let rows: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT DISTINCT ON (product_id) data::text, fetched_at FROM kroger_products ORDER BY product_id, fetched_at DESC",
-    )
-    .fetch_all(db)
-    .await?;
+    let rows: Vec<(String, DateTime<Utc>)> =
+        sqlx::query_as("SELECT DISTINCT ON (product_id) data::text, fetched_at FROM kroger_products ORDER BY product_id, fetched_at DESC")
+            .fetch_all(db)
+            .await?;
     let mut facts = Vec::new();
     let mut seen = Vec::new();
     for (data, at) in rows {
@@ -639,12 +636,10 @@ async fn note_price(State(app): State<App>, headers: HeaderMap, Path(code): Path
 
 /// The products an item means.
 async fn item_products(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    let name: String = sqlx::query_scalar("SELECT name FROM items WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&app.db)
-        .await?
-        .ok_or(AppError::NotFound("no such item"))?;
-    let rows: Vec<(String, String, String, String, String, String, DateTime<Utc>)> = sqlx::query_as(
+    let name: String =
+        sqlx::query_scalar("SELECT name FROM items WHERE id = $1").bind(id).fetch_optional(&app.db).await?.ok_or(AppError::NotFound("no such item"))?;
+    type Row = (String, String, String, String, String, String, DateTime<Utc>);
+    let rows: Vec<Row> = sqlx::query_as(
         "SELECT p.gtin14, p.brand, p.name, p.size, p.provenance, ip.how, ip.linked_at
            FROM item_products ip JOIN products p ON p.gtin14 = ip.gtin14
           WHERE ip.item_id = $1 ORDER BY ip.linked_at DESC, p.gtin14",

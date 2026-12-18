@@ -12,8 +12,7 @@ use tower::ServiceExt;
 
 async fn kinds(app: &Router, name: &str) -> Vec<String> {
     let (_, events) = call(app, "GET", "/api/v1/events", None).await;
-    let mut out: Vec<String> = events.as_array().unwrap().iter().filter(|e| e["name"] == name)
-        .map(|e| e["kind"].as_str().unwrap().to_string()).collect();
+    let mut out: Vec<String> = events.as_array().unwrap().iter().filter(|e| e["name"] == name).map(|e| e["kind"].as_str().unwrap().to_string()).collect();
     out.reverse(); // oldest first
     out
 }
@@ -66,8 +65,7 @@ async fn list_id(app: &Router, name: &str) -> String {
 async fn open_names(app: &Router, list: &str) -> Vec<String> {
     let id = list_id(app, list).await;
     let (_, detail) = call(app, "GET", &format!("/api/v1/lists/{id}"), None).await;
-    detail["items"].as_array().unwrap().iter().filter(|i| i["checked"] == false)
-        .map(|i| i["name"].as_str().unwrap().to_string()).collect()
+    detail["items"].as_array().unwrap().iter().filter(|i| i["checked"] == false).map(|i| i["name"].as_str().unwrap().to_string()).collect()
 }
 
 #[sqlx::test]
@@ -177,7 +175,8 @@ async fn bad_requests_are_rejected(pool: PgPool) {
 
 #[sqlx::test]
 async fn voice_add_honours_the_api_key(pool: PgPool) {
-    let app = router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("s3cret".into()), kern_origin: None, kroger: None });
+    let app =
+        router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("s3cret".into()), kern_origin: None, kroger: None });
     let (status, _) = call_without_key(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
@@ -246,8 +245,8 @@ async fn stats_measure_frequency_and_run_outs(pool: PgPool) {
     assert_eq!(eggs["bought"], 3);
     assert_eq!(eggs["ranOut"], 2);
     assert_eq!(eggs["daysBetweenBuys"], 10.0); // 10 and 10
-    assert_eq!(eggs["daysItLasts"], 7.5);      // 7 and 8
-    assert_eq!(eggs["daysWithout"], 2.5);      // 3 and 2
+    assert_eq!(eggs["daysItLasts"], 7.5); // 7 and 8
+    assert_eq!(eggs["daysWithout"], 2.5); // 3 and 2
     assert_eq!(eggs["lastBought"], "2026-01-21T12:00:00Z");
     assert_eq!(eggs["due"], false); // not bought in months: no longer on a rhythm
 }
@@ -387,7 +386,10 @@ async fn items_and_entries_can_be_edited(pool: PgPool) {
 #[sqlx::test]
 async fn voice_can_stock_remove_and_read(pool: PgPool) {
     let app = app(pool);
-    let say = |op: &'static str, body: Value| { let app = app.clone(); async move { call(&app, "POST", &format!("/api/v1/voice/{op}"), Some(body)).await.1 } };
+    let say = |op: &'static str, body: Value| {
+        let app = app.clone();
+        async move { call(&app, "POST", &format!("/api/v1/voice/{op}"), Some(body)).await.1 }
+    };
     assert_eq!(say("list", json!({})).await["speech"], "Nothing on the Fred Meyer list.");
     say("add", json!({ "item": "eggs" })).await;
     say("add", json!({ "item": "oat milk" })).await;
@@ -548,7 +550,10 @@ async fn pantry_changes_of_mind_and_undo(pool: PgPool) {
     let app = app(pool.clone());
     let soap = stock_id(&app, "Hand Soap").await;
     let url = format!("/api/v1/stock/{soap}");
-    let tap = |state: &'static str| { let (app, url) = (app.clone(), url.clone()); async move { call(&app, "POST", &url, Some(json!({ "state": state }))).await } };
+    let tap = |state: &'static str| {
+        let (app, url) = (app.clone(), url.clone());
+        async move { call(&app, "POST", &url, Some(json!({ "state": state }))).await }
+    };
 
     tap("STOCKED").await;
     sqlx::query("UPDATE item_events SET at = at - interval '1 day'").execute(&pool).await.unwrap();
@@ -600,7 +605,11 @@ async fn the_walk_is_learned_from_tick_order(pool: PgPool) {
         }
     };
     fn aisle_item(aisle: &str) -> &'static str {
-        match aisle { "Produce" => "bananas", "Dairy" => "eggs", _ => "bread" }
+        match aisle {
+            "Produce" => "bananas",
+            "Dairy" => "eggs",
+            _ => "bread",
+        }
     }
     // By hand: Produce first, Dairy near the end.
     assert!(pos("Produce").await < pos("Dairy").await);
@@ -835,7 +844,15 @@ async fn things_have_categories_from_their_aisle_or_their_own(pool: PgPool) {
 async fn spoken_store_names_are_matched_loosely(pool: PgPool) {
     let app = app(pool);
     let to = |list: &str| json!({ "item": "paper towels", "list": list });
-    for (said, store) in [("the target", "Target"), ("Fred Meyers", "Fred Meyer"), ("natural grocers", "Natural Grocers"), ("costcos", "Costco"), ("shopping", "Fred Meyer"), ("Fred Mayer", "Fred Meyer"), ("natural groceries", "Natural Grocers")] {
+    for (said, store) in [
+        ("the target", "Target"),
+        ("Fred Meyers", "Fred Meyer"),
+        ("natural grocers", "Natural Grocers"),
+        ("costcos", "Costco"),
+        ("shopping", "Fred Meyer"),
+        ("Fred Mayer", "Fred Meyer"),
+        ("natural groceries", "Natural Grocers"),
+    ] {
         let (_, added) = call(&app, "POST", "/api/v1/voice/add", Some(to(said))).await;
         assert_eq!(added["list"], store, "{said}");
         call(&app, "POST", "/api/v1/voice/remove", Some(json!({ "item": "paper towels" }))).await;
@@ -924,8 +941,7 @@ fn keyed_app(pool: PgPool) -> Router {
 
 /// As Kern would call it: with the API key and a name in X-Who.
 async fn kern(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let req = Request::builder().method(method).uri(path).header("content-type", "application/json")
-        .header("x-who", "Kern").header("x-api-key", KEY);
+    let req = Request::builder().method(method).uri(path).header("content-type", "application/json").header("x-who", "Kern").header("x-api-key", KEY);
     let req = req.body(body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty)).unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
@@ -989,10 +1005,7 @@ async fn out_once_per_request_id(pool: PgPool) {
 async fn same_request_at_the_same_time_applies_once(pool: PgPool) {
     let app = keyed_app(pool);
     let body = json!({ "requestId": "kern-race-1", "action": "bought", "item": "peanut butter" });
-    let (a, b) = tokio::join!(
-        kern(&app, "POST", "/api/v1/inventory", Some(body.clone())),
-        kern(&app, "POST", "/api/v1/inventory", Some(body.clone())),
-    );
+    let (a, b) = tokio::join!(kern(&app, "POST", "/api/v1/inventory", Some(body.clone())), kern(&app, "POST", "/api/v1/inventory", Some(body.clone())),);
     assert_eq!(a.0, StatusCode::OK);
     assert_eq!(b.0, StatusCode::OK);
     assert_ne!(a.1["replayed"], b.1["replayed"]);
@@ -1003,8 +1016,7 @@ async fn same_request_at_the_same_time_applies_once(pool: PgPool) {
 async fn a_loose_name_is_a_question_not_a_guess(pool: PgPool) {
     let app = keyed_app(pool);
     // Voice would take "dishwashr pods" as Dishwasher Pods; another program gets asked.
-    let (status, reply) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-0002", "action": "out", "item": "dishwashr pods" }))).await;
+    let (status, reply) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-0002", "action": "out", "item": "dishwashr pods" }))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reply["outcome"], "ask");
     assert_eq!(reply["candidates"][0]["name"], "Dishwasher Pods");
@@ -1012,16 +1024,14 @@ async fn a_loose_name_is_a_question_not_a_guess(pool: PgPool) {
     assert_eq!(event_count(&app).await, 0);
 
     // "milk" is exact; "organic milk" is not, and offers Milk.
-    let (_, milk) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-0003", "action": "low", "item": "organic milk" }))).await;
+    let (_, milk) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-0003", "action": "low", "item": "organic milk" }))).await;
     assert_eq!(milk["outcome"], "ask");
     let names: Vec<&str> = milk["candidates"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
     assert!(names.contains(&"Milk"), "{names:?}");
 
     // After asking the person, the caller sends the id it was given, with a new request id.
     let id = reply["candidates"][0]["id"].as_str().unwrap();
-    let (_, done) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-0004", "action": "out", "itemId": id }))).await;
+    let (_, done) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-0004", "action": "out", "itemId": id }))).await;
     assert_eq!(done["outcome"], "applied");
     assert_eq!(state_of(&app, "Dishwasher Pods").await, "OUT");
 }
@@ -1029,14 +1039,14 @@ async fn a_loose_name_is_a_question_not_a_guess(pool: PgPool) {
 #[sqlx::test]
 async fn unknown_things_are_only_made_when_asked(pool: PgPool) {
     let app = keyed_app(pool);
-    let (_, reply) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-0005", "action": "out", "item": "Zorblax" }))).await;
+    let (_, reply) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-0005", "action": "out", "item": "Zorblax" }))).await;
     assert_eq!(reply["outcome"], "unknown");
     let (_, names) = call(&app, "GET", "/api/v1/items", None).await;
     assert!(!names.as_array().unwrap().contains(&json!("Zorblax")));
 
-    let (_, made) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-0006", "action": "out", "item": "Zorblax", "create": true, "quantity": 2 }))).await;
+    let (_, made) =
+        kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-0006", "action": "out", "item": "Zorblax", "create": true, "quantity": 2 })))
+            .await;
     assert_eq!(made["outcome"], "applied");
     assert_eq!(made["created"], true);
     assert_eq!(made["item"]["state"], "OUT");
@@ -1046,8 +1056,8 @@ async fn unknown_things_are_only_made_when_asked(pool: PgPool) {
     assert_eq!(line["quantity"], 2);
 
     // create only goes with out.
-    let (status, _) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-0007", "action": "have", "item": "Quux", "create": true }))).await;
+    let (status, _) =
+        kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-0007", "action": "have", "item": "Quux", "create": true }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
@@ -1056,7 +1066,9 @@ async fn the_four_actions_follow_the_voice_rules(pool: PgPool) {
     let app = keyed_app(pool);
     let send = |id: &str, action: &str, extra: Value| {
         let mut body = json!({ "requestId": id, "action": action, "item": "Paper Towels" });
-        for (k, v) in extra.as_object().unwrap() { body[k] = v.clone(); }
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
         body
     };
     // Out to a named store.
@@ -1099,8 +1111,8 @@ async fn the_four_actions_follow_the_voice_rules(pool: PgPool) {
 async fn a_near_name_is_asked_about_even_with_create(pool: PgPool) {
     let app = keyed_app(pool);
     let (_, before) = call(&app, "GET", "/api/v1/items", None).await;
-    let (status, reply) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-near-1", "action": "out", "item": "dishwashr pods", "create": true }))).await;
+    let (status, reply) =
+        kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-near-1", "action": "out", "item": "dishwashr pods", "create": true }))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reply["outcome"], "ask");
     assert_eq!(reply["candidates"][0]["name"], "Dishwasher Pods");
@@ -1159,8 +1171,7 @@ async fn an_ask_is_kept_and_replayed_like_any_reply(pool: PgPool) {
     assert_eq!((u2["outcome"].clone(), u2["replayed"].clone()), (json!("unknown"), json!(true)));
     // Answering the question is a new request with a new id.
     let id = first["candidates"][0]["id"].as_str().unwrap();
-    let (_, done) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-ask-3", "action": "low", "itemId": id }))).await;
+    let (_, done) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-ask-3", "action": "low", "itemId": id }))).await;
     assert_eq!(done["outcome"], "applied");
     assert_eq!(event_count(&app).await, 1);
 }
@@ -1172,28 +1183,30 @@ async fn request_ids_are_forgotten_after_thirty_days(pool: PgPool) {
         let pool = pool.clone();
         let id = id.to_string();
         async move {
-            sqlx::query("INSERT INTO applied_requests (request_id, request, reply, at)
-                         VALUES ($1, '{\"requestId\":\"x\"}'::jsonb, '{}'::jsonb, now() - make_interval(days => $2))")
-                .bind(id).bind(days).execute(&pool).await.unwrap();
+            sqlx::query(
+                "INSERT INTO applied_requests (request_id, request, reply, at)
+                         VALUES ($1, '{\"requestId\":\"x\"}'::jsonb, '{}'::jsonb, now() - make_interval(days => $2))",
+            )
+            .bind(id)
+            .bind(days)
+            .execute(&pool)
+            .await
+            .unwrap();
         }
     };
     old("kern-old-31", 31).await;
     old("kern-old-29", 29).await;
     // Any change prunes the 31-day-old id...
-    let (status, _) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-prune-1", "action": "out", "item": "eggs" }))).await;
+    let (status, _) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-prune-1", "action": "out", "item": "eggs" }))).await;
     assert_eq!(status, StatusCode::OK);
-    let left: Vec<String> = sqlx::query_scalar("SELECT request_id FROM applied_requests ORDER BY request_id")
-        .fetch_all(&pool).await.unwrap();
+    let left: Vec<String> = sqlx::query_scalar("SELECT request_id FROM applied_requests ORDER BY request_id").fetch_all(&pool).await.unwrap();
     assert_eq!(left, vec!["kern-old-29", "kern-prune-1"]);
     // ...so it can be used again (a different change, applied), while the 29-day one is still held.
-    let (status, reused) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-old-31", "action": "out", "item": "bananas" }))).await;
+    let (status, reused) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-old-31", "action": "out", "item": "bananas" }))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reused["outcome"], "applied");
     assert_eq!(reused["replayed"], false);
-    let (status, _) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-old-29", "action": "out", "item": "bananas" }))).await;
+    let (status, _) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-old-29", "action": "out", "item": "bananas" }))).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
@@ -1202,7 +1215,9 @@ async fn quantities_and_names_at_the_edges(pool: PgPool) {
     let app = keyed_app(pool);
     let send = |id: &str, extra: Value| {
         let mut body = json!({ "requestId": id, "action": "out", "item": "paper towels" });
-        for (k, v) in extra.as_object().unwrap() { body[k] = v.clone(); }
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
         kern(&app, "POST", "/api/v1/inventory", Some(body))
     };
     for (n, q) in [json!(0), json!(100), json!(-1), json!(1.5), json!("2")].into_iter().enumerate() {
@@ -1211,13 +1226,11 @@ async fn quantities_and_names_at_the_edges(pool: PgPool) {
     }
     // A NUL or other control character in the name is refused, not a database error.
     for (n, name) in ["oat\u{0}milk", "oat\nmilk", "   "].into_iter().enumerate() {
-        let (status, _) = kern(&app, "POST", "/api/v1/inventory",
-            Some(json!({ "requestId": format!("kern-name-{n}"), "action": "out", "item": name }))).await;
+        let (status, _) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": format!("kern-name-{n}"), "action": "out", "item": name }))).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "item {name:?}");
     }
     let long = "x".repeat(121);
-    let (status, _) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-name-long", "action": "out", "item": long }))).await;
+    let (status, _) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-name-long", "action": "out", "item": long }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(event_count(&app).await, 0);
 
@@ -1225,8 +1238,7 @@ async fn quantities_and_names_at_the_edges(pool: PgPool) {
     let (status, one) = send("kern-q-1", json!({ "quantity": 1 })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(one["outcome"], "applied");
-    let (_, most) = kern(&app, "POST", "/api/v1/inventory",
-        Some(json!({ "requestId": "kern-q-99", "action": "out", "item": "eggs", "quantity": 99 }))).await;
+    let (_, most) = kern(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "kern-q-99", "action": "out", "item": "eggs", "quantity": 99 }))).await;
     assert_eq!(most["outcome"], "applied");
     let id = list_id(&app, most["list"].as_str().unwrap()).await;
     let (_, detail) = call(&app, "GET", &format!("/api/v1/lists/{id}"), None).await;
@@ -1288,7 +1300,13 @@ async fn the_whole_api_needs_the_key_when_one_is_set(pool: PgPool) {
 
 #[sqlx::test]
 async fn every_response_carries_the_csp(pool: PgPool) {
-    let cfg = Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: Some("https://kern.example.net/".into()), kroger: None };
+    let cfg = Config {
+        default_list: "Fred Meyer".into(),
+        web_dir: "web/dist".into(),
+        api_key: None,
+        kern_origin: Some("https://kern.example.net/".into()),
+        kroger: None,
+    };
     let app = router(pool.clone(), cfg);
     let (_, headers) = raw(&app, "/healthz", None).await;
     let csp = headers["content-security-policy"].to_str().unwrap().to_string();
@@ -1300,7 +1318,13 @@ async fn every_response_carries_the_csp(pool: PgPool) {
     let (_, kern) = call(&app, "GET", "/api/v1/kern", None).await;
     assert_eq!(kern["origin"], "https://kern.example.net");
     // Anything but a bare origin is ignored, so the CSP can't be widened by a typo.
-    let cfg = Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: Some("https://x.net/a; img-src *".into()), kroger: None };
+    let cfg = Config {
+        default_list: "Fred Meyer".into(),
+        web_dir: "web/dist".into(),
+        api_key: None,
+        kern_origin: Some("https://x.net/a; img-src *".into()),
+        kroger: None,
+    };
     let app = router(pool, cfg);
     let (_, headers) = raw(&app, "/healthz", None).await;
     assert!(headers["content-security-policy"].to_str().unwrap().contains("connect-src 'self';"));
@@ -1419,7 +1443,8 @@ async fn recipes_can_be_added_edited_and_deleted(pool: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = call(&app, "POST", "/api/v1/recipes", Some(json!({ "name": "  ", "ingredients": [] }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, edited) = call(&app, "PUT", &format!("/api/v1/recipes/{id}"), Some(json!({ "name": "Rice bowl", "ingredients": ["1 cup rice", "2 eggs"], "serves": "2" }))).await;
+    let (status, edited) =
+        call(&app, "PUT", &format!("/api/v1/recipes/{id}"), Some(json!({ "name": "Rice bowl", "ingredients": ["1 cup rice", "2 eggs"], "serves": "2" }))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(edited["lines"].as_array().unwrap().len(), 2);
     assert_eq!(edited["serves"], "2");
@@ -1511,7 +1536,13 @@ async fn list_remove_once_per_request_id(pool: PgPool) {
     assert_eq!(event_count(&app).await, events);
 
     // The same id for another list or other items is refused.
-    let (status, _) = kern(&app, "POST", "/api/v1/lists/costco/remove", Some(json!({ "requestId": "kern-rm-0001", "items": ["Eggs", "oat milk", "Paper Towels", "unobtainium"] }))).await;
+    let (status, _) = kern(
+        &app,
+        "POST",
+        "/api/v1/lists/costco/remove",
+        Some(json!({ "requestId": "kern-rm-0001", "items": ["Eggs", "oat milk", "Paper Towels", "unobtainium"] })),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = kern(&app, "POST", "/api/v1/lists/main/remove", Some(json!({ "requestId": "kern-rm-0001", "items": ["Bread"] }))).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -1529,8 +1560,13 @@ async fn list_remove_asks_about_near_names_and_checks_input(pool: PgPool) {
     assert!(r["ask"][0]["candidates"].as_array().unwrap().iter().any(|c| c["name"] == "Oat Milk"), "{r}");
     assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Oat Milk"]);
 
-    for bad in [json!({ "requestId": "kern-bad-1", "items": [] }), json!({ "requestId": "x", "items": ["eggs"] }), json!({ "items": ["eggs"] }),
-                json!({ "requestId": "kern-bad-2", "items": ["eggs"], "extra": 1 }), json!({ "requestId": "kern-bad-3", "items": vec!["eggs"; 21] })] {
+    for bad in [
+        json!({ "requestId": "kern-bad-1", "items": [] }),
+        json!({ "requestId": "x", "items": ["eggs"] }),
+        json!({ "items": ["eggs"] }),
+        json!({ "requestId": "kern-bad-2", "items": ["eggs"], "extra": 1 }),
+        json!({ "requestId": "kern-bad-3", "items": vec!["eggs"; 21] }),
+    ] {
         let (status, _) = kern(&app, "POST", "/api/v1/lists/main/remove", Some(bad.clone())).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
@@ -1710,17 +1746,10 @@ async fn the_usual_store_becomes_a_set_of_one(pool: PgPool) {
     let mut before = sqlx::migrate!("./migrations");
     before.migrations = std::borrow::Cow::Owned(before.migrations.iter().filter(|m| m.version < 12).cloned().collect());
     before.run(&pool).await.unwrap();
-    sqlx::query("UPDATE items SET usual_list_id = (SELECT id FROM lists WHERE name = 'Costco') WHERE name = 'Eggs'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query("UPDATE items SET usual_list_id = (SELECT id FROM lists WHERE name = 'Costco') WHERE name = 'Eggs'").execute(&pool).await.unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-    let sets: Vec<(String, Vec<sqlx::types::Uuid>, Option<sqlx::types::Uuid>)> = sqlx::query_as(
-        "SELECT name, usual_list_ids, usual_list_id FROM items WHERE name IN ('Eggs', 'Milk') ORDER BY name",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let sets: Vec<(String, Vec<sqlx::types::Uuid>, Option<sqlx::types::Uuid>)> =
+        sqlx::query_as("SELECT name, usual_list_ids, usual_list_id FROM items WHERE name IN ('Eggs', 'Milk') ORDER BY name").fetch_all(&pool).await.unwrap();
     let costco: sqlx::types::Uuid = sqlx::query_scalar("SELECT id FROM lists WHERE name = 'Costco'").fetch_one(&pool).await.unwrap();
     assert_eq!(sets, vec![("Eggs".into(), vec![costco], Some(costco)), ("Milk".into(), vec![], None)]);
 }

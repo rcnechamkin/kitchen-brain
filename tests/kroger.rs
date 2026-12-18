@@ -112,7 +112,7 @@ async fn products(State(m): State<Shared>, headers: HeaderMap, Query(q): Query<H
             .map(|p| (words.iter().filter(|w| p["description"].as_str().unwrap().to_lowercase().contains(**w)).count(), p))
             .filter(|(n, _)| *n > 0)
             .collect();
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|a| std::cmp::Reverse(a.0));
         scored.into_iter().map(|(_, p)| p).collect()
     };
     Json(json!({ "data": data })).into_response()
@@ -131,7 +131,11 @@ async fn locations(State(m): State<Shared>, Query(q): Query<HashMap<String, Stri
 
 async fn one_location(State(m): State<Shared>, Path(id): Path<String>) -> Response {
     m.lock().unwrap().calls += 1;
-    if id == STORE { Json(json!({ "data": location(STORE, "Fred Meyer - Columbia House") })).into_response() } else { StatusCode::NOT_FOUND.into_response() }
+    if id == STORE {
+        Json(json!({ "data": location(STORE, "Fred Meyer - Columbia House") })).into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
 }
 
 async fn cart_add(State(m): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
@@ -174,12 +178,7 @@ fn config(api_base: Option<&str>, api_key: Option<&str>) -> Config {
         web_dir: "web/dist".into(),
         api_key: api_key.map(str::to_string),
         kern_origin: None,
-        kroger: api_base.map(|base| Settings {
-            client_id: "id".into(),
-            client_secret: "secret".into(),
-            api_base: base.into(),
-            redirect_uri: REDIRECT.into(),
-        }),
+        kroger: api_base.map(|base| Settings { client_id: "id".into(), client_secret: "secret".into(), api_base: base.into(), redirect_uri: REDIRECT.into() }),
     }
 }
 
@@ -411,7 +410,8 @@ async fn connect(app: &Router) {
     let form = [("content-type", "application/x-www-form-urlencoded"), ("host", "localhost:8600")];
     let start = raw(app, "POST", "/kroger/connect", &form, Some(String::new())).await;
     let state = state_in(start.headers["location"].to_str().unwrap());
-    let done = raw(app, "GET", &format!("/kroger/callback?code=good-code&state={state}"), &[("cookie", format!("kb_kroger_state={state}").as_str())], None).await;
+    let done =
+        raw(app, "GET", &format!("/kroger/callback?code=good-code&state={state}"), &[("cookie", format!("kb_kroger_state={state}").as_str())], None).await;
     assert_eq!(done.status, StatusCode::OK);
 }
 

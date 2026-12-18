@@ -57,10 +57,8 @@ async fn one_location() -> Response {
 }
 
 async fn kroger() -> String {
-    let app = Router::new()
-        .route("/v1/connect/oauth2/token", post(token))
-        .route("/v1/products", get(kroger_products))
-        .route("/v1/locations/{id}", get(one_location));
+    let app =
+        Router::new().route("/v1/connect/oauth2/token", post(token)).route("/v1/products", get(kroger_products)).route("/v1/locations/{id}", get(one_location));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -152,13 +150,17 @@ async fn backfill_reads_the_kroger_cache_and_picks_and_running_it_again_changes_
     assert_eq!(first, Changed { products: 2, ids: 6, links: 1 }, "two real products (the PLU isn't one), 3 x upc + productId, the pick");
     assert_eq!(products::totals(&pool).await.unwrap(), (2, 6, 4, 1));
 
-    let row: (String, String, String, String) = sqlx::query_as("SELECT brand, name, size, provenance FROM products WHERE gtin14 = '00011110415509'").fetch_one(&pool).await.unwrap();
+    let row: (String, String, String, String) =
+        sqlx::query_as("SELECT brand, name, size, provenance FROM products WHERE gtin14 = '00011110415509'").fetch_one(&pool).await.unwrap();
     assert_eq!(row, ("Fred Meyer".into(), "Fred Meyer 2% Reduced Fat Milk Gallon".into(), "1 gal".into(), "kroger".into()));
-    let seen: DateTime<Utc> = sqlx::query_scalar("SELECT seen_at FROM product_ids WHERE source = 'kroger_upc13' AND raw_id = '0001111041550'").fetch_one(&pool).await.unwrap();
+    let seen: DateTime<Utc> =
+        sqlx::query_scalar("SELECT seen_at FROM product_ids WHERE source = 'kroger_upc13' AND raw_id = '0001111041550'").fetch_one(&pool).await.unwrap();
     assert_eq!(seen.to_rfc3339(), "2026-12-16T05:00:00+00:00");
-    let plu: (Option<String>, Option<String>) = sqlx::query_as("SELECT gtin14, no_gtin FROM product_ids WHERE source = 'kroger_upc13' AND raw_id = '0000000004011'").fetch_one(&pool).await.unwrap();
+    let plu: (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT gtin14, no_gtin FROM product_ids WHERE source = 'kroger_upc13' AND raw_id = '0000000004011'").fetch_one(&pool).await.unwrap();
     assert_eq!(plu, (None, Some("restricted".into())), "the raw PLU is kept, with why it has no GTIN");
-    let oatly: Option<String> = sqlx::query_scalar("SELECT gtin14 FROM product_ids WHERE source = 'kroger_product_id' AND raw_id = '0019064664101'").fetch_one(&pool).await.unwrap();
+    let oatly: Option<String> =
+        sqlx::query_scalar("SELECT gtin14 FROM product_ids WHERE source = 'kroger_product_id' AND raw_id = '0019064664101'").fetch_one(&pool).await.unwrap();
     assert_eq!(oatly.as_deref(), Some("00190646641016"));
 
     let before = snapshot(&pool).await;

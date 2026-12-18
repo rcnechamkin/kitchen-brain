@@ -1,0 +1,86 @@
+# Kitchen Brain CI: server (fmt, clippy with warnings as errors, tests against Postgres 17),
+# phone app (typecheck, node tests, build) and the kb-test seed guard script test.
+# Modeled on Kern's kern-core CI. Tests use #[sqlx::test], which creates and drops
+# one throwaway database per test inside the service container below.
+name: kitchen-brain CI
+
+on:
+  push:
+    branches: ["main", "sprint/**", "rc/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kb-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: brain
+          POSTGRES_PASSWORD: brain-ci
+          POSTGRES_DB: kitchen_brain
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U brain -d kitchen_brain"
+          --health-interval 3s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://brain:brain-ci@localhost:5432/kitchen_brain
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: kb-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: kb-${{ runner.os }}-
+      - name: fmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: tests
+        run: cargo test --locked
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: typecheck
+        run: npm run typecheck
+      - name: test
+        run: npm test
+      - name: build
+        run: node build.mjs
+
+  shell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: seed guard
+        run: bash ops/kb-test/seed-guard.test.sh
