@@ -32,5 +32,7 @@ cannot disagree, and **before any OCR or model was run** (the commit that adds t
 
 `tools/receipt-eval/render/render.mjs` draws each source in a monospace thermal look and degrades it deterministically
 (seeded). Every receipt gets `clean` plus one of `photo` (perspective, blur, grain, vignette, shadow), `crumple` (creases by
-displacement, shading), `faded` (washed-out thermal paper: missing bands and a washed patch) or `dim` (low light, heavy grain),
+displacement, shading), `faded` (washed-out thermal paper: missing bands and a washed patch) or `dim` (low light, grain),
 chosen in turn within each style, so each style has all four. Images land in `~/sprint-ws3-data/receipt-photos/<profile>/<id>.jpg` on NetBox.
+
+`samples/` holds one image per style with a different profile each (fm-01 photo, co-02 crumple, tg-03 faded, mk-04 dim), all under 120 KB.
