@@ -3,6 +3,7 @@
 # Reads both transcript logs: the original parakeet container (until 2026-12-16) and
 # parakeet-fix (household-vocabulary correction, from 2026-12-16).
 set -eu
+umask 077  # the reports quote what the household said
 here="$(dirname "$0")"
 out="$HOME/kitchen/voice-reports"; mkdir -p "$out"
 f="$out/voice-$(date +%F).md"
@@ -18,4 +19,6 @@ mv "$f.part" "$f"; cp "$f" "$out/latest.md"
 for x in yaml json; do
   docker cp "home-assistant:/tmp/voice-report/suggested-sentences.$x" "$out/suggested-sentences.$x" 2>/dev/null || rm -f "$out/suggested-sentences.$x"
 done
+# Reports quote transcripts: keep them as long as the transcript log itself (90 days), not forever.
+find "$out" -maxdepth 1 -name 'voice-*.md' -mtime +90 -delete
 echo "$f"

@@ -1,4 +1,5 @@
 pub mod error;
+pub mod keys;
 pub mod kroger;
 pub mod names;
 pub mod products;
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
@@ -49,6 +50,7 @@ pub(crate) struct App {
     pub(crate) cfg: Arc<Config>,
     csp: HeaderValue,
     pub(crate) kroger: Option<Arc<kroger::Kroger>>,
+    pub(crate) keys: Arc<keys::KeyRing>,
 }
 
 /// The inline style in index.html (paints the background before style.css loads).
@@ -142,12 +144,17 @@ struct StockReq {
     state: StockBody,
 }
 
-pub fn router(db: PgPool, mut cfg: Config) -> Router {
+pub fn router(db: PgPool, cfg: Config) -> Router {
+    router_with_keys(db, cfg, keys::KeyRing::default())
+}
+
+/// `router` plus scoped keys (`keys.rs`). With an empty ring it is the same router.
+pub fn router_with_keys(db: PgPool, mut cfg: Config, keys: keys::KeyRing) -> Router {
     let web = ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true);
     cfg.kern_origin = cfg.kern_origin.as_deref().and_then(valid_origin);
     let csp = HeaderValue::from_str(&content_security_policy(cfg.kern_origin.as_deref())).expect("csp is ascii");
     let kroger = cfg.kroger.clone().map(|s| Arc::new(kroger::Kroger::new(s)));
-    let app = App { db, cfg: Arc::new(cfg), csp, kroger };
+    let app = App { db, cfg: Arc::new(cfg), csp, kroger, keys: Arc::new(keys) };
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/lists", get(lists).post(create_list))
@@ -202,10 +209,21 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
 }
 
 /// Every response: the key check for /api/, and the page's security headers.
-async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
+async fn guard(State(app): State<App>, mut req: Request, next: Next) -> Response {
     if req.uri().path().starts_with("/api/") {
-        if let Err(refused) = authorize(&app, req.headers()) {
-            return refused.into_response();
+        match identify(&app, req.headers()) {
+            Err(refused) => return refused.into_response(),
+            Ok(Some(k)) => {
+                if k.scope == keys::Scope::Read && !keys::is_read_request(req.method(), req.uri().path()) {
+                    return (StatusCode::FORBIDDEN, Json(json!({ "detail": "this key can only read" }))).into_response();
+                }
+                if k.scope == keys::Scope::Person {
+                    if let Ok(v) = HeaderValue::from_str(&k.name) {
+                        req.headers_mut().insert("x-who", v);
+                    }
+                }
+            }
+            Ok(None) => {}
         }
     }
     let mut res = next.run(req).await;
@@ -261,14 +279,22 @@ pub(crate) fn same_key(given: &[u8], expected: &[u8]) -> bool {
     given.len() == expected.len() && given.iter().zip(expected).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
-fn authorize(app: &App, headers: &HeaderMap) -> AppResult<()> {
-    match &app.cfg.api_key {
-        Some(expected) => {
-            let given = headers.get("x-api-key").map(|v| v.as_bytes()).unwrap_or_default();
-            if same_key(given, expected.as_bytes()) { Ok(()) } else { Err(AppError::Unauthorized) }
+/// Who is calling: `Ok(None)` for the household key or an open API, `Ok(Some(entry))` for a scoped key.
+fn identify<'a>(app: &'a App, headers: &HeaderMap) -> AppResult<Option<&'a keys::KeyEntry>> {
+    let given = headers.get("x-api-key").map(|v| v.as_bytes()).unwrap_or_default();
+    if let Some(expected) = &app.cfg.api_key {
+        if same_key(given, expected.as_bytes()) {
+            return Ok(None);
         }
-        None => Ok(()),
     }
+    if let Some(k) = app.keys.find(given) {
+        return Ok(Some(k));
+    }
+    if app.cfg.api_key.is_none() && app.keys.is_empty() { Ok(None) } else { Err(AppError::Unauthorized) }
+}
+
+fn authorize(app: &App, headers: &HeaderMap) -> AppResult<()> {
+    identify(app, headers).map(|_| ())
 }
 
 /// The list a voice command named, if it named one. Spoken names are loose

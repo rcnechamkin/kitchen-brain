@@ -16,6 +16,7 @@ import os
 
 import numpy as np
 import onnx_asr
+import heard_log
 from correct import Vocab, correct
 from wyoming.asr import Transcribe, Transcript
 from wyoming.audio import AudioChunk, AudioChunkConverter, AudioStart, AudioStop
@@ -38,24 +39,15 @@ def remember(audio_s: float, text: str, raw: str | None = None) -> None:
     if raw is not None and raw != text:
         row["raw"] = raw  # what Parakeet heard before the household-vocabulary correction
     try:
-        with open(HEARD, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
+        heard_log.append(HEARD, row)  # 0600
+        heard_log.maybe_trim(HEARD)   # hourly, so a long-running server still forgets at KEEP_DAYS
     except OSError as e:
         log.warning("could not write %s: %s", HEARD, e)
 
 
 def trim() -> None:
-    """Drop lines older than KEEP_DAYS (run at startup)."""
-    try:
-        with open(HEARD, encoding="utf-8") as f:
-            lines = f.readlines()
-    except FileNotFoundError:
-        return
-    cutoff = time.strftime("%Y-%m-%d", time.localtime(time.time() - KEEP_DAYS * 86400))
-    kept = [l for l in lines if l[7:17] >= cutoff]
-    if len(kept) != len(lines):
-        with open(HEARD, "w", encoding="utf-8") as f:
-            f.writelines(kept)
+    """Drop lines older than KEEP_DAYS (run at startup; remember() repeats it hourly)."""
+    heard_log.trim(HEARD, KEEP_DAYS)
 
 
 class Corrector:
