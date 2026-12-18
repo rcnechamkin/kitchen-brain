@@ -18,6 +18,10 @@ consumption, scans barcodes or types quantities.
                    and its own SQL (an exception to "all SQL in store.rs"); see `docs/kroger.md`
 - `src/products.rs` product identity: products by GTIN-14, raw retailer ids, item -> products,
                    one normalizer per source, the startup backfill; its own SQL too; see `docs/products.md`
+- `src/receipts.rs` receipts: text and Kroger purchase-history JSON -> lines -> certain matches become BOUGHT
+                   (through `store::bought_from_receipt`), the rest wait in the review queue; its own SQL; see `docs/receipts.md`
+- `src/replenish.rs` buying rhythm ("usually every ~N days", how sure) from `store::stats`, and the `shaky` set
+                   that breaks ties in Tonight's ranking; no quantities
 - `src/recipes.rs` recipe lines -> catalog items, "what can we make" ranking, recipe-page import (no model)
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
@@ -244,6 +248,17 @@ consumption, scans barcodes or types quantities.
   of `kroger.rs` `keep_products`; a Kroger pick of one product links its item (trigger on
   `kroger_choices`). Registering never fails a Kroger call. Read-only: GET
   /api/v1/products/{gtin}[?source=] and GET /api/v1/items/{id}/products. No scanning.
+- Receipts (`docs/receipts.md`): `POST /api/v1/receipts {text | json, retailer?, purchasedAt?}`. A line becomes a
+  BOUGHT only on a certain match (a person's remembered answer, a GTIN linked to exactly one item, or the line's
+  name exactly an item's name or plural); anything else, or evidence that disagrees, waits in
+  `GET /api/v1/receipts/review` and changes nothing until a person confirms or ignores it. The event is written at
+  the receipt's own time (source `receipt`); a BOUGHT a person logged within `store::RECEIPT_WINDOW` (24 h either
+  side) is the same purchase and is not logged twice. The same receipt (retailer + id, or content) again changes
+  nothing. One BOUGHT per item per receipt; quantities and prices (integer cents) are kept, never used for stock.
+  The synthetic fixtures are `tests/fixtures/receipts`; `fixtures/` is never read.
+- Buying rhythm (`GET /api/v1/replenish`): usual gap in days, confidence, and "due" (the existing rule). Tonight's
+  ranking has one more key after missing, check and low: fewer Have lines whose item is overdue by its own
+  rhythm (`replenish::shaky`). With no history the order is exactly as before.
 - Never touch the other stacks on the host (`kitchen-prod`, `netbox-lab`,
   `ng-rehearsal`, `ng-core`).
 
@@ -347,7 +362,7 @@ consumption, scans barcodes or types quantities.
 
 ## Not built yet
 HTTPS and access away from home (and with it Web Push and Siri Shortcuts from
-outside the house), sign-in, database backup, receipts and price history,
+outside the house), sign-in, database backup, price history, posting a receipt from the phone, photo OCR,
 managing lists from the app, a Mealie
 bridge, and the Home Assistant to-do entity. See
 `docs/research/2026-12-11-next.md`.

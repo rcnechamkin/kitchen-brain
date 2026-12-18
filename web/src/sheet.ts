@@ -8,6 +8,7 @@ import {
 import { api } from "./api";
 import { kern, pairingForm, unpair } from "./kern";
 import { krogerOn, krogerSummary, openKrogerAccount, openKrogerList, openKrogerStore, productField } from "./kroger";
+import { openReceipts, receiptsWaiting } from "./receipts";
 import { button, el } from "./dom";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
 import { DEFAULTS, isTemp, state } from "./state";
@@ -594,8 +595,15 @@ export function openKitchen(): void {
       : el("p", { className: "lead" }, "Save a list as a set to add it again in one tap."),
   );
 
+  // Receipt lines nobody has matched yet (the server says; nothing shows when none wait).
+  const receipts = el("div");
+  body.push(receipts);
+
   body.push(button("wide", openSettings, "Settings"));
   open("Kitchen", ...body);
+  void receiptsWaiting().then((n) => {
+    if (n > 0) receipts.append(button("wide", () => void openReceipts(openKitchen), `Receipts to check (${n})`));
+  });
 }
 
 /** First run: what this phone is called, so the other person sees who added what. */

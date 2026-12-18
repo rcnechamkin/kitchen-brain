@@ -1,0 +1,9 @@
+TARGET
+Store T-1234
+Order # 102030405
+12/12/2026 11:03 AM
+073-01-0123 SPAGHETTI 16OZ      1.49 T
+071-02-0456 GV YOGURT 32OZ      3.19 T
+Circle Offer                   -0.30
+Subtotal                        4.68
+Total                           4.68

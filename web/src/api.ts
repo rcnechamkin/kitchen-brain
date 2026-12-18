@@ -1,5 +1,5 @@
 import { state } from "./state";
-import type { Added, Aisle, CartReport, Category, Entry, KInfo, KLocation, KProduct, KrogerStatus, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, Recipe, RecipeDraft, Rhythm, Shopper, Staple, StockChange, Tonight } from "./types";
+import type { Added, Aisle, CartReport, Category, Entry, KInfo, KLocation, KProduct, KrogerStatus, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, ReceiptReview, Recipe, RecipeDraft, Rhythm, Shopper, Staple, StockChange, Tonight } from "./types";
 
 export class HttpError extends Error {
   constructor(
@@ -79,6 +79,10 @@ export const api = {
   krogerDisconnect: () => call<unknown>("DELETE", "/kroger/account"),
   /** Adds to the household's Kroger cart only; checkout stays in Kroger's app. */
   krogerCart: (again = false) => call<CartReport>("POST", "/kroger/cart", { again }),
+  /** Receipt lines waiting for a person. */
+  receiptReview: () => call<ReceiptReview>("GET", "/receipts/review"),
+  confirmReceiptLine: (id: string, itemId: string) => call<unknown>("POST", `/receipts/lines/${id}/confirm`, { itemId }),
+  ignoreReceiptLine: (id: string) => call<unknown>("POST", `/receipts/lines/${id}/ignore`, {}),
   /** The export, fetched with the key (a plain link can't send it). */
   exportFile: async (): Promise<Blob> => {
     const res = await fetch("/api/v1/export", { headers: headers() });

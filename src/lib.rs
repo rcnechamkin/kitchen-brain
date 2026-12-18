@@ -2,7 +2,9 @@ pub mod error;
 pub mod kroger;
 pub mod names;
 pub mod products;
+pub mod receipts;
 pub mod recipes;
+pub mod replenish;
 pub mod store;
 pub mod voice;
 
@@ -196,6 +198,8 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
         .route("/api/v1/kern", get(kern_config))
         .merge(kroger::routes())
         .merge(products::routes())
+        .merge(receipts::routes())
+        .merge(replenish::routes())
         .fallback_service(web)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -834,11 +838,19 @@ fn day_of(raw: Option<&str>) -> AppResult<chrono::NaiveDate> {
     }
 }
 
+/// Every recipe ranked for Tonight, voice and Kern: the deterministic order of `recipes::rank`,
+/// with one tie-breaker from the buying rhythm (`replenish::shaky`): between recipes level on
+/// everything else, the one leaning on fewer Haves that are overdue by their rhythm comes first.
+async fn ranked_recipes(app: &App, catalog: &recipes::Catalog) -> AppResult<Vec<recipes::RecipeView>> {
+    let shaky = replenish::shaky(&store::stats(&app.db).await?);
+    Ok(recipes::rank_with(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, catalog)).collect(), &shaky))
+}
+
 /// Tonight's pick (if any) and "what can we make": every recipe, best first,
 /// from what the Pantry says. No model: see `recipes::rank`.
 async fn tonight_for(app: &App, day: chrono::NaiveDate) -> AppResult<Value> {
     let catalog = store::catalog(&app.db).await?;
-    let ranked = recipes::rank(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect());
+    let ranked = ranked_recipes(app, &catalog).await?;
     let pick = store::tonight(&app.db, day).await?;
     let picked = pick.and_then(|id| ranked.iter().find(|r| r.id == id).cloned());
     Ok(json!({ "day": day, "pick": picked, "canMake": ranked }))
@@ -889,7 +901,7 @@ struct MakeableQuery {
 async fn makeable(State(app): State<App>, headers: HeaderMap, Query(q): Query<MakeableQuery>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
     let catalog = store::catalog(&app.db).await?;
-    let ranked = recipes::rank(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect());
+    let ranked = ranked_recipes(&app, &catalog).await?;
     let limit = q.limit.unwrap_or(5).clamp(1, 20);
     let hint = q.hint.as_deref().map(str::trim).filter(|h| !h.is_empty());
     if hint.is_some_and(|h| h.chars().count() > 60 || h.chars().any(char::is_control)) {
@@ -901,7 +913,7 @@ async fn makeable(State(app): State<App>, headers: HeaderMap, Query(q): Query<Ma
 /// Voice: "what can we make tonight?" Changes nothing.
 async fn voice_tonight(State(app): State<App>) -> AppResult<Json<Value>> {
     let catalog = store::catalog(&app.db).await?;
-    let ranked = recipes::rank(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect());
+    let ranked = ranked_recipes(&app, &catalog).await?;
     Ok(Json(json!({ "speech": voice::can_make(&ranked) })))
 }
 

@@ -1337,6 +1337,62 @@ async fn restock_in(tx: &mut PgConnection, item_id: Uuid, how: Restock, source: 
     Ok(())
 }
 
+/// How far either side of a receipt's time a purchase somebody logged by hand (a list
+/// tick-off, "Bought", voice, the assistant) is taken to be the same purchase. A receipt
+/// with only a date is placed at noon, so the same-day trip is always inside.
+pub const RECEIPT_WINDOW: &str = "1 day";
+
+/// What a receipt line did to the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiptBuy {
+    /// A BOUGHT event was written (its id).
+    Recorded(i64),
+    /// That purchase was already logged by a person (the id of that event): nothing changed.
+    Covered(i64),
+}
+
+/// A purchase read off a receipt, at the receipt's own time. Same rules as every purchase:
+/// BOUGHT in the log, the item STOCKED, its unbought list lines gone. Two differences, because
+/// a receipt arrives after the fact:
+///   * a BOUGHT from a person within `RECEIPT_WINDOW` of the receipt is the same purchase,
+///     so the receipt adds nothing (no second BOUGHT, no change of state);
+///   * a receipt older than the item's newest event goes into the history only: a run-out
+///     said since means the stock state is already newer than the receipt.
+/// The caller has matched the item with certainty; this never guesses.
+pub async fn bought_from_receipt(tx: &mut PgConnection, item_id: Uuid, at: DateTime<Utc>, list_id: Option<Uuid>) -> AppResult<ReceiptBuy> {
+    require(&mut *tx, "items", item_id, "no such item").await?;
+    let covered: Option<i64> = sqlx::query_scalar(&format!(
+        "SELECT id FROM item_events
+          WHERE item_id = $1 AND kind = 'BOUGHT' AND source <> 'receipt'
+            AND at BETWEEN $2 - interval '{RECEIPT_WINDOW}' AND $2 + interval '{RECEIPT_WINDOW}'
+          ORDER BY abs(extract(epoch FROM at - $2)), id LIMIT 1"
+    ))
+    .bind(item_id)
+    .bind(at)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = covered {
+        return Ok(ReceiptBuy::Covered(id));
+    }
+    let newest: Option<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT max(at) FROM item_events WHERE item_id = $1").bind(item_id).fetch_one(&mut *tx).await?;
+    let id: i64 = sqlx::query_scalar("INSERT INTO item_events (item_id, kind, source, list_id, who, at) VALUES ($1, 'BOUGHT', 'receipt', $2, '', $3) RETURNING id")
+        .bind(item_id)
+        .bind(list_id)
+        .bind(at)
+        .fetch_one(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE items SET last_bought_at = (SELECT max(at) FROM item_events WHERE item_id = $1 AND kind = 'BOUGHT') WHERE id = $1")
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+    if newest.is_none_or(|n| at >= n) {
+        sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
+        set_state(&mut *tx, item_id, Stock::Stocked).await?;
+    }
+    Ok(ReceiptBuy::Recorded(id))
+}
+
 /// First-time setup: every staple nobody has marked yet is assumed to be in the house.
 pub async fn baseline(db: &PgPool) -> AppResult<u64> {
     Ok(sqlx::query(
