@@ -619,6 +619,10 @@ async fn note_price(State(app): State<App>, headers: HeaderMap, Path(code): Path
     if !exists {
         return Err(AppError::NotFound("no such product"));
     }
+    // Two taps at the same instant would both pass the duplicate check below; one lock per (product, store) makes the
+    // second wait for the first to commit and then see its row.
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || '|' || lower($2::text), 0))").bind(&gtin).bind(&store).execute(&mut *tx).await?;
     let added = sqlx::query(
         "INSERT INTO product_prices (gtin14, store, cents, package, noted_by)
          SELECT $1::text, $2::text, $3::int, $4::text, $5::text WHERE NOT EXISTS (
@@ -630,10 +634,11 @@ async fn note_price(State(app): State<App>, headers: HeaderMap, Path(code): Path
     .bind(body.cents as i32)
     .bind(package)
     .bind(crate::who(&headers))
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?
     .rows_affected()
         > 0;
+    tx.commit().await?;
     Ok(Json(json!({ "gtin14": gtin, "noted": added, "prices": prices_of(&app.db, &gtin).await? })))
 }
 

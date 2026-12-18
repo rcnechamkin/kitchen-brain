@@ -71,6 +71,7 @@ fn config(api_base: Option<&str>) -> Config {
         web_dir: "web/dist".into(),
         api_key: None,
         kern_origin: None,
+        tz: kitchen_brain::DEFAULT_TZ.into(),
         kroger: api_base.map(|base| Settings {
             client_id: "id".into(),
             client_secret: "secret".into(),
@@ -393,4 +394,26 @@ async fn prices_noted_by_hand_are_integer_cents_newest_per_store(pool: PgPool) {
     // A price in dollars (a fraction) is not cents.
     assert!(call(&app, "POST", &path, Some(json!({ "store": "Costco", "cents": 5.49 }))).await.0.is_client_error());
     assert_eq!(call(&app, "POST", "/api/v1/products/00190646641016/prices", Some(json!({ "store": "Costco", "cents": 100 }))).await.0, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn the_same_price_noted_by_two_taps_at_once_is_one_note(pool: PgPool) {
+    let app = router(pool.clone(), config(None));
+    let milk = "00011110415509";
+    products::register(&pool, &[Facts { gtin14: milk.into(), brand: "".into(), name: "Milk".into(), size: "1 gal".into(), provenance: "kroger" }], &[])
+        .await
+        .unwrap();
+    let path = format!("/api/v1/products/{milk}/prices");
+    let body = || Some(json!({ "store": "Costco", "cents": 549, "package": "2 gal" }));
+    let (a, b, c, d) = tokio::join!(
+        call(&app, "POST", &path, body()),
+        call(&app, "POST", &path, body()),
+        call(&app, "POST", &path, body()),
+        call(&app, "POST", &path, body())
+    );
+    let answers = [a, b, c, d];
+    assert!(answers.iter().all(|(s, _)| *s == StatusCode::OK));
+    assert_eq!(answers.iter().filter(|(_, v)| v["noted"] == json!(true)).count(), 1, "exactly one tap is the note");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM product_prices").fetch_one(&pool).await.unwrap();
+    assert_eq!(rows, 1);
 }
