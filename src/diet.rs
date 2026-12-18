@@ -42,7 +42,23 @@ const ALLERGENS: [(&str, &[&str], &[&str]); 14] = [
     (
         "milk",
         &["milk", "dairy", "lactose"],
-        &["milk", "buttermilk", "whey", "casein", "caseinate", "lactose", "butter", "cream", "cheese", "yogurt", "yoghurt", "ghee"],
+        &[
+            "milk",
+            "buttermilk",
+            "whey",
+            "casein",
+            "caseinate",
+            "lactose",
+            "butter",
+            "cream",
+            "cheese",
+            "yogurt",
+            "yoghurt",
+            "ghee",
+            "curd",
+            "curds",
+            "lactoglobulin",
+        ],
     ),
     ("eggs", &["egg", "eggs"], &["egg", "eggs", "albumin", "mayonnaise"]),
     ("peanuts", &["peanut", "peanuts"], &["peanut", "peanuts", "groundnut"]),
@@ -63,6 +79,9 @@ const ALLERGENS: [(&str, &[&str], &[&str]); 14] = [
             "pistachio",
             "pistachios",
             "macadamia",
+            "praline",
+            "marzipan",
+            "gianduja",
             "brazil nut",
             "tree nut",
             "tree nuts",
@@ -315,6 +334,16 @@ mod tests {
         assert_eq!(check(&d, &known(Some(&[]), &["Oat Base (Water, Oats), oat milk"], &["Oatly Oat Milk"])), Verdict::Clear);
         // Whole words only: "button mushrooms" are not butter.
         assert_eq!(check(&diet(&["dairy"]), &known(None, &["button mushrooms"], &[])), Verdict::Clear);
+    }
+
+    #[test]
+    fn nut_and_milk_words_that_hide_in_sweets_are_caught() {
+        for word in ["praline paste", "marzipan", "gianduja", "chocolate with pralines"] {
+            assert!(matches!(check(&diet(&["tree nuts"]), &known(Some(&[]), &[word], &[])), Verdict::Contains { .. }), "{word}");
+        }
+        for word in ["curds", "beta-lactoglobulin", "cheese curd"] {
+            assert!(matches!(check(&diet(&["milk"]), &known(Some(&[]), &[word], &[])), Verdict::Contains { .. }), "{word}");
+        }
     }
 
     #[test]

@@ -14,8 +14,9 @@ LUKS volume), 30 days, with an `ssh avrana` copy that only works if the G9 has a
    Keep the private key off the G9. Restore: `age -d -i KEYFILE FILE | gunzip | docker compose ... psql`.
 4. The cron line stays as it is. Check tomorrow: `ls -l /srv/kern/backups/kitchen-brain` (mode `-rw-------`)
    and `~/kitchen/backups/backup.log` has no WARNING line.
-5. Off-box copy: unencrypted dumps are copied only if `KB_BACKUP_COPY_PLAIN=1`; encrypted ones go to
-   `avrana:backups/kitchen-brain/` (set `KB_BACKUP_COPY_TO=host:dir`, or `none`).
+5. Off-box copy: every night the dump is copied to `avrana:backups/kitchen-brain/` as before (set
+   `KB_BACKUP_COPY_TO=host:dir`, or `none`). Without an `.age-recipients` file the copy is the plain dump;
+   with one, only the encrypted file is copied, never a plain one.
 6. The Kern repo's encrypted B2 job (`ops/g9/backup`) can also back this database up once enabled; then
    this script is the second copy.
 

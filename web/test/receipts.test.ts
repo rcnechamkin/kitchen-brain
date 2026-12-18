@@ -1,7 +1,7 @@
 // node --test (type stripping): how a receipt line waiting for review reads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayLabel, dollars, facts, storeName, summary } from "../src/receipt-lines.ts";
+import { aliasLabel, dayLabel, dollars, facts, storeName, summary } from "../src/receipt-lines.ts";
 import type { ReceiptLine } from "../src/types.ts";
 
 const line = (more: Partial<ReceiptLine> = {}): ReceiptLine => ({
@@ -34,4 +34,10 @@ test("the facts line leaves out what is missing", () => {
 test("the screen asks a question only when it has something to offer", () => {
   assert.equal(summary(line()), "Nothing close in the Pantry.");
   assert.equal(summary(line({ candidates: [{ id: "i1", name: "Oat Milk" }] })), "Which one is it?");
+});
+
+test("a saved answer reads as what the register printed and what it means", () => {
+  assert.equal(aliasLabel({ kind: "name", key: "fred_meyer:oatly oat milk", itemId: "i1", itemName: "Oat Milk", confirmedBy: "Sam" }), "oatly oat milk → Oat Milk");
+  assert.equal(aliasLabel({ kind: "code", key: "costco_item:1850733", itemId: "i2", itemName: "Toilet Paper", confirmedBy: "Sam" }), "Code 1850733 → Toilet Paper");
+  assert.equal(aliasLabel({ kind: "gtin", key: "00190646641", itemId: null, itemName: null, confirmedBy: "Sam" }), "Product 00190646641 → Not an item");
 });

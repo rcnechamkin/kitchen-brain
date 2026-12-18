@@ -58,7 +58,9 @@ POST /api/v1/receipts  {text | json, retailer?, purchasedAt?}
     certain    store::bought_from_receipt  -> BOUGHT at the receipt's time, or "covered" (see 3)
   register     the raw codes into product_ids (products::register), best effort
 GET  /api/v1/receipts/review            what waits for a person (candidates are suggestions)
-POST /api/v1/receipts/lines/{id}/confirm {itemId, remember?=true}
+POST /api/v1/receipts/lines/{id}/confirm {itemId, remember?=false}  (remember=true saves the GTIN / code / name answers; the phone sends it only when ticked)
+GET  /api/v1/receipts/aliases            the saved answers, each with its item
+DELETE /api/v1/receipts/aliases?kind=&key=   forget one (logged purchases stay; the next receipt asks again)
 POST /api/v1/receipts/lines/{id}/ignore  {remember?=false}
 GET  /api/v1/receipts[/{id}]            history
 GET  /api/v1/replenish[?suggest=true]   buying rhythm (section 4)
@@ -109,8 +111,10 @@ small function in `store.rs` (`bought_from_receipt`), because the inventory rule
   changed). Receipts arrive after shopping in practice, so this should be rare. Making the
   tick-off path look for a receipt-sourced event is a store.rs change to a core rule: left to the
   owner (see the report).
-- A wrong "remember" logs wrong purchases silently on later receipts. The Review screen shows what
-  it did and the row is one DELETE away; there is no undo button yet.
+- A wrong "remember" logs wrong purchases silently on later receipts. So nothing is remembered unless
+  the person ticks "Remember this next time" (API default false), and "Saved answers" on the review screen
+  lists each one with a Forget button (`DELETE /receipts/aliases`). Forgetting does not undo purchases
+  already logged; there is still no undo for those.
 - Name matching sees only exact names and plurals. Register abbreviations ("KRO PAPER TWL") wait for
   a person once, then are remembered. Brand-qualified lines ("OATLY OAT MILK") wait too: that is
   what GTIN links (a Kroger pick of the product) are for.

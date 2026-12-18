@@ -769,6 +769,9 @@ pub async fn ingest(db: &PgPool, req: Ingest<'_>) -> AppResult<Value> {
         Some(s) => Some(when_from_str(s).ok_or(AppError::Invalid("purchasedAt must be a date (2026-12-14) or a time (2026-12-14T17:42:00-08:00)"))?),
         None => None,
     };
+    if when.is_some() && parsed.len() > 1 {
+        return Err(AppError::Invalid("purchasedAt can only go with one receipt: it would date every receipt in the file the same"));
+    }
     let mut reports = vec![];
     for p in parsed {
         let retailer = retailer.clone().or(p.retailer.clone()).ok_or(AppError::Invalid("couldn't tell the store: send retailer"))?;
@@ -1120,6 +1123,7 @@ pub(crate) fn routes() -> Router<App> {
         .route("/api/v1/receipts/review", get(review_queue))
         .route("/api/v1/receipts/lines/{id}/confirm", post(confirm))
         .route("/api/v1/receipts/lines/{id}/ignore", post(ignore))
+        .route("/api/v1/receipts/aliases", get(aliases).delete(forget_alias))
         .route("/api/v1/receipts/{id}", get(one))
 }
 
@@ -1181,12 +1185,44 @@ async fn review_queue(State(app): State<App>) -> AppResult<Json<Value>> {
 #[serde(rename_all = "camelCase")]
 struct ConfirmBody {
     item_id: Uuid,
-    /// Remember this answer for the same product, code and printed name (default yes).
+    /// Remember this answer for the same product, code and printed name (default NO: one mistap must not decide
+    /// every later receipt; the phone sends true only when the person ticks "Remember this next time").
     remember: Option<bool>,
 }
 
 async fn confirm(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<ConfirmBody>) -> AppResult<Json<Value>> {
-    Ok(Json(answer(&app.db, id, Answer::Item(body.item_id), body.remember.unwrap_or(true), &crate::who(&headers)).await?))
+    Ok(Json(answer(&app.db, id, Answer::Item(body.item_id), body.remember.unwrap_or(false), &crate::who(&headers)).await?))
+}
+
+/// What a person asked the review to remember, with the item each answer points at.
+async fn aliases(State(app): State<App>) -> AppResult<Json<Value>> {
+    type AliasRow = (String, String, Option<Uuid>, Option<String>, String, DateTime<Utc>);
+    let rows: Vec<AliasRow> = sqlx::query_as(
+        "SELECT a.kind, a.key, a.item_id, i.name, a.confirmed_by, a.confirmed_at
+           FROM receipt_aliases a LEFT JOIN items i ON i.id = a.item_id ORDER BY a.confirmed_at DESC, a.kind, a.key",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|(kind, key, item_id, item_name, by, at)| json!({ "kind": kind, "key": key, "itemId": item_id, "itemName": item_name, "confirmedBy": by, "confirmedAt": at }))
+        .collect();
+    Ok(Json(json!({ "aliases": list })))
+}
+
+#[derive(Deserialize)]
+struct AliasKey {
+    kind: String,
+    key: String,
+}
+
+/// Forget one saved answer. Purchases already logged because of it stay as they are; the next receipt just asks again.
+async fn forget_alias(State(app): State<App>, axum::extract::Query(q): axum::extract::Query<AliasKey>) -> AppResult<Json<Value>> {
+    let n = sqlx::query("DELETE FROM receipt_aliases WHERE kind = $1 AND key = $2").bind(&q.kind).bind(&q.key).execute(&app.db).await?.rows_affected();
+    if n == 0 {
+        return Err(AppError::NotFound("no such saved answer"));
+    }
+    Ok(Json(json!({ "forgotten": true })))
 }
 
 #[derive(Deserialize)]
