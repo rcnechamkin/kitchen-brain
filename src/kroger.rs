@@ -147,6 +147,9 @@ pub struct Kroger {
     user_token: tokio::sync::Mutex<Option<(String, Instant)>>,
     quiet_until: Mutex<Option<Instant>>,
     calls: Mutex<(chrono::NaiveDate, u32)>,
+    /// Held for a whole "send to cart": two phones (or a phone and the voice command) pressing
+    /// it together take turns, so the second sees what the first already sent.
+    send_turn: tokio::sync::Mutex<()>,
 }
 
 impl Kroger {
@@ -163,6 +166,7 @@ impl Kroger {
             user_token: tokio::sync::Mutex::new(None),
             quiet_until: Mutex::new(None),
             calls: Mutex::new((Utc::now().date_naive(), 0)),
+            send_turn: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -581,7 +585,7 @@ async fn cached(db: &PgPool, location: Option<&str>, ids: &[String]) -> AppResul
 }
 
 /// These products at the store, refreshing (one batched call) any older than a day.
-async fn products_for(k: &Kroger, db: &PgPool, location: &str, ids: &[String]) -> AppResult<HashMap<String, Product>> {
+pub(crate) async fn products_for(k: &Kroger, db: &PgPool, location: &str, ids: &[String]) -> AppResult<HashMap<String, Product>> {
     let now = Utc::now();
     let ids: Vec<String> = ids.iter().cloned().collect::<HashSet<_>>().into_iter().collect();
     let mut have = cached(db, Some(location), &ids).await?;
@@ -607,7 +611,7 @@ fn term_of(raw: &str) -> Option<String> {
 /// What searching `term` at the store turns up, best first: kept a day, searched again
 /// (while `budget` lasts) after that, and an older answer used for up to a week if
 /// Kroger can't be reached.
-async fn search_ids(k: &Kroger, db: &PgPool, location: &str, term: &str, budget: &mut usize) -> AppResult<Option<Vec<String>>> {
+pub(crate) async fn search_ids(k: &Kroger, db: &PgPool, location: &str, term: &str, budget: &mut usize) -> AppResult<Option<Vec<String>>> {
     let row: Option<(Vec<String>, DateTime<Utc>)> =
         sqlx::query_as("SELECT product_ids, fetched_at FROM kroger_searches WHERE location_id = $1 AND term = $2")
             .bind(location)
@@ -1000,6 +1004,7 @@ pub enum Stop {
 /// quantity. Lines already sent with the same product and quantity are skipped unless
 /// `again`. Never checks out.
 async fn send_to_cart(app: &App, k: &Kroger, again: bool) -> AppResult<Result<CartReport, Stop>> {
+    let _turn = k.send_turn.lock().await;
     let Some(list_id) = store_row(&app.db).await?.list_id else {
         return Ok(Err(Stop::NoList));
     };
@@ -1080,21 +1085,47 @@ async fn send_to_cart(app: &App, k: &Kroger, again: bool) -> AppResult<Result<Ca
 }
 
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 struct CartBody {
     #[serde(default)]
     again: bool,
+    /// Chosen by the caller for this press (8-100 letters, digits or -_.:): sending the same id again returns the first
+    /// answer and adds nothing (a retry, or a second tap), like /inventory.
+    request_id: Option<String>,
 }
 
 /// The app's "Send to cart".
-async fn cart(State(app): State<App>, body: axum::body::Bytes) -> AppResult<Json<CartReport>> {
+async fn cart(State(app): State<App>, body: axum::body::Bytes) -> AppResult<Json<Value>> {
     let k = on(&app)?;
-    let again = if body.iter().all(u8::is_ascii_whitespace) {
-        false
+    let body = if body.iter().all(u8::is_ascii_whitespace) {
+        CartBody::default()
     } else {
-        serde_json::from_slice::<CartBody>(&body).map_err(|_| AppError::Invalid("body must be {again?: bool}"))?.again
+        serde_json::from_slice::<CartBody>(&body).map_err(|_| AppError::Invalid("body must be {again?: bool, requestId?: string}"))?
     };
-    match send_to_cart(&app, k, again).await? {
-        Ok(report) => Ok(Json(report)),
+    // Claim the request id first: the same id in flight waits here for the first to finish.
+    let mut claim = None;
+    if let Some(id) = body.request_id.as_deref() {
+        // The same rule as /inventory's ids (one namespace in `applied_requests`).
+        if !(8..=100).contains(&id.len()) || !id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)) {
+            return Err(AppError::Invalid("requestId must be 8-100 letters, digits or -_.:"));
+        }
+        let mut tx = app.db.begin().await?;
+        if let Some(first) = store::claim_request(&mut tx, id, &json!({ "cart": true, "again": body.again })).await? {
+            return Ok(Json(first));
+        }
+        claim = Some((id, tx));
+    }
+    match send_to_cart(&app, k, body.again).await? {
+        Ok(report) => {
+            let mut reply = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
+            reply["replayed"] = json!(false);
+            if let Some((id, tx)) = claim {
+                reply["requestId"] = json!(id);
+                store::keep_reply(tx, id, reply.clone()).await?;
+            }
+            Ok(Json(reply))
+        }
+        // A failed send is not remembered (the claim rolls back), so the same id can be retried.
         Err(Stop::NoList) => Err(AppError::Invalid("pick which list shops at Kroger first")),
         Err(Stop::NotConnected) => Err(Fail::NotConnected.into()),
         Err(Stop::Trouble(e)) => Err(e.into()),

@@ -48,6 +48,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("products: {products} products, {ids} raw ids ({with_gtin} with a GTIN), {items} items mapped");
     }
 
+    // Open Food Facts / FoodData Central facts for the products the household has, fetched in
+    // the background a few at a time. ENRICHMENT=off turns it off; FDC_API_KEY turns FoodData
+    // Central on. With no network, nothing changes but the facts stay absent.
+    match kitchen_brain::enrich::Enricher::from_env() {
+        Some(e) => {
+            println!("enrichment: on (Open Food Facts{})", if e.has_fdc() { " + FoodData Central" } else { "; FoodData Central off, no key" });
+            kitchen_brain::enrich::spawn(db.clone(), e);
+        }
+        None => println!("enrichment: off"),
+    }
+
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("kitchen-brain listening on {addr}");

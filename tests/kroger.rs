@@ -32,6 +32,10 @@ struct Mock {
     carts: Vec<Value>,
     /// Product ids the store has none of today.
     out: Vec<String>,
+    /// How long the cart call takes (milliseconds), so two sends can overlap.
+    cart_delay_ms: u64,
+    /// Kroger's cart answers 500 while this is set.
+    cart_down: bool,
 }
 type Shared = Arc<Mutex<Mock>>;
 
@@ -131,11 +135,20 @@ async fn one_location(State(m): State<Shared>, Path(id): Path<String>) -> Respon
 }
 
 async fn cart_add(State(m): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    let mut m = m.lock().unwrap();
-    if bearer(&headers) != format!("Bearer {}", m.user_access) || m.user_access.is_empty() {
-        return StatusCode::UNAUTHORIZED.into_response();
+    let (delay, down) = {
+        let m = m.lock().unwrap();
+        if bearer(&headers) != format!("Bearer {}", m.user_access) || m.user_access.is_empty() {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        (m.cart_delay_ms, m.cart_down)
+    };
+    if delay > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
     }
-    m.carts.push(body);
+    if down {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    m.lock().unwrap().carts.push(body);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -519,4 +532,106 @@ async fn any_brand_means_the_cheapest_in_stock_each_time(pool: PgPool) {
     call(&app, "DELETE", &item, None).await;
     let (_, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
     assert_eq!((look["items"][&milk]["auto"].clone(), look["items"][&milk]["anyBrand"].clone()), (json!(true), json!("milk")));
+}
+
+// ---------------------------------------------------------------------------
+// Sending to the cart twice at once, and retries (the stand-in Kroger is the only cart).
+// ---------------------------------------------------------------------------
+
+#[sqlx::test]
+async fn two_phones_and_the_voice_command_pressing_send_at_once_add_each_line_once(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    add(&app, "Oat Milk").await;
+    mock.lock().unwrap().cart_delay_ms = 300;
+
+    let (a, b, c) = tokio::join!(
+        call(&app, "POST", "/api/v1/kroger/cart", Some(json!({}))),
+        call(&app, "POST", "/api/v1/kroger/cart", Some(json!({}))),
+        call(&app, "POST", "/api/v1/voice/kroger-cart", Some(json!({}))),
+    );
+    assert_eq!([a.0, b.0, c.0], [StatusCode::OK; 3]);
+    assert_eq!(mock.lock().unwrap().carts, vec![json!({ "items": [{ "upc": "0000000000001", "quantity": 1 }] })], "one add, whoever pressed first");
+    let went_in = [&a.1, &b.1, &c.1].iter().filter(|r| r["sent"] == json!(["Oat Milk"])).count();
+    let skipped = [&a.1, &b.1, &c.1].iter().filter(|r| r["already"] == json!(["Oat Milk"])).count();
+    assert_eq!((went_in, skipped), (1, 2), "one press sent it; the others were told it was already there");
+    let sends: i64 = sqlx::query_scalar("SELECT count(*) FROM kroger_cart_sends").fetch_one(&pool).await.unwrap();
+    assert_eq!(sends, 1);
+}
+
+#[sqlx::test]
+async fn the_same_request_id_returns_the_first_answer_and_adds_nothing(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    add(&app, "Oat Milk").await;
+
+    let (status, first) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "press-0001" }))).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!((first["sent"].clone(), first["replayed"].clone(), first["requestId"].clone()), (json!(["Oat Milk"]), json!(false), json!("press-0001")));
+
+    // A retry (the answer was lost): the first answer again, marked replayed, nothing sent.
+    let (status, again) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "press-0001" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((again["sent"].clone(), again["replayed"].clone()), (json!(["Oat Milk"]), json!(true)));
+    assert_eq!(mock.lock().unwrap().carts.len(), 1);
+
+    // The same id for a different request (send again) is refused, and sends nothing.
+    let (status, _) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "press-0001", "again": true }))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(mock.lock().unwrap().carts.len(), 1);
+    // And an id the inventory route used for something else can't be borrowed.
+    let (status, _) = call(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "press-0001", "action": "low", "item": "Milk" }))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Bad ids.
+    for bad in [json!(""), json!("x".repeat(101)), json!("a\u{7}bcdefgh"), json!("short")] {
+        assert_eq!(call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": bad }))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // A deliberate "send again" with a new id does go again.
+    let (_, resent) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "press-0002", "again": true }))).await;
+    assert_eq!((resent["sent"].clone(), resent["replayed"].clone()), (json!(["Oat Milk"]), json!(false)));
+    assert_eq!(mock.lock().unwrap().carts.len(), 2);
+}
+
+#[sqlx::test]
+async fn two_requests_with_one_id_in_flight_at_once_send_once(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    add(&app, "Spaghetti").await;
+    mock.lock().unwrap().cart_delay_ms = 300;
+    let body = || Some(json!({ "requestId": "double-tap" }));
+    let (a, b) = tokio::join!(call(&app, "POST", "/api/v1/kroger/cart", body()), call(&app, "POST", "/api/v1/kroger/cart", body()));
+    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(mock.lock().unwrap().carts.len(), 1);
+    // Both got the same answer (the sent line); exactly one of them is the replay.
+    assert_eq!((a.1["sent"].clone(), b.1["sent"].clone()), (json!(["Spaghetti"]), json!(["Spaghetti"])));
+    assert_eq!([&a.1, &b.1].iter().filter(|r| r["replayed"] == json!(true)).count(), 1);
+}
+
+#[sqlx::test]
+async fn a_send_that_failed_is_not_remembered_and_nothing_is_recorded_as_sent(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    add(&app, "Oat Milk").await;
+
+    mock.lock().unwrap().cart_down = true;
+    let (status, _) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "try-0001" }))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let sends: i64 = sqlx::query_scalar("SELECT count(*) FROM kroger_cart_sends").fetch_one(&pool).await.unwrap();
+    let remembered: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_requests WHERE request_id = 'try-0001'").fetch_one(&pool).await.unwrap();
+    assert_eq!((sends, remembered), (0, 0));
+
+    mock.lock().unwrap().cart_down = false;
+    let (status, retry) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "requestId": "try-0001" }))).await;
+    assert_eq!((status, retry["sent"].clone(), retry["replayed"].clone()), (StatusCode::OK, json!(["Oat Milk"]), json!(false)));
+    assert_eq!(mock.lock().unwrap().carts.len(), 1);
 }

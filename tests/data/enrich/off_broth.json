@@ -1,0 +1,33 @@
+{
+ "code": "0051000121141",
+ "product": {
+  "allergens_tags": [
+   "en:celery"
+  ],
+  "brands": "Swanson",
+  "code": "0051000121141",
+  "image_front_url": "https://images.openfoodfacts.org/images/products/005/100/012/1141/front_en.31.400.jpg",
+  "ingredients_text": "Chicken stock, contains less than 2% of: mirepoix (carrots, celery, onions), salt, chicken broth*, cane sugar, natural flavoring, onions*, yeast extract, chicken fat.*dried",
+  "ingredients_text_en": "Chicken stock, contains less than 2% of: mirepoix (carrots, celery, onions), salt, chicken broth*, cane sugar, natural flavoring, onions*, yeast extract, chicken fat.*dried",
+  "lang": "en",
+  "nutriments": {
+   "carbohydrates_100g": 0.42,
+   "energy-kcal_100g": 10,
+   "energy-kcal_unit": "kcal",
+   "fat_100g": 0,
+   "fiber_100g": 0,
+   "proteins_100g": 0.42,
+   "salt_100g": 0.895,
+   "saturated-fat_100g": 0,
+   "sodium_100g": 0.358,
+   "sugars_100g": 0.42
+  },
+  "nutrition_data_per": "100g",
+  "product_name": "Chicken Broth",
+  "quantity": "32oz",
+  "serving_size": "1 portion (240 ml)",
+  "traces_tags": []
+ },
+ "status": 1,
+ "status_verbose": "product found"
+}

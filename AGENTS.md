@@ -254,6 +254,18 @@ consumption, scans barcodes or types quantities.
   of `kroger.rs` `keep_products`; a Kroger pick of one product links its item (trigger on
   `kroger_choices`). Registering never fails a Kroger call. Read-only: GET
   /api/v1/products/{gtin}[?source=] and GET /api/v1/items/{id}/products. No scanning.
+- Enrichment (`docs/products.md`, `src/enrich.rs`): `product_facts` holds what Open Food Facts and
+  FoodData Central returned for products an item means, each fact with its source, source id,
+  fetched time and license. Only a background loop fetches (a few products at a time, paced,
+  never on a request path); the routes read the cache; offline, the facts are just absent.
+  Never store a value a source didn't return: missing is unknown, and an empty allergen list is
+  unknown. FDC needs `FDC_API_KEY` and is off without it; `ENRICHMENT=off` turns it all off. No
+  picture is ever fetched (img-src is 'self'). Tests use recorded responses in
+  `tests/data/enrich`, never the network. `src/reconcile.rs` picks a display value when sources
+  disagree (fixed priors, no model). Household exclusions (`diet_exclusions`, default none) are
+  checked by `src/diet.rs` before `src/substitutes.rs` suggests a product.
+- Send to cart takes turns (`Kroger.send_turn`) and accepts an optional `requestId` that makes a
+  retry return the first answer (`applied_requests`, same rules as /inventory).
 - Never touch the other stacks on the host (`kitchen-prod`, `netbox-lab`,
   `ng-rehearsal`, `ng-core`).
 

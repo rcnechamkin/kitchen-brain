@@ -144,6 +144,18 @@ connected yet". Connect again the same way.
   - A line already sent with the same product and quantity isn't sent again (the app
     offers "Send again").
   - Sending never ticks anything off. The cart isn't the trip.
+- **Sending twice at once.** One send runs at a time (`send_turn`), so two phones, or a phone and
+  "send the list to my cart", pressing together take turns: the second sees what the first sent
+  and reports it as already there. `POST /api/v1/kroger/cart` also takes `{requestId}` (8-100
+  letters, digits or `-_.:`, chosen by the caller for that press; the same rule as `/inventory`): the same id again returns the first answer
+  with `replayed: true` and adds nothing, the same id with `again` different is a 409, and a send
+  that failed is not remembered, so the id can be retried. Answers are kept 30 days like
+  `/inventory`'s (`applied_requests`). The app doesn't send an id yet (it doesn't retry); Kern's
+  tools should. One server process is assumed. A crash between Kroger accepting the add and
+  Kitchen Brain recording it would let a later press add the line again (the same window as
+  before this change), and Kroger has no idempotency key to close it.
+- **Substitutes.** `GET /api/v1/kroger/substitutes/{item}`: see `docs/products.md`. It only
+  suggests. It reads the same cached searches and prices as the picker.
 
 ## Rollback
 

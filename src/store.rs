@@ -1921,7 +1921,7 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
 /// same body: the first reply, marked `replayed`, and nothing is to change. The same
 /// id with another body is a conflict. A second request with the same id waits here
 /// for the first to finish.
-async fn claim_request(tx: &mut PgConnection, request_id: &str, request: &Value) -> AppResult<Option<Value>> {
+pub(crate) async fn claim_request(tx: &mut PgConnection, request_id: &str, request: &Value) -> AppResult<Option<Value>> {
     sqlx::query("DELETE FROM applied_requests WHERE at < now() - interval '30 days'").execute(&mut *tx).await?;
     let claimed = sqlx::query(
         "INSERT INTO applied_requests (request_id, request, reply) VALUES ($1, $2::jsonb, '{}')
@@ -2006,7 +2006,7 @@ pub async fn remove_from_list(db: &PgPool, request_id: &str, request: &Value, li
     keep_reply(tx, request_id, reply).await
 }
 
-async fn keep_reply(mut tx: sqlx::Transaction<'_, sqlx::Postgres>, request_id: &str, reply: Value) -> AppResult<Value> {
+pub(crate) async fn keep_reply(mut tx: sqlx::Transaction<'_, sqlx::Postgres>, request_id: &str, reply: Value) -> AppResult<Value> {
     sqlx::query("UPDATE applied_requests SET reply = $2::jsonb WHERE request_id = $1")
         .bind(request_id)
         .bind(reply.to_string())

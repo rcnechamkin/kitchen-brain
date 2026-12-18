@@ -1,0 +1,32 @@
+{
+ "code": "0190646641016",
+ "product": {
+  "allergens_tags": [
+   "en:gluten"
+  ],
+  "brands": "Oatly",
+  "code": "0190646641016",
+  "image_front_url": "https://images.openfoodfacts.org/images/products/019/064/664/1016/front_en.208.400.jpg",
+  "ingredients_text": "Oat Base (Water, Oats), Low Erucic Acid Rapeseed Oil, Dipotassium Phosphate, Calcium Carbonate, Tricalcium Phosphate, Sea Salt, Dicalcium Phosphate, Riboflavin, Vitamin A, Vitamin D2, Vitamin B12.",
+  "ingredients_text_en": "Oat Base (Water, Oats), Low Erucic Acid Rapeseed Oil, Dipotassium Phosphate, Calcium Carbonate, Tricalcium Phosphate, Sea Salt, Dicalcium Phosphate, Riboflavin, Vitamin A, Vitamin D2, Vitamin B12.",
+  "lang": "en",
+  "nutriments": {
+   "carbohydrates_100g": 6.66666666666667,
+   "energy-kcal_100g": 50,
+   "energy-kcal_unit": "kcal",
+   "fat_100g": 2.08333333333333,
+   "fiber_100g": 0.833333333333333,
+   "proteins_100g": 1.25,
+   "salt_100g": 0.104166666666667,
+   "saturated-fat_100g": 0.208333333333333,
+   "sodium_100g": 0.0416666666666667,
+   "sugars_100g": 2.91666666666667
+  },
+  "product_name": "Oat-Milk",
+  "quantity": "64 fl oz",
+  "serving_size": "1 portion (1 cup)",
+  "traces_tags": []
+ },
+ "status": 1,
+ "status_verbose": "product found"
+}
