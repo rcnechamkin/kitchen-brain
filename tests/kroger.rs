@@ -635,3 +635,29 @@ async fn a_send_that_failed_is_not_remembered_and_nothing_is_recorded_as_sent(po
     assert_eq!((status, retry["sent"].clone(), retry["replayed"].clone()), (StatusCode::OK, json!(["Oat Milk"]), json!(false)));
     assert_eq!(mock.lock().unwrap().carts.len(), 1);
 }
+
+#[sqlx::test]
+async fn any_brand_never_sends_a_product_the_household_excludes(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    let milk = add(&app, "Milk").await;
+    let item = format!("/api/v1/kroger/choices/{milk}");
+    assert_eq!(call(&app, "PUT", &item, Some(json!({ "anyBrand": "2% milk" }))).await.1["product"]["productId"], "0005");
+
+    // Excluding a word in Fred Meyer's milk's name (nothing else is known about it) moves "any
+    // brand" to the next cheapest that size, in the app's view and at send time; with
+    // allowUnverified off, products nothing is known about are not offered at all.
+    let (status, _) = call(&app, "PUT", "/api/v1/household/diet", Some(json!({ "exclude": ["meyer"], "allowUnverified": true }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
+    assert_eq!(look["items"][&milk]["product"]["productId"], "0002");
+    let (_, sent) = call(&app, "POST", "/api/v1/kroger/cart", Some(json!({}))).await;
+    assert_eq!(sent["sent"], json!(["Milk"]));
+    assert_eq!(mock.lock().unwrap().carts.last().unwrap(), &json!({ "items": [{ "upc": "0000000000002", "quantity": 1 }] }));
+
+    call(&app, "PUT", "/api/v1/household/diet", Some(json!({ "exclude": ["meyer"], "allowUnverified": false }))).await;
+    let (_, look) = call(&app, "GET", "/api/v1/kroger/items", None).await;
+    assert!(look["items"].get(&milk).is_none(), "nothing verified, nothing offered: {look}");
+}

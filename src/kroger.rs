@@ -676,6 +676,28 @@ fn size_key(size: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric() || *c == '/' || *c == '.').collect()
 }
 
+/// "Any brand" never lands on a product the household excludes (`diet`): with exclusions set,
+/// only the ids whose known contents pass `diet::check` (and unverified ones only when the
+/// household allows them) are left for `cheapest`. With no exclusions the ids are unchanged.
+pub(crate) async fn diet_allowed(db: &PgPool, diet: &crate::diet::Diet, ids: &[String], products: &HashMap<String, Product>) -> sqlx::Result<Vec<String>> {
+    if diet.exclude.is_empty() {
+        return Ok(ids.to_vec());
+    }
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        let Some(p) = products.get(id) else { continue };
+        let rows = match crate::products::kroger_upc13(&p.upc) {
+            Ok(g) => crate::enrich::rows(db, &g).await?,
+            Err(_) => Vec::new(),
+        };
+        let known = crate::diet::Known::from_rows(&rows, &[&p.description, &p.brand]);
+        if crate::diet::offered(diet, &crate::diet::check(diet, &known)) {
+            out.push(id.clone());
+        }
+    }
+    Ok(out)
+}
+
 /// "Any brand": Kroger's top result for the search (`ids`, best first) sets the size, and
 /// the item is the cheapest product in that size among the top results that the store has
 /// today, sale prices counting; on a tie the better-ranked one. (Cheapest of all would
@@ -878,11 +900,16 @@ async fn items(State(app): State<App>) -> AppResult<Json<Value>> {
     });
     let ids: Vec<String> = exact.chain(any.values().flatten().cloned()).collect();
     let products = products_for(k, &app.db, &location, &ids).await?;
+    let diet = crate::diet::load(&app.db).await?;
+    let mut allowed: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for (item, ids) in &any {
+        allowed.insert(*item, diet_allowed(&app.db, &diet, ids, &products).await?);
+    }
     let mut out = serde_json::Map::new();
     for (item, choice, auto) in &meant {
         let seen = match choice {
             Choice::Product(id) => products.get(id).map(|p| json!({ "product": p, "chosen": true })),
-            Choice::AnyBrand(term) => any
+            Choice::AnyBrand(term) => allowed
                 .get(item)
                 .and_then(|ids| cheapest(ids, &products))
                 .map(|p| json!({ "product": p, "chosen": true, "anyBrand": term, "auto": auto })),
@@ -949,6 +976,8 @@ async fn choose(State(app): State<App>, headers: HeaderMap, Path(item): Path<Uui
                 .take(ANY_BRAND_TOP)
                 .collect();
             let products = products_for(k, &app.db, &location, &ids).await?;
+            let diet = crate::diet::load(&app.db).await?;
+            let ids = diet_allowed(&app.db, &diet, &ids, &products).await?;
             let p = cheapest(&ids, &products).ok_or(AppError::NotFound("nothing found for that"))?;
             let reply = json!({ "product": p, "chosen": true, "anyBrand": term });
             (None, Some(term), reply)
@@ -1029,8 +1058,10 @@ async fn send_to_cart(app: &App, k: &Kroger, again: bool) -> AppResult<Result<Ca
         let mut budget = SEARCHES_PER_LOOK;
         let any = any_brand_ids(k, &app.db, &location, &meant, &mut budget).await?;
         let fresh = products_for(k, &app.db, &location, &any.values().flatten().cloned().collect::<Vec<_>>()).await?;
+        let diet = crate::diet::load(&app.db).await?;
         for (item, ids) in &any {
-            if let Some(p) = cheapest(ids, &fresh) {
+            let ids = diet_allowed(&app.db, &diet, ids, &fresh).await?;
+            if let Some(p) = cheapest(&ids, &fresh) {
                 cheapest_now.insert(*item, p.upc.clone());
             }
         }
