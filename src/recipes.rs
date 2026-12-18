@@ -186,6 +186,10 @@ pub struct RecipeView {
     pub missing: usize,
     pub check: usize,
     pub untracked: usize,
+    /// Have lines whose item's own buying rhythm says it should be gone by now (see
+    /// `replenish::shaky`). Only breaks ties in `rank_with`; not sent.
+    #[serde(skip)]
+    pub shaky: usize,
 }
 
 pub fn view(r: &Recipe, catalog: &Catalog) -> RecipeView {
@@ -220,6 +224,7 @@ pub fn view(r: &Recipe, catalog: &Catalog) -> RecipeView {
         missing,
         check,
         untracked: count(Need::Untracked),
+        shaky: 0,
         lines,
     }
 }
@@ -227,12 +232,24 @@ pub fn view(r: &Recipe, catalog: &Catalog) -> RecipeView {
 /// "What can we make tonight", best first: fewest things to buy, then fewest to
 /// check, then the most low things used up, then the one not made for longest,
 /// then A to Z. No model and no randomness: the same pantry gives the same order.
-pub fn rank(mut views: Vec<RecipeView>) -> Vec<RecipeView> {
+pub fn rank(views: Vec<RecipeView>) -> Vec<RecipeView> {
+    rank_with(views, &std::collections::HashSet::new())
+}
+
+/// `rank`, plus one tie-breaker: when two recipes are level on missing, check and low, the one
+/// leaning on fewer "Have" items that their buying rhythm says should be gone by now comes
+/// first (`shaky`: the Haves that are least certain). It never moves a recipe past one that
+/// needs fewer things; with an empty set it is exactly `rank`.
+pub fn rank_with(mut views: Vec<RecipeView>, shaky: &std::collections::HashSet<Uuid>) -> Vec<RecipeView> {
+    for v in &mut views {
+        v.shaky = v.lines.iter().filter(|l| l.need == Need::Have && l.item.as_ref().is_some_and(|i| shaky.contains(&i.id))).count();
+    }
     views.sort_by(|a, b| {
         a.missing
             .cmp(&b.missing)
             .then(a.check.cmp(&b.check))
             .then(b.low.cmp(&a.low))
+            .then(a.shaky.cmp(&b.shaky))
             .then(a.last_made.cmp(&b.last_made))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });

@@ -308,3 +308,22 @@ export interface CartReport {
   already: string[];
   needPick: string[];
 }
+
+/** A receipt line that waits for a person: what the receipt printed, and items it might mean. */
+export interface ReceiptLine {
+  id: string;
+  receiptId: string;
+  retailer: string;
+  purchasedAt: string;
+  name: string;
+  raw: string;
+  quantity: number;
+  size: string;
+  priceCents: number | null;
+  candidates: { id: string; name: string }[];
+}
+
+export interface ReceiptReview {
+  total: number;
+  lines: ReceiptLine[];
+}

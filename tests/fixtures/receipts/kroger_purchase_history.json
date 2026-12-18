@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "receiptId": "FM-0123-20261215-0001",
+      "transactionTime": "2026-12-15T18:12:00-08:00",
+      "location": { "locationId": "70100123", "chain": "FRED MEYER" },
+      "items": [
+        { "upc": "0001111041550", "description": "Fred Meyer 2% Reduced Fat Milk Gallon", "quantity": 1, "size": "1 gal", "price": { "regular": 3.49, "paid": 3.49 } },
+        { "upc": "0019064664101", "description": "Oatly Dairy Free Original Oatmilk", "quantity": 2, "size": "64 fl oz", "price": { "regular": 5.99, "paid": 4.99 } },
+        { "upc": "0000000004011", "description": "Banana", "quantity": 1, "size": "1 lb", "extendedPrice": 0.96 },
+        { "upc": "0005100012114", "description": "Swanson Chicken Broth 32 oz", "quantity": 1, "size": "32 oz", "extendedPrice": "2.79" },
+        { "upc": "0000000000000", "description": "Reusable Bag Fee", "quantity": 1, "extendedPrice": 0.10 },
+        { "upc": "0001111000001", "description": "Fred Meyer Coupon Savings", "quantity": 1, "extendedPrice": -1.00 }
+      ]
+    }
+  ]
+}
