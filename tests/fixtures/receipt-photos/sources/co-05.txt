@@ -1,0 +1,16 @@
+COSTCO WHOLESALE
+Portland #999
+Whse: 210 Trn: 880 Reg: 1 Seq: 307
+12/16/2026 12:12
+Member 111222333444
+
+  1052237 COFFEE 2.5 LB            16.99 A
+  1089211 PEANUT BUTTER 28 OZ       7.99 A
+  1012204 HONEY 3 LB               11.99 A
+  1330874 KS GRANOLA BARS 40 CT    12.99 A
+SUBTOTAL                             47.96
+TAX                                   0.00
+**** TOTAL                           47.96
+VISA                                 47.96
+ITEMS SOLD 4
+THANK YOU FOR SHOPPING

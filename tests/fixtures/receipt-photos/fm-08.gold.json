@@ -1,0 +1,50 @@
+{
+  "id": "fm-08",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-04",
+  "time": "09:40",
+  "receiptId": "4821009311767302",
+  "subtotalCents": 826,
+  "totalCents": 826,
+  "savingsCents": 150,
+  "arithmeticOff": true,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "PASTA SAUCE",
+      "qty": 1,
+      "size": "24 OZ",
+      "priceCents": 299,
+      "code": null,
+      "item": "Pasta sauce",
+      "itemCertain": true
+    },
+    {
+      "name": "SPAGHETTI",
+      "qty": 1,
+      "size": "16 OZ",
+      "priceCents": 149,
+      "code": null,
+      "item": "Spaghetti",
+      "itemCertain": true
+    },
+    {
+      "name": "PARMESAN CHEESE",
+      "qty": 1,
+      "size": "5 OZ",
+      "priceCents": 459,
+      "code": null,
+      "item": "Parmesan cheese",
+      "itemCertain": true
+    },
+    {
+      "name": "GARLIC",
+      "qty": 1,
+      "size": "",
+      "priceCents": 69,
+      "code": null,
+      "item": "Garlic",
+      "itemCertain": true
+    }
+  ]
+}

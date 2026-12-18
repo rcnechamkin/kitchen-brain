@@ -1,0 +1,59 @@
+{
+  "id": "fm-03",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-09",
+  "time": "18:05",
+  "receiptId": "4821009311771930",
+  "subtotalCents": 4125,
+  "totalCents": 4391,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "TOILET PAPER",
+      "qty": 1,
+      "size": "12 ROLL",
+      "priceCents": 1299,
+      "code": null,
+      "item": "Toilet Paper",
+      "itemCertain": true
+    },
+    {
+      "name": "PAPER TOWELS",
+      "qty": 1,
+      "size": "6 ROLL",
+      "priceCents": 899,
+      "code": null,
+      "item": "Paper Towels",
+      "itemCertain": true
+    },
+    {
+      "name": "TRASH BAGS",
+      "qty": 1,
+      "size": "13GAL",
+      "priceCents": 749,
+      "code": null,
+      "item": "Trash bags",
+      "itemCertain": true
+    },
+    {
+      "name": "COFFEE",
+      "qty": 1,
+      "size": "12 OZ",
+      "priceCents": 899,
+      "code": null,
+      "item": "Coffee",
+      "itemCertain": true
+    },
+    {
+      "name": "KRO CF FILTERS",
+      "qty": 1,
+      "size": "200CT",
+      "priceCents": 279,
+      "code": null,
+      "item": "Coffee filters",
+      "itemCertain": false
+    }
+  ]
+}

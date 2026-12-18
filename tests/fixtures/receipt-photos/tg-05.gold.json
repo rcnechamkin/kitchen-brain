@@ -1,0 +1,41 @@
+{
+  "id": "tg-05",
+  "retailer": "target",
+  "purchasedAt": "2026-12-09",
+  "time": "12:30",
+  "receiptId": "102030344",
+  "subtotalCents": 707,
+  "totalCents": 707,
+  "savingsCents": 100,
+  "arithmeticOff": true,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "PASTA SAUCE",
+      "qty": 1,
+      "size": "24OZ",
+      "priceCents": 229,
+      "code": "071-07-0345",
+      "item": "Pasta sauce",
+      "itemCertain": true
+    },
+    {
+      "name": "PENNE",
+      "qty": 1,
+      "size": "16OZ",
+      "priceCents": 149,
+      "code": "071-07-0301",
+      "item": "Penne",
+      "itemCertain": true
+    },
+    {
+      "name": "PARMESAN CHEESE",
+      "qty": 1,
+      "size": "8OZ",
+      "priceCents": 429,
+      "code": "071-03-0990",
+      "item": "Parmesan cheese",
+      "itemCertain": true
+    }
+  ]
+}

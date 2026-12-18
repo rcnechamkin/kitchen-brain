@@ -1,0 +1,50 @@
+{
+  "id": "mk-05",
+  "retailer": "millers_meat_market",
+  "purchasedAt": "2026-12-15",
+  "time": "16:40",
+  "receiptId": "88231",
+  "subtotalCents": null,
+  "totalCents": 4972,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 2,
+  "lines": [
+    {
+      "name": "Pork chop",
+      "qty": 1,
+      "size": "1.80 lb",
+      "priceCents": 1798,
+      "code": null,
+      "item": "Pork chop",
+      "itemCertain": true
+    },
+    {
+      "name": "Sausage",
+      "qty": 1,
+      "size": "1.10 lb",
+      "priceCents": 1099,
+      "code": null,
+      "item": "Sausage",
+      "itemCertain": true
+    },
+    {
+      "name": "Chicken thigh",
+      "qty": 1,
+      "size": "2.40 lb",
+      "priceCents": 1176,
+      "code": null,
+      "item": "Chicken thigh",
+      "itemCertain": true
+    },
+    {
+      "name": "Bacon",
+      "qty": 1,
+      "size": "",
+      "priceCents": 899,
+      "code": null,
+      "item": "Bacon",
+      "itemCertain": true
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "id": "co-03",
+  "retailer": "costco",
+  "purchasedAt": "2026-12-03",
+  "time": "16:47",
+  "receiptId": "123-460-2-115",
+  "subtotalCents": 8096,
+  "totalCents": 8838,
+  "savingsCents": 900,
+  "arithmeticOff": false,
+  "notItems": 6,
+  "lines": [
+    {
+      "name": "PAPER TOWELS",
+      "qty": 1,
+      "size": "12 CT",
+      "priceCents": 2299,
+      "code": "1713461",
+      "item": "Paper Towels",
+      "itemCertain": true
+    },
+    {
+      "name": "KS TRASH BAGS",
+      "qty": 1,
+      "size": "200 CT",
+      "priceCents": 2199,
+      "code": "1021333",
+      "item": "Trash bags",
+      "itemCertain": false
+    },
+    {
+      "name": "LAUNDRY DETERGENT",
+      "qty": 1,
+      "size": "200 OZ",
+      "priceCents": 2499,
+      "code": "1330112",
+      "item": "Laundry Detergent",
+      "itemCertain": true
+    },
+    {
+      "name": "BATTERIES AA",
+      "qty": 1,
+      "size": "48 CT",
+      "priceCents": 1999,
+      "code": "1600884",
+      "item": null,
+      "itemCertain": false
+    }
+  ]
+}

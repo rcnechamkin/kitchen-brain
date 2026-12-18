@@ -1,0 +1,17 @@
+COSTCO WHOLESALE
+Portland #999
+Whse: 210 Trn: 884 Reg: 8 Seq: 016
+12/14/2026 13:09
+Member 111222333444
+
+  1190443 TORTILLA CHIPS 36 OZ      6.49 A
+  1190551 SALSA 38 OZ               5.99 A
+  27711 AVOCADOS 6 CT               6.99 A
+  27730 LIMES 3 LB                  5.49 A
+  1244990 KS SPARKLING WATER 35 CT 10.99 A
+SUBTOTAL                             35.95
+TAX                                   0.00
+**** TOTAL                           35.95
+VISA                                 35.95
+ITEMS SOLD 5
+THANK YOU FOR SHOPPING

@@ -1,0 +1,18 @@
+COSTCO WHOLESALE
+Portland #999
+Whse: 123 Trn: 455 Reg: 7 Seq: 630
+11/30/2026 10:05
+Member 111222333444
+
+  1100229 MILK 2 GAL                5.69 A
+  1000001 EGGS 24CT                 7.49 A
+  1049553 GREEK YOGURT 48 OZ        7.99 A
+  1233417 SALMON
+  3.12 lb @ 9.99/lb                31.17 A
+  34231 STRAWBERRIES 2 LB           6.99 A
+SUBTOTAL                             59.33
+TAX                                   0.00
+**** TOTAL                           59.33
+VISA                                 59.33
+ITEMS SOLD 5
+THANK YOU FOR SHOPPING

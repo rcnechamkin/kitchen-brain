@@ -1,0 +1,50 @@
+{
+  "id": "co-08",
+  "retailer": "costco",
+  "purchasedAt": "2026-12-01",
+  "time": "18:33",
+  "receiptId": "123-457-3-872",
+  "subtotalCents": 6907,
+  "totalCents": 6907,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "CHICKEN BREAST",
+      "qty": 1,
+      "size": "6.40 lb",
+      "priceCents": 1914,
+      "code": "1210551",
+      "item": "Chicken breast",
+      "itemCertain": true
+    },
+    {
+      "name": "GROUND BEEF",
+      "qty": 1,
+      "size": "5 LB",
+      "priceCents": 2495,
+      "code": "1210667",
+      "item": "Ground beef",
+      "itemCertain": true
+    },
+    {
+      "name": "FROZEN BROCCOLI",
+      "qty": 1,
+      "size": "5 LB",
+      "priceCents": 899,
+      "code": "1090334",
+      "item": null,
+      "itemCertain": false
+    },
+    {
+      "name": "SHREDDED CHEESE",
+      "qty": 1,
+      "size": "5 LB",
+      "priceCents": 1599,
+      "code": "1072285",
+      "item": "Cheese",
+      "itemCertain": false
+    }
+  ]
+}

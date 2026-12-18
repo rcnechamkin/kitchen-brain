@@ -1,0 +1,59 @@
+{
+  "id": "fm-02",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-06",
+  "time": "10:21",
+  "receiptId": "4821009311770412",
+  "subtotalCents": 1863,
+  "totalCents": 1863,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "AVOCADOS",
+      "qty": 3,
+      "size": "",
+      "priceCents": 297,
+      "code": null,
+      "item": "Avocado",
+      "itemCertain": true
+    },
+    {
+      "name": "YOGURT",
+      "qty": 1,
+      "size": "32 OZ",
+      "priceCents": 319,
+      "code": null,
+      "item": "Yogurt",
+      "itemCertain": true
+    },
+    {
+      "name": "SOUR CREAM",
+      "qty": 1,
+      "size": "16 OZ",
+      "priceCents": 199,
+      "code": null,
+      "item": "Sour cream",
+      "itemCertain": true
+    },
+    {
+      "name": "GROUND BEEF",
+      "qty": 1,
+      "size": "1 LB",
+      "priceCents": 649,
+      "code": null,
+      "item": "Ground beef",
+      "itemCertain": true
+    },
+    {
+      "name": "KRO ORG SPINACH",
+      "qty": 1,
+      "size": "10OZ",
+      "priceCents": 399,
+      "code": null,
+      "item": "Spinach",
+      "itemCertain": false
+    }
+  ]
+}

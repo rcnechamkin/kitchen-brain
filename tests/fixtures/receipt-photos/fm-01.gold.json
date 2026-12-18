@@ -1,0 +1,68 @@
+{
+  "id": "fm-01",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-14",
+  "time": "17:42",
+  "receiptId": "4821009311772650",
+  "subtotalCents": 2280,
+  "totalCents": 2280,
+  "savingsCents": 50,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "BANANAS",
+      "qty": 1,
+      "size": "1.62 lb",
+      "priceCents": 96,
+      "code": null,
+      "item": "Banana",
+      "itemCertain": true
+    },
+    {
+      "name": "EGGS",
+      "qty": 1,
+      "size": "12 CT",
+      "priceCents": 329,
+      "code": null,
+      "item": "Eggs",
+      "itemCertain": true
+    },
+    {
+      "name": "MILK",
+      "qty": 1,
+      "size": "1 GAL",
+      "priceCents": 349,
+      "code": null,
+      "item": "Milk",
+      "itemCertain": true
+    },
+    {
+      "name": "BUTTER",
+      "qty": 2,
+      "size": "",
+      "priceCents": 858,
+      "code": null,
+      "item": "Butter",
+      "itemCertain": true
+    },
+    {
+      "name": "BREAD",
+      "qty": 1,
+      "size": "",
+      "priceCents": 249,
+      "code": null,
+      "item": "Bread",
+      "itemCertain": true
+    },
+    {
+      "name": "CHEDDAR CHEESE",
+      "qty": 1,
+      "size": "",
+      "priceCents": 449,
+      "code": null,
+      "item": "Cheddar cheese",
+      "itemCertain": true
+    }
+  ]
+}

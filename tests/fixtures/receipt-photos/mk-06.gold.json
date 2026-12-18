@@ -1,0 +1,41 @@
+{
+  "id": "mk-06",
+  "retailer": "bean_there_roasters",
+  "purchasedAt": "2026-11-21",
+  "time": "09:05",
+  "receiptId": "7710",
+  "subtotalCents": null,
+  "totalCents": 3900,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 2,
+  "lines": [
+    {
+      "name": "Whole bean coffee",
+      "qty": 1,
+      "size": "12oz",
+      "priceCents": 1500,
+      "code": null,
+      "item": "Coffee",
+      "itemCertain": false
+    },
+    {
+      "name": "Whole bean coffee",
+      "qty": 1,
+      "size": "12oz",
+      "priceCents": 1500,
+      "code": null,
+      "item": "Coffee",
+      "itemCertain": false
+    },
+    {
+      "name": "Tea",
+      "qty": 1,
+      "size": "",
+      "priceCents": 900,
+      "code": null,
+      "item": "Tea",
+      "itemCertain": true
+    }
+  ]
+}

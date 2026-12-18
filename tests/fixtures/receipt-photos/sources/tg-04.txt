@@ -1,0 +1,17 @@
+TARGET
+Store T-1234  Made-Up Mall
+Order # 102029100
+11/26/2026 10:12 AM
+
+072-01-0777 COFFEE 12OZ           8.49 F
+070-02-4410 CAT LITTER 20LB      12.99 T
+250-01-3321 SHAMPOO 13OZ          5.99 T
+250-01-3322 CONDITIONER 13OZ      5.99 T
+250-02-1100 TOOTHPASTE 4.1OZ      3.49 T
+Circle Offer                       -1.00
+Circle Offer                       -1.50
+Subtotal                           34.45
+Tax                                 2.35
+Total                              36.80
+DEBIT                              36.80
+THANK YOU FOR SHOPPING

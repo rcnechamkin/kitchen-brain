@@ -1,0 +1,140 @@
+{
+  "id": "fm-09",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-11-28",
+  "time": "15:55",
+  "receiptId": "4821009311765540",
+  "subtotalCents": 8497,
+  "totalCents": 8806,
+  "savingsCents": 225,
+  "arithmeticOff": false,
+  "notItems": 5,
+  "lines": [
+    {
+      "name": "BANANAS",
+      "qty": 1,
+      "size": "2.31 lb",
+      "priceCents": 136,
+      "code": null,
+      "item": "Banana",
+      "itemCertain": true
+    },
+    {
+      "name": "APPLES",
+      "qty": 1,
+      "size": "3 LB",
+      "priceCents": 449,
+      "code": null,
+      "item": "Apple",
+      "itemCertain": true
+    },
+    {
+      "name": "STRAWBERRIES",
+      "qty": 1,
+      "size": "16 OZ",
+      "priceCents": 399,
+      "code": null,
+      "item": "Strawberry",
+      "itemCertain": true
+    },
+    {
+      "name": "LETTUCE",
+      "qty": 1,
+      "size": "",
+      "priceCents": 249,
+      "code": null,
+      "item": "Lettuce",
+      "itemCertain": true
+    },
+    {
+      "name": "TOMATOES",
+      "qty": 1,
+      "size": "1.4 lb",
+      "priceCents": 279,
+      "code": null,
+      "item": "Tomato",
+      "itemCertain": true
+    },
+    {
+      "name": "MILK",
+      "qty": 1,
+      "size": "1 GAL",
+      "priceCents": 349,
+      "code": null,
+      "item": "Milk",
+      "itemCertain": true
+    },
+    {
+      "name": "EGGS",
+      "qty": 2,
+      "size": "12 CT",
+      "priceCents": 658,
+      "code": null,
+      "item": "Eggs",
+      "itemCertain": true
+    },
+    {
+      "name": "BACON",
+      "qty": 1,
+      "size": "12 OZ",
+      "priceCents": 629,
+      "code": null,
+      "item": "Bacon",
+      "itemCertain": true
+    },
+    {
+      "name": "BREAD",
+      "qty": 1,
+      "size": "",
+      "priceCents": 249,
+      "code": null,
+      "item": "Bread",
+      "itemCertain": true
+    },
+    {
+      "name": "ORANGE JUICE",
+      "qty": 1,
+      "size": "52 OZ",
+      "priceCents": 399,
+      "code": null,
+      "item": "Orange juice",
+      "itemCertain": true
+    },
+    {
+      "name": "SALMON",
+      "qty": 1,
+      "size": "1.18 lb",
+      "priceCents": 1179,
+      "code": null,
+      "item": "Salmon",
+      "itemCertain": true
+    },
+    {
+      "name": "DISH SOAP",
+      "qty": 1,
+      "size": "",
+      "priceCents": 349,
+      "code": null,
+      "item": "Dishwashing Soap",
+      "itemCertain": false
+    },
+    {
+      "name": "PAPER PLATES",
+      "qty": 1,
+      "size": "50 CT",
+      "priceCents": 399,
+      "code": null,
+      "item": "Paper plates",
+      "itemCertain": true
+    },
+    {
+      "name": "DOG FOOD",
+      "qty": 1,
+      "size": "30 LB",
+      "priceCents": 2999,
+      "code": null,
+      "item": "Dog food",
+      "itemCertain": true
+    }
+  ]
+}

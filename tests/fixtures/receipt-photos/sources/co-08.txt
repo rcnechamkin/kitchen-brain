@@ -1,0 +1,17 @@
+COSTCO WHOLESALE
+Portland #999
+Whse: 123 Trn: 457 Reg: 3 Seq: 872
+12/01/2026 18:33
+Member 111222333444
+
+  1210551 CHICKEN BREAST
+  6.40 lb @ 2.99/lb                19.14 A
+  1210667 GROUND BEEF 5 LB         24.95 A
+  1090334 FROZEN BROCCOLI 5 LB      8.99 A
+  1072285 SHREDDED CHEESE 5 LB     15.99 A
+SUBTOTAL                             69.07
+TAX                                   0.00
+**** TOTAL                           69.07
+VISA                                 69.07
+ITEMS SOLD 4
+THANK YOU FOR SHOPPING

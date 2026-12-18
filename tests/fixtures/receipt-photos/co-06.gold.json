@@ -1,0 +1,68 @@
+{
+  "id": "co-06",
+  "retailer": "costco",
+  "purchasedAt": "2026-12-08",
+  "time": "17:26",
+  "receiptId": "123-458-6-441",
+  "subtotalCents": 6144,
+  "totalCents": 6144,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "RICE",
+      "qty": 1,
+      "size": "25 LB",
+      "priceCents": 1499,
+      "code": "1189221",
+      "item": "Rice",
+      "itemCertain": true
+    },
+    {
+      "name": "OLIVE OIL",
+      "qty": 1,
+      "size": "2L",
+      "priceCents": 1899,
+      "code": "1417444",
+      "item": "Olive Oil",
+      "itemCertain": true
+    },
+    {
+      "name": "ONIONS",
+      "qty": 1,
+      "size": "10 LB",
+      "priceCents": 699,
+      "code": "33211",
+      "item": "Onion",
+      "itemCertain": true
+    },
+    {
+      "name": "GARLIC",
+      "qty": 1,
+      "size": "3 LB",
+      "priceCents": 599,
+      "code": "11880",
+      "item": "Garlic",
+      "itemCertain": true
+    },
+    {
+      "name": "CARROTS",
+      "qty": 1,
+      "size": "10 LB",
+      "priceCents": 549,
+      "code": "30101",
+      "item": "Carrot",
+      "itemCertain": true
+    },
+    {
+      "name": "SPAGHETTI",
+      "qty": 1,
+      "size": "6 CT",
+      "priceCents": 899,
+      "code": "1100772",
+      "item": "Spaghetti",
+      "itemCertain": true
+    }
+  ]
+}
