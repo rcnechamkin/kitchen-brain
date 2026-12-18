@@ -21,8 +21,17 @@ function headers(): Record<string, string> {
  *  The change stays in the queue and is tried again, with the same effect as any lost answer. */
 export const limits = { timeoutMs: 20_000 };
 
+/** The id the next call sends as X-Request-Id; taken (and cleared) by the very next call, synchronously. */
+let nextRid: string | undefined;
+export function useRid(rid: string | undefined): void {
+  nextRid = rid;
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers_ = headers();
+  const rid = nextRid;
+  nextRid = undefined;
+  if (rid && method !== "GET") headers_["X-Request-Id"] = rid;
   if (body !== undefined) headers_["Content-Type"] = "application/json";
   const cut = new AbortController();
   const timer = setTimeout(() => cut.abort(), limits.timeoutMs);

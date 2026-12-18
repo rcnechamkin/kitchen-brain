@@ -428,7 +428,12 @@ async fn a_price_note_waits_for_a_simultaneous_identical_one_and_does_not_double
         .await
         .unwrap();
     let mut other = pool.begin().await.unwrap();
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || '|' || lower($2::text), 0))").bind(milk).bind("Costco").execute(&mut *other).await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || '|' || lower($2::text), 0))")
+        .bind(milk)
+        .bind("Costco")
+        .execute(&mut *other)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO product_prices (gtin14, store, cents, package, noted_by) VALUES ($1, 'Costco', 549, '2 gal', 'Sam')")
         .bind(milk)
         .execute(&mut *other)
