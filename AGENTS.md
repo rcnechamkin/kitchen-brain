@@ -106,6 +106,13 @@ consumption, scans barcodes or types quantities.
   retired but kept for rollback: its container is stopped, its HA entry
   disabled and its phrase-file cron commented out; restart all three and set
   the "Kern HQ Local" pipeline's speech-to-text back to speech-to-phrase.
+- The G9 voice jobs that read Kitchen Brain (`ha/parakeet/vocab-refresh.sh` -> `vocab_build.py`,
+  `phrase-report.sh`, `tts-warm.sh`, `kitchen-voice-sync.sh`) find the API key in `ha/kb-key.sh`
+  (`KITCHEN_API_KEY`, `BRAIN_API_KEY`, `KB_API_KEY_FILE`, else `BRAIN_API_KEY=` in
+  `~/kitchen/kitchen-brain/.env`) and the HA token in `~/.config/ha-ops/token`; both go to the job on
+  stdin (`KBKEY=` line), never in arguments. No key = nothing sent. A refused key is exit 2 with an
+  ERROR line and the previous output kept, never an empty vocabulary. Tests: `cd ha && python3 -m
+  unittest test_kb_jobs` (standard library only, runs anywhere).
 - The puck runs custom firmware (`ha/voice-pe`) with a "Hey Jimmy" wake word
   trained on Avrana (`ha/wakeword`). HA's stock firmware update is hidden, since
   it would drop Hey Jimmy; rebuild from `puck.yaml` instead.
