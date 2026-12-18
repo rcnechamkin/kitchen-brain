@@ -23,7 +23,7 @@ A
 chmod +x "$t/bin/age" "$t/bin/ssh" "$t/bin/scp"
 export FAKE_LOG="$t/net.log"; : > "$FAKE_LOG"
 export PATH="$t/bin:$PATH" HOME="$t/home" KB_DIR="$t/kb" KB_BACKUP_COPY_TO=none
-export KB_DUMP_CMD='echo "CREATE TABLE public.items (id int);"'
+export KB_DUMP_CMD='printf "CREATE TABLE public.items (id int);\n--\n-- PostgreSQL database dump complete\n--\n"'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # 1. default dir cannot be created -> falls back to ~/kitchen/backups, warns, still 0600
@@ -80,4 +80,17 @@ echo "age1fakerecipient" > "$t/srv/.age-recipients"
 rm -f "$t/srv"/kitchen-brain-*
 if KB_DUMP_CMD='echo nothing' KB_BACKUP_DIR="$t/srv" sh "$here/backup-db.sh" >/dev/null 2>&1; then fail "empty dump accepted"; fi
 [ -z "$(ls "$t/srv" | grep -E '^kitchen-brain' || true)" ] || fail "partial file left"
+
+# 5. pg_dump dying half way is a failure even though the part that was written already holds the items table (L9:
+#    in `dump | gzip` gzip's good exit status hid it). Nothing is kept, nothing is copied off the box.
+: > "$FAKE_LOG"; rm -f "$t/srv/.age-recipients"
+if KB_DUMP_CMD='printf "CREATE TABLE public.items (id int);\nINSERT 1\n"; exit 3' KB_BACKUP_COPY_TO=avrana:x/ KB_BACKUP_DIR="$t/srv" sh "$here/backup-db.sh" >/dev/null 2>"$t/err"; then fail "a dump that exited 3 was accepted"; fi
+grep -q "pg_dump failed" "$t/err" || fail "no failure message: $(cat "$t/err")"
+[ -z "$(ls "$t/srv" | grep -E '^kitchen-brain' || true)" ] || fail "partial dump kept after a failed pg_dump"
+[ ! -s "$FAKE_LOG" ] || fail "a failed dump was copied off the box"
+
+# 5b. a dump that exits 0 but was cut off (no end marker) is refused too
+if KB_DUMP_CMD='printf "CREATE TABLE public.items (id int);\nINSERT 1\n"' KB_BACKUP_DIR="$t/srv" sh "$here/backup-db.sh" >/dev/null 2>"$t/err"; then fail "a truncated dump was accepted"; fi
+grep -q "incomplete" "$t/err" || fail "no incomplete message"
+[ -z "$(ls "$t/srv" | grep -E '^kitchen-brain' || true)" ] || fail "truncated dump kept"
 echo "ok: backup-db tests passed"

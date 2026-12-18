@@ -15,9 +15,22 @@ export function dollars(cents: number): string {
   return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 }
 
+let zone = "America/Los_Angeles";
+
+/** The household's zone, from the server (`KB_TZ` via GET /kern): the same one it read a receipt's time in. A bad name is ignored. */
+export function setHouseholdZone(tz: string | null | undefined): void {
+  if (!tz) return;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    zone = tz;
+  } catch {
+    // keep the one we have
+  }
+}
+
 /** The day it was bought, in the household's zone: "Dec 14". */
 export function dayLabel(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: zone });
 }
 
 /** "Fred Meyer · Dec 14 · 64OZ · $4.99", leaving out what is missing. */

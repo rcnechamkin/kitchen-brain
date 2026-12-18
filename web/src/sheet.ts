@@ -7,6 +7,7 @@ import {
 } from "./actions";
 import { api } from "./api";
 import { kern, pairingForm, unpair } from "./kern";
+import { openKernMe } from "./me";
 import { krogerOn, krogerSummary, openKrogerAccount, openKrogerList, openKrogerStore, productField } from "./kroger";
 import { openReceipts, receiptsWaiting } from "./receipts";
 import { scanSection } from "./scan";
@@ -449,7 +450,7 @@ export function openSettings(): void {
   }, "Download a copy of everything");
   const kernStatus = !kern.token ? "Not paired" : kern.off ? "Paired · switched off" : "Paired";
   const kernPart: Node[] = kern.origin
-    ? [el("h4", {}, "Kern"), el("p", { className: "count" }, kernStatus), kern.token ? button("wide danger", () => (unpair(), again()), "Unpair this phone") : pairingForm()]
+    ? [el("h4", {}, "Kern"), el("p", { className: "count" }, kernStatus), ...(kern.token ? [button("wide", () => openKernMe(again), "Kern, just for me"), button("wide danger", () => (unpair(), again()), "Unpair this phone")] : [pairingForm()])]
     : [];
   const group = select([["az", "A to Z"], ["aisle", "Aisle"], ["category", "Category"]], state.pantrySort, (v) => sortPantry(v as PantrySort));
   const waiting = state.queue.length;

@@ -51,6 +51,14 @@ export function authHeaders(): Record<string, string> {
   return headers();
 }
 
+/** The one cart send in flight (or lost): taps while it is unanswered reuse its id, so a double tap or a retry after a
+ *  timeout is one add on the server (`requestId` replays). Cleared when the server answers; a new tap then gets a new id. */
+let cartTry: { id: string; again: boolean; at: number } | null = null;
+const CART_TRY_MS = 5 * 60_000;
+function newCartId(): string {
+  return "cart-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+}
+
 export const api = {
   lists: () => call<ListSummary[]>("GET", "/lists"),
   list: (id: string) => call<{ id: string; name: string; items: Entry[] }>("GET", `/lists/${id}`),
@@ -91,7 +99,7 @@ export const api = {
   deleteRecipe: (id: string) => call<unknown>("DELETE", `/recipes/${id}`),
   examples: () => call<{ added: number }>("POST", "/recipes/examples"),
   importRecipe: (url: string) => call<RecipeDraft>("POST", "/recipes/import", { url }),
-  kern: () => call<{ origin: string | null }>("GET", "/kern"),
+  kern: () => call<{ origin: string | null; tz?: string }>("GET", "/kern"),
   kroger: () => call<KrogerStatus>("GET", "/kroger"),
   krogerItems: () => call<{ listId: string | null; items: Record<string, KInfo> }>("GET", "/kroger/items"),
   krogerSearch: (q: string) => call<{ products: KProduct[] }>("GET", `/kroger/search?q=${encodeURIComponent(q)}`),
@@ -102,7 +110,18 @@ export const api = {
   setKrogerStore: (change: { locationId?: string; listId?: string }) => call<KrogerStatus>("PUT", "/kroger/store", change),
   krogerDisconnect: () => call<unknown>("DELETE", "/kroger/account"),
   /** Adds to the household's Kroger cart only; checkout stays in Kroger's app. */
-  krogerCart: (again = false) => call<CartReport>("POST", "/kroger/cart", { again }),
+  krogerCart: async (again = false): Promise<CartReport> => {
+    if (!cartTry || cartTry.again !== again || Date.now() - cartTry.at > CART_TRY_MS) cartTry = { id: newCartId(), again, at: Date.now() };
+    try {
+      const report = await call<CartReport>("POST", "/kroger/cart", { again, requestId: cartTry.id });
+      cartTry = null;
+      return report;
+    } catch (e) {
+      // The server answered (an error): that attempt is over. No answer at all (timeout, offline): the next tap is the same one.
+      if (e instanceof HttpError) cartTry = null;
+      throw e;
+    }
+  },
   /** Receipt lines waiting for a person. */
   receiptReview: () => call<ReceiptReview>("GET", "/receipts/review"),
   /** `remember`: save the answer for the same product, code and printed name. Off unless the person ticks it. */

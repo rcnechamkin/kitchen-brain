@@ -158,6 +158,14 @@ consumption, scans barcodes or types quantities.
   typecheck/tests/build and the seed guard on every push to main, sprint/** and rc/**.
 - `ops/kb-test/seed.sh` refuses any target but http://127.0.0.1:8611 or
   http://localhost:8611 (`ops/kb-test/seed-guard.test.sh` checks it).
+- Short list-less add sentences ("out of X", "we're out of X", "we need X", "I ran out of X") are HA wildcards and
+  can be ordinary talk ("out of curiosity"). In `ha/custom_sentences/en/kitchen.yaml` they carry `strict: "yes"`
+  and `kitchen_package.yaml` sends it; POST /api/v1/voice/add with `strict` adds only an item the catalog knows,
+  else answers "I don't know X yet, so I didn't add it. To add something new, say add X to the list." and writes
+  nothing. "add X to the list" forms stay unrestricted. `ha/test_sentences.py` (hassil) guards that every
+  list-less add template is strict; `ha/measure_local_share.py` measures the local share on a sanitised phrase list.
+- "add eggs and milk to the list" is two items (`names::split_spoken`) unless the whole phrase is a catalog name
+  ("half and half"); "undo that" takes back every line added within a second of the newest ("all" in the reply).
 - Voice questions change nothing: "do we have X?" (`/voice/check`),
   "what's running low?" (`/voice/running-low`) and "what can we make tonight?"
   (`/voice/tonight`).
@@ -398,6 +406,11 @@ consumption, scans barcodes or types quantities.
   we make", best first, each with one sentence ("Ready", "Check eggs", "Needs
   milk"). Recipes are saved on the phone first and queued like everything else;
   only importing a link needs a connection.
+- Typing an item shows "Added x" with Undo (one tap; the new row may be below the fold); a brand-new item's notice
+  has Undo and Change. Settings > Kern > "Kern, just for me" (paired phones): each person's own cloud switch,
+  what Kern remembers (own + household, never the other person's), forget one / forget conversations. It calls
+  kern-core `/api/v1/me/*` and `/api/v1/memory` with this phone's device token and never names a member
+  (`web/src/me-api.ts`; kern-core takes the member from the token).
 - The Kern tab talks to kern-core directly with this phone's device token (it
   never passes through Kitchen Brain). Its box is at the top like the add box;
   exchanges newest first, on hairlines. Kern's words go through `markdown.ts`

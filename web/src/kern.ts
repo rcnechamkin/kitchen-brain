@@ -8,6 +8,7 @@
 //   * The kill switch (GET {origin}/v1/status, or a 503 "kill_switch") turns the tab off.
 // Kitchen Brain never sees the device token: it stays on this phone.
 import { api } from "./api";
+import { setHouseholdZone } from "./receipt-lines";
 import { button, el } from "./dom";
 import { plain, render as markdown } from "./markdown";
 import { moreButton } from "./menu";
@@ -144,7 +145,8 @@ export function clearConversation(): void {
 /** Where kern-core is, from Kitchen Brain (it's also the only origin the CSP allows). */
 export async function loadOrigin(): Promise<void> {
   try {
-    const { origin } = await api.kern();
+    const { origin, tz } = await api.kern();
+    setHouseholdZone(tz);
     if (origin !== kern.origin) {
       kern.origin = origin;
       changed();

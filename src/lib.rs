@@ -56,6 +56,9 @@ pub struct Config {
     pub tz: String,
 }
 
+/// Largest request body, with or without `X-Request-Id` (axum's own default, written down so `idem` can't drift from it).
+pub const BODY_LIMIT: usize = 2 * 1024 * 1024;
+
 /// Where the household is, unless `KB_TZ` says otherwise.
 pub const DEFAULT_TZ: &str = "America/Los_Angeles";
 
@@ -66,8 +69,8 @@ pub(crate) struct App {
     csp: HeaderValue,
     pub(crate) kroger: Option<Arc<kroger::Kroger>>,
     pub(crate) keys: Arc<keys::KeyRing>,
-    /// Takes turns for requests that carry an `X-Request-Id` (see `idem`).
-    pub(crate) idem_turn: Arc<tokio::sync::Mutex<()>>,
+    /// Takes turns per `X-Request-Id`: the same id waits for the first, different ids never wait for each other (see `idem`).
+    pub(crate) idem_turn: Arc<idem::KeyedLocks>,
     /// Photo receipts: where photos live, tesseract, the optional job runner.
     pub(crate) scan: Arc<scan::ScanCfg>,
 }
@@ -106,6 +109,19 @@ struct AddBody {
     item: String,
     list: Option<String>,
     quantity: Option<i32>,
+    /// Set by Home Assistant for sentences that carry no list word ("out of X", "we need X"): such a
+    /// sentence may be ordinary talk ("out of curiosity"), so it never creates a new item.
+    #[serde(default)]
+    strict: Option<Value>,
+}
+
+/// "yes", "true" or true: how HA's template and a JSON client both say it.
+fn is_strict(v: &Option<Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => matches!(s.trim().to_lowercase().as_str(), "yes" | "true" | "1"),
+        _ => false,
+    }
 }
 
 #[derive(Deserialize)]
@@ -238,6 +254,7 @@ pub fn router_full(db: PgPool, mut cfg: Config, keys: keys::KeyRing, scan: Arc<s
         .merge(scan::routes())
         .merge(replenish::routes())
         .fallback_service(web)
+        .layer(axum::extract::DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(app.clone(), idem::replay))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -370,13 +387,44 @@ async fn default_list(app: &App) -> AppResult<store::ListSummary> {
 /// The reply includes `speech`, the sentence to say back.
 async fn voice_add(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
+    let asked = clean(&body.item)?;
+    // A bare "out of X" naming nothing the catalog knows is probably not about groceries: say so, write nothing.
+    let whole_known = store::heard_known(&app.db, asked).await?;
+    let parts = names::split_spoken(asked);
+    if parts.len() > 1 && !whole_known {
+        return voice_add_many(&app, &headers, &body, parts).await;
+    }
+    if is_strict(&body.strict) && !whole_known {
+        return Ok(Json(json!({ "result": "unknown", "known": false, "speech": voice::not_known_add(asked) })));
+    }
     let named = named_list(&app, body.list.as_deref()).await?;
     let fallback = default_list(&app).await?;
-    let added = store::add(&app.db, named.as_ref(), &fallback, clean(&body.item)?, body.quantity, Source::Voice, &who(&headers)).await?;
+    let added = store::add(&app.db, named.as_ref(), &fallback, asked, body.quantity, Source::Voice, &who(&headers)).await?;
     let speech = voice::added(&added.item.name, &added.list, added.result == "already_on_list", added.known);
     let mut reply = serde_json::to_value(&added).unwrap_or_else(|_| json!({}));
     reply["speech"] = json!(speech);
     Ok(Json(reply))
+}
+
+/// "Add eggs and milk to the list": each name is its own item. Only when the whole phrase is not itself a
+/// known item ("mac and cheese"). A bare sentence (strict) adds only items the catalog already knows.
+async fn voice_add_many(app: &App, headers: &HeaderMap, body: &AddBody, parts: Vec<String>) -> AppResult<Json<Value>> {
+    if is_strict(&body.strict) {
+        for p in &parts {
+            if !store::heard_known(&app.db, p).await? {
+                return Ok(Json(json!({ "result": "unknown", "known": false, "speech": voice::not_known_add(p) })));
+            }
+        }
+    }
+    let named = named_list(app, body.list.as_deref()).await?;
+    let fallback = default_list(app).await?;
+    let mut done: Vec<store::Added> = vec![];
+    for p in &parts {
+        done.push(store::add(&app.db, named.as_ref(), &fallback, p, body.quantity, Source::Voice, &who(headers)).await?);
+    }
+    let said: Vec<voice::AddedOne> =
+        done.iter().map(|a| voice::AddedOne { item: &a.item.name, list: &a.list, already: a.result == "already_on_list", known: a.known }).collect();
+    Ok(Json(json!({ "result": "added", "items": done, "speech": voice::added_many(&said) })))
 }
 
 /// Voice: "we have X".
@@ -927,9 +975,10 @@ async fn tonight_clear(State(app): State<App>, Query(q): Query<DayQuery>) -> App
 /// last 10 minutes comes back off. No model, no name needed.
 async fn undo_last_add(State(app): State<App>, headers: HeaderMap) -> AppResult<Json<Value>> {
     let undone = store::undo_last_add(&app.db, &who(&headers)).await?;
-    let speech = voice::undone(undone.as_ref().map(|(n, l)| (n.as_str(), l.as_str())));
-    let undone = undone.map(|(name, list)| json!({ "name": name, "list": list }));
-    Ok(Json(json!({ "undone": undone, "speech": speech })))
+    let speech = voice::undone_many(&undone);
+    // "undone" stays the newest one (what callers already read); "all" has every line taken back.
+    let all: Vec<Value> = undone.iter().map(|(name, list)| json!({ "name": name, "list": list })).collect();
+    Ok(Json(json!({ "undone": all.first(), "all": all, "speech": speech })))
 }
 
 #[derive(Deserialize)]
@@ -963,5 +1012,6 @@ async fn voice_tonight(State(app): State<App>) -> AppResult<Json<Value>> {
 
 /// Where the Kern tab should send chat (the CSP allows only this origin).
 async fn kern_config(State(app): State<App>) -> Json<Value> {
-    Json(json!({ "origin": app.cfg.kern_origin }))
+    // `tz`: the household's time zone (KB_TZ), so the phone words a receipt's day the way the server read it.
+    Json(json!({ "origin": app.cfg.kern_origin, "tz": app.cfg.tz }))
 }

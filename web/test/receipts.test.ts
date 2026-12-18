@@ -41,3 +41,14 @@ test("a saved answer reads as what the register printed and what it means", () =
   assert.equal(aliasLabel({ kind: "code", key: "costco_item:1850733", itemId: "i2", itemName: "Toilet Paper", confirmedBy: "Sam" }), "Code 1850733 → Toilet Paper");
   assert.equal(aliasLabel({ kind: "gtin", key: "00190646641", itemId: null, itemName: null, confirmedBy: "Sam" }), "Product 00190646641 → Not an item");
 });
+
+test("the day follows the zone the server reads receipts in (KB_TZ), and a bad zone is ignored", async () => {
+  const { setHouseholdZone } = await import("../src/receipt-lines.ts");
+  setHouseholdZone("Pacific/Auckland");
+  assert.equal(dayLabel("2026-12-15T01:42:00Z"), "Dec 15", "13:42 on the 15th in Auckland");
+  setHouseholdZone("Not/AZone");
+  assert.equal(dayLabel("2026-12-15T01:42:00Z"), "Dec 15", "a bad name changes nothing");
+  setHouseholdZone(null);
+  setHouseholdZone("America/Los_Angeles");
+  assert.equal(dayLabel("2026-12-15T01:42:00Z"), "Dec 14");
+});

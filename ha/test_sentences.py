@@ -54,7 +54,7 @@ def match(text, _cache={}):
     r = recognize(text, custom, slot_lists=lists) or recognize(text, builtin, slot_lists=lists)
     if not r:
         return None, {}
-    return r.intent.name, {k: str(v.value).lower() for k, v in r.entities.items() if k in ("shop_item", "shop_list", "purpose")}
+    return r.intent.name, {k: str(v.value).lower() for k, v in r.entities.items() if k in ("shop_item", "shop_list", "purpose", "strict")}
 
 
 @unittest.skipUnless(HAVE, "needs hassil, pyyaml, home-assistant-intents")
@@ -159,11 +159,8 @@ class Unchanged(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(match(text)[0])
 
-    # The short templates ("out of {shop_item}", "low on {shop_item}") are anchored at the start of the sentence, so
-    # speech that merely contains those words, or has no item after them, is not for the kitchen. (Written 2026-12-18
-    # without hassil available to run them: run `python3 -m unittest test_sentences -v` where it is installed.
-    # Known limit, deliberately NOT asserted: {shop_item} is a wildcard, so a sentence that STARTS with the words,
-    # e.g. "out of curiosity" or "low on battery", does match and would add or flag an item of that name.)
+    # The short templates ("out of {shop_item}", "we need {shop_item}") are anchored at the start of the sentence, so
+    # speech that merely contains those words, or has no item after them, is not for the kitchen.
     NOT_KITCHEN = ["get out of the car", "we drove out of town", "the stove is low on the shelf", "running low on", "low on", "out of", "was it out of stock"]
 
     def test_short_templates_need_to_start_the_sentence_and_name_an_item(self):
@@ -171,6 +168,57 @@ class Unchanged(unittest.TestCase):
             with self.subTest(text=text):
                 intent = match(text)[0]
                 self.assertFalse(intent and intent.startswith("Kitchen"), f"{text!r} matched {intent}")
+
+@unittest.skipUnless(HAVE, "needs hassil, pyyaml, home-assistant-intents")
+class WildcardDefect(unittest.TestCase):
+    """Sprint 1 left a defect: {shop_item} is a wildcard, so ordinary talk that STARTS with a short template
+    ("out of curiosity ...", "we need to talk") matches and used to add an item named "curiosity". HA cannot
+    refuse a wildcard, so the short, list-less add templates carry strict: "yes" and Kitchen Brain adds only an item
+    it already knows (tests/api.rs strict_voice_add_never_creates_an_item). The explicit forms stay unrestricted."""
+
+    TALK = ["out of curiosity", "out of curiosity what is the weather", "we need to talk", "we need to leave soon", "i'm out of time",
+            "i ran out of patience", "we're all out of ideas", "out of nowhere"]
+    # Real phrasings that must keep working, with what they mean. (heard, intent, item, strict)
+    REAL = [
+        ("out of oat milk", "KitchenAddItem", "oat milk", "yes"),
+        ("we're out of oat milk", "KitchenAddItem", "oat milk", "yes"),
+        ("we need eggs", "KitchenAddItem", "eggs", "yes"),
+        ("i ran out of eggs and milk", "KitchenAddItem", "eggs and milk", "yes"),
+        ("add oat milk to the list", "KitchenAddItem", "oat milk", None),
+        ("add eggs and milk to the costco list", "KitchenAddItem", "eggs and milk", None),
+        ("put oat milk on the list", "KitchenAddItem", "oat milk", None),
+        ("is the oat milk on the list", "KitchenCheckItem", "oat milk", None),
+        ("are eggs on the list", "KitchenCheckItem", "eggs", None),
+        ("low on oat milk", "KitchenLowItem", "oat milk", None),
+        ("never mind never mind", "HassNevermind", None, None),
+    ]
+
+    def test_talk_is_marked_strict_never_plain(self):
+        for text in self.TALK:
+            with self.subTest(text=text):
+                intent, slots = match(text)
+                if intent == "KitchenAddItem":
+                    self.assertEqual(slots.get("strict"), "yes", f"{text!r} would create an item")
+                else:
+                    self.assertFalse(intent and intent.startswith("Kitchen"), f"{text!r} matched {intent}")
+
+    def test_real_phrasings_keep_working(self):
+        for text, intent, item, strict in self.REAL:
+            with self.subTest(text=text):
+                got_intent, slots = match(text)
+                self.assertEqual(got_intent, intent)
+                self.assertEqual(slots.get("shop_item"), item)
+                self.assertEqual(slots.get("strict"), strict)
+
+    def test_every_add_template_without_a_list_word_is_strict(self):
+        """Structural guard: any KitchenAddItem data block whose sentences have no 'list' word must set strict."""
+        for f in glob.glob(os.path.join(HERE, "custom_sentences", "en", "*.yaml")):
+            with open(f, encoding="utf-8") as fh:
+                doc = yaml.safe_load(fh) or {}
+            for block in doc.get("intents", {}).get("KitchenAddItem", {}).get("data", []):
+                for s in block["sentences"]:
+                    if " list" not in s:
+                        self.assertEqual((block.get("slots") or {}).get("strict"), "yes", s)
 
 
 if __name__ == "__main__":

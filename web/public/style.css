@@ -203,6 +203,7 @@ a.wide { display: grid; place-items: center; margin-top: 24px; color: inherit; t
 #notice[hidden] { display: none; }
 #sheet #notice { position: sticky; inset: auto 0 0; margin: 16px 0 0; }
 #notice .link { color: inherit; }
+#notice .acts { display: flex; gap: 4px; }
 @keyframes lift { from { opacity: 0; transform: translateY(8px); } }
 
 /* Bottom bar. */
