@@ -1,0 +1,20 @@
+# Ordinary food and kitchen words, as a recognizer spells them when it hears them right. Like
+# common_words.txt: correct.py never fuzzily rewrites one of these on its own ("tomato paste" is
+# not "tomato Pasta", "pesto" is not "Pasta", "pancake mix" is not "Panko mix"). Plurals are
+# handled by the code. Generic grocery words only; nothing household-specific.
+apple apricot artichoke asparagus avocado bacon bagel baguette banana barbecue basil bean beef beet berry biscuit blueberry
+bread breadcrumb breadcrumbs brie broccoli broth brownie brussels bun burger burrito butter buttermilk cabbage cake candy
+cantaloupe caramel carrot cashew cauliflower celery cereal cheddar cheese cherry chicken chili chips chocolate chowder cider
+cinnamon clam clove cocoa coconut cod cookie corn cottage crab cracker cranberry cream crouton cucumber curry custard date
+dill dough doughnut dressing duck egg eggplant fennel fig fish flour fries garlic gelato ginger glaze gouda grain granola
+grape grapefruit gravy grits guacamole ham hamburger honey hummus jam jelly jerky juice kale ketchup kiwi lamb lasagna leek
+lemon lentil lettuce lime lobster macaroni mango maple marinade mayo mayonnaise meat meatball melon milk mint muffin
+mushroom mustard noodle nut nutmeg oat oatmeal oil olive omelet onion orange oregano pancake parsley parsnip pasta pastry
+patty pea peach peanut pear pecan pepper pepperoni pesto pickle pie pineapple pizza plum polenta popcorn pork potato pretzel
+pudding pumpkin radish raisin ramen raspberry relish rib rice ricotta roast rosemary sage salad salami salmon salsa salt
+sandwich sauce sausage scallop seed sesame shallot shrimp smoothie soda sorbet soup sour soy spinach sprout squash steak
+stew stock strawberry stuffing sugar sushi syrup taco tea thyme toast tofu tomato tortilla tuna turkey turnip vanilla veal
+vegetable vinegar waffle walnut water watermelon wheat wine wing yam yeast yogurt zucchini
+paste mix sea tomato crumb sticks bars sprinkles frosting icing batter filling topping spread dip
+foil parchment sponge sponges napkin napkins bag bags wrap towel towels tissue tissues soap detergent bleach trash battery batteries
+lightbulb lightbulbs candle candles match matches

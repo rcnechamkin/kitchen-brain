@@ -10,3 +10,6 @@ intents:
           - "(what's|what is|whats) it like (outside|out there)"
           - "(what's|what is|whats) the temp [outside]"
           - "do i need a (jacket|coat|sweater)"
+          - "how('s| is) the weather [outside|out there|today|right now]"
+          - "is it (raining|snowing|sunny|cloudy|windy|foggy) [outside|out there|right now]"
+          - "do i need an umbrella"

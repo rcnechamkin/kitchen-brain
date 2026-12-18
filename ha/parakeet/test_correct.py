@@ -49,6 +49,9 @@ class Corrects(unittest.TestCase):
         ("Add Zatter to the target list", "Add Za'atar to the target list"),
         ("Do we have any Zadder", "Do we have any Za'atar"),
         ("We're almost out of Tajan", "We're almost out of Tajin"),
+        # said twice (puck log 2026-12-16: "Never mind Never mind" went to the cloud)
+        ("Never mind Never mind", "Never mind"),
+        ("Add paprika to the Costco list Add paprika to the Costco list", "Add paprika to the Costco list"),
     ]
 
     def test_cases(self):
@@ -63,6 +66,10 @@ class LeavesAlone(unittest.TestCase):
     SAME = [
         # real transcripts that were right
         "What time is it",
+        "Bye bye",
+        "No no no",
+        "Never mind",
+        "Set a timer for five minutes Set a timer for ten minutes",
         "Add paprika to the Costco list",
         "Add smoked paprika to the target list",
         "Do we have any tortillas left",
@@ -93,7 +100,6 @@ class LeavesAlone(unittest.TestCase):
         "Chicken broth",
         "Correct",
         "Yes",
-        "Never mind Never mind",
         "Yes we have oat milk",
         "No we're out of ketchup",
         # plurals and ordinary words near item names

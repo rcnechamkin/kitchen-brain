@@ -279,7 +279,19 @@ intents:
           - "what are (we|I) (running|getting) low on"
           - "(undo|take back) [that|the last] [add|one|thing]"
           - "what can (we|I) (make|cook|have) [for dinner] [tonight]"
+          - "what should (we|I) (make|cook|have) [for dinner] [tonight]"
           - "(send|add|put) [the|my] {{shop_list}} list (to|in|into) [my] [kroger] cart"
+          - "out of {{shop_item}}"
+          - "(running|getting) low on {{shop_item}}"
+          - "low on {{shop_item}}"
+          - "(I'm|I am|we're|we are) (nearly|pretty much) out of {{shop_item}}"
+          - "mark {{shop_item}} as (bought|purchased)"
+          - "got any {{shop_item}} [left]"
+          - "any {{shop_item}} left"
+          - "(are|am) (we|I) (low|running low|almost out|nearly out) (on|of) {{shop_item}}"
+          - "read [me] [the|my] {{shop_list}} list"
+          - "read [me] [the|my] list"
+          - "what do (I|we) need to (buy|get) [(from|at) [the] {{shop_list}}]"
 lists:
   shop_list:
     values:
@@ -331,5 +343,30 @@ mod tests {
         assert!(yaml.contains("in: \"zaatar\"\n        out: \"Za'atar\""));
         assert_eq!(yaml.matches("in: \"eggs\"").count(), 1);
         assert!(yaml.contains("out of {shop_item}"));
+    }
+
+    /// AGENTS.md: a new voice sentence goes in both the Home Assistant file and this generated one.
+    /// These phrasings were seen going to the cloud (2026-12-18); each must be in both.
+    #[test]
+    fn newer_phrasings_are_in_both_sentence_files() {
+        let ha = include_str!("../ha/custom_sentences/en/kitchen.yaml");
+        let generated = sentences_yaml(&[], &[]);
+        for template in [
+            "out of {shop_item}",
+            "(running|getting) low on {shop_item}",
+            "low on {shop_item}",
+            "(I'm|I am|we're|we are) (nearly|pretty much) out of {shop_item}",
+            "mark {shop_item} as (bought|purchased)",
+            "got any {shop_item} [left]",
+            "any {shop_item} left",
+            "(are|am) (we|I) (low|running low|almost out|nearly out) (on|of) {shop_item}",
+            "read [me] [the|my] {shop_list} list",
+            "read [me] [the|my] list",
+            "what should (we|I) (make|cook|have) [for dinner] [tonight]",
+        ] {
+            assert!(ha.contains(template), "missing from ha/custom_sentences/en/kitchen.yaml: {template}");
+            // the generated file doubles braces only inside format!, the output has single ones
+            assert!(generated.contains(template), "missing from sentences_yaml: {template}");
+        }
     }
 }
