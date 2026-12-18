@@ -9,7 +9,7 @@
 //!  - Fetching happens only here, in the background (`spawn`), for products linked to an
 //!    item (`item_products`), a few at a time with a pause between calls. The HTTP routes
 //!    only read the cache, so no request ever waits on the internet, and with no network (or
-//!    `ENRICHMENT=off`) Kitchen Brain behaves exactly as before: the facts are just absent.
+//!    `ENRICHMENT` unset, which is the default) Kitchen Brain behaves exactly as before: the facts are just absent.
 //!  - Open Food Facts is asked by barcode, with a User-Agent that says what we are and no
 //!    household data. FoodData Central needs a key (`FDC_API_KEY`); without one it is off.
 //!    It is only asked for what Open Food Facts doesn't have (no entry, or no ingredients).
@@ -289,11 +289,17 @@ impl Enricher {
         Enricher { http, off_base: off_base.trim_end_matches('/').into(), fdc_base: fdc_base.trim_end_matches('/').into(), fdc_key, pause }
     }
 
-    /// From the environment: `ENRICHMENT=off` (or 0/false/no) turns it all off; `FDC_API_KEY`
-    /// turns FoodData Central on. None when disabled. The key is never printed.
+    /// Whether the switch value turns enrichment on: only `on` (or 1/true/yes). Unset, empty or
+    /// anything else is off, because every lookup sends a household product barcode to the
+    /// internet and that has to be the owner's choice.
+    pub fn switch_is_on(value: Option<&str>) -> bool {
+        value.is_some_and(|v| matches!(v.trim().to_lowercase().as_str(), "on" | "1" | "true" | "yes"))
+    }
+
+    /// From the environment: OFF unless `ENRICHMENT=on`. `FDC_API_KEY` then turns FoodData
+    /// Central on. None when not opted in. The key is never printed.
     pub fn from_env() -> Option<Enricher> {
-        let off = std::env::var("ENRICHMENT").is_ok_and(|v| matches!(v.trim().to_lowercase().as_str(), "off" | "0" | "false" | "no"));
-        if off {
+        if !Self::switch_is_on(std::env::var("ENRICHMENT").ok().as_deref()) {
             return None;
         }
         let key = std::env::var("FDC_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
@@ -704,6 +710,17 @@ mod tests {
         assert_eq!(parse_fdc(FDC, "00011110415509"), Ok(Reply::NotFound));
         assert_eq!(parse_fdc(r#"{"foods":[]}"#, "00051000121141"), Ok(Reply::NotFound));
         assert_eq!(parse_fdc("{}", "00051000121141"), Err(Unreadable));
+    }
+
+    #[test]
+    fn enrichment_is_off_unless_the_owner_says_on() {
+        assert!(!Enricher::switch_is_on(None), "unset must be off");
+        for v in ["", "off", "0", "false", "no", "maybe", "onn"] {
+            assert!(!Enricher::switch_is_on(Some(v)), "{v:?} must be off");
+        }
+        for v in ["on", "ON", " On ", "1", "true", "yes"] {
+            assert!(Enricher::switch_is_on(Some(v)), "{v:?} must be on");
+        }
     }
 
     #[test]

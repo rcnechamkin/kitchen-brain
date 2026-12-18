@@ -268,7 +268,8 @@ consumption, scans barcodes or types quantities.
   fetched time and license. Only a background loop fetches (a few products at a time, paced,
   never on a request path); the routes read the cache; offline, the facts are just absent.
   Never store a value a source didn't return: missing is unknown, and an empty allergen list is
-  unknown. FDC needs `FDC_API_KEY` and is off without it; `ENRICHMENT=off` turns it all off. No
+  unknown. Enrichment is OFF by default (it sends product barcodes to world.openfoodfacts.org, and to
+  api.nal.usda.gov with a key): it runs only with `ENRICHMENT=on`; FDC also needs `FDC_API_KEY`. No
   picture is ever fetched (img-src is 'self'). Tests use recorded responses in
   `tests/data/enrich`, never the network. `src/reconcile.rs` picks a display value when sources
   disagree (fixed priors, no model). Household exclusions (`diet_exclusions`, default none) are
