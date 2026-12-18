@@ -5,7 +5,9 @@
 //! per receipt, the same trip from another source is covered, nothing in the future). See `docs/receipts-photo-api.md`.
 //!
 //! Retention: the photo is deleted when the scan is confirmed or discarded, and after `KEEP_DAYS` unconfirmed (1 day when
-//! failed). The OCR text and the reading stay with a confirmed receipt; a discarded or expired scan loses both.
+//! failed). The raw OCR text goes with the photo on confirm (it holds the store address, loyalty and card digits and
+//! nothing reads it again); the proposal (the lines, matches and prices a person checked) stays with a confirmed scan
+//! because taking the receipt back (undo) returns the scan to `ready` with it. A discarded or expired scan loses both.
 
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
@@ -33,6 +35,9 @@ use crate::{ocr, store, App};
 pub const MAX_BYTES: usize = 12 * 1024 * 1024;
 /// Days an unconfirmed scan keeps its photo and reading.
 pub const KEEP_DAYS: i64 = 7;
+/// A scan whose reading was started this many times and never finished (each time the process died) is not started
+/// again at boot: it is marked failed and left for a person to discard (S2 review MED 1: a crash-loop on one photo).
+pub const MAX_TRIES: i32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -118,6 +123,8 @@ pub struct Timings {
 /// Photo bytes -> OCR text.
 pub async fn read_text(cfg: &ScanCfg, bytes: &[u8]) -> Result<(String, Timings), String> {
     let mut t = Timings::default();
+    // One photo at a time, preprocessing too: a burst of uploads must not hold several decoded pictures at once.
+    let _turn = cfg.gate.acquire().await.map_err(|_| "busy".to_string())?;
     let started = Instant::now();
     let input = if cfg.preprocess {
         let b = bytes.to_vec();
@@ -129,7 +136,6 @@ pub async fn read_text(cfg: &ScanCfg, bytes: &[u8]) -> Result<(String, Timings),
         bytes.to_vec()
     };
     t.preprocess_ms = started.elapsed().as_millis() as u64;
-    let _turn = cfg.gate.acquire().await.map_err(|_| "busy".to_string())?;
     let started = Instant::now();
     let text = ocr::tesseract(&cfg.tesseract, &input, cfg.psm, cfg.ocr_timeout).await?;
     t.ocr_ms = started.elapsed().as_millis() as u64;
@@ -410,12 +416,34 @@ fn view(r: ScanRow) -> Value {
 
 const SCAN_COLS: &str = "id, state, error, receipt_id, proposal, created_at";
 
-async fn set_state(db: &PgPool, id: Uuid, state: &str) {
-    let _ = sqlx::query("UPDATE receipt_scans SET state = $2, updated_at = now() WHERE id = $1").bind(id).bind(state).execute(db).await;
+/// Move a scan on to its next reading step. Only while it is still being read: a scan someone discarded meanwhile
+/// stays discarded (false, and the reading stops).
+async fn set_state(db: &PgPool, id: Uuid, state: &str) -> bool {
+    sqlx::query("UPDATE receipt_scans SET state = $2, updated_at = now() WHERE id = $1 AND state IN ('queued', 'reading', 'extracting')")
+        .bind(id)
+        .bind(state)
+        .execute(db)
+        .await
+        .is_ok_and(|r| r.rows_affected() == 1)
 }
 
+/// Start (or restart) the reading: counts the try. False when the scan is no longer waiting to be read.
+async fn begin(db: &PgPool, id: Uuid) -> bool {
+    sqlx::query("UPDATE receipt_scans SET state = 'reading', attempts = attempts + 1, updated_at = now() WHERE id = $1 AND state IN ('queued', 'reading', 'extracting')")
+        .bind(id)
+        .execute(db)
+        .await
+        .is_ok_and(|r| r.rows_affected() == 1)
+}
+
+/// Mark a scan failed, unless it was discarded (or already finished) meanwhile.
 async fn fail(db: &PgPool, id: Uuid, why: &str) {
-    let _ = sqlx::query("UPDATE receipt_scans SET state = 'failed', error = $2, updated_at = now() WHERE id = $1").bind(id).bind(why).execute(db).await;
+    let _ =
+        sqlx::query("UPDATE receipt_scans SET state = 'failed', error = $2, updated_at = now() WHERE id = $1 AND state IN ('queued', 'reading', 'extracting')")
+            .bind(id)
+            .bind(why)
+            .execute(db)
+            .await;
 }
 
 fn image_file(dir: &FsPath, id: Uuid, ext: &str) -> PathBuf {
@@ -432,7 +460,9 @@ pub async fn process(db: PgPool, cfg: Arc<ScanCfg>, tz: String, id: Uuid) {
         .flatten()
         .flatten();
     let Some(path) = path else { return };
-    set_state(&db, id, "reading").await;
+    if !begin(&db, id).await {
+        return;
+    }
     let Ok(bytes) = std::fs::read(&path) else { return fail(&db, id, "The photo is gone. Take it again.").await };
     let (text, mut t) = match read_text(&cfg, &bytes).await {
         Ok(x) => x,
@@ -444,12 +474,19 @@ pub async fn process(db: PgPool, cfg: Arc<ScanCfg>, tz: String, id: Uuid) {
     if text.chars().filter(|c| c.is_alphanumeric()).count() < 20 {
         return fail(&db, id, "Couldn't find any text. Try a flatter, brighter photo.").await;
     }
-    set_state(&db, id, "extracting").await;
+    if !set_state(&db, id, "extracting").await {
+        return;
+    }
     let started = Instant::now();
     let (reading, model_ms) = read_with_model(&cfg, &text, id, cfg.policy).await;
     t.parse_ms = started.elapsed().as_millis() as u64 - model_ms.unwrap_or(0).min(started.elapsed().as_millis() as u64);
     if reading.parsed.lines.is_empty() {
-        let _ = sqlx::query("UPDATE receipt_scans SET ocr_text = $2, ocr_ms = $3 WHERE id = $1").bind(id).bind(&text).bind(t.ocr_ms as i32).execute(&db).await;
+        let _ = sqlx::query("UPDATE receipt_scans SET ocr_text = $2, ocr_ms = $3 WHERE id = $1 AND state = 'extracting'")
+            .bind(id)
+            .bind(&text)
+            .bind(t.ocr_ms as i32)
+            .execute(&db)
+            .await;
         return fail(&db, id, "Couldn't find any items on that receipt.").await;
     }
     let prop = match proposal(&db, &reading, &tz).await {
@@ -471,13 +508,21 @@ pub async fn process(db: PgPool, cfg: Arc<ScanCfg>, tz: String, id: Uuid) {
     .await;
 }
 
-/// Scans left half-done by a restart are started again; ones whose photo is gone fail.
+/// Scans left half-done by a restart are started again; ones whose photo is gone fail. A scan that was already started
+/// `MAX_TRIES` times without finishing (the process died each time) is not started again: it fails with a sentence, stays
+/// in the list and can be discarded, so one bad photo cannot keep the server in a crash loop.
 pub async fn resume(db: PgPool, cfg: Arc<ScanCfg>, tz: String) {
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM receipt_scans WHERE state IN ('queued', 'reading', 'extracting') ORDER BY created_at")
-        .fetch_all(&db)
-        .await
-        .unwrap_or_default();
-    for id in ids {
+    let rows: Vec<(Uuid, i32)> =
+        sqlx::query_as("SELECT id, attempts FROM receipt_scans WHERE state IN ('queued', 'reading', 'extracting') ORDER BY created_at")
+            .fetch_all(&db)
+            .await
+            .unwrap_or_default();
+    for (id, tries) in rows {
+        if tries >= MAX_TRIES {
+            eprintln!("receipts: scan {id} stopped the reading {tries} times; giving up on it");
+            fail(&db, id, "That photo kept stopping the reading, so it was set aside; discard it and take it again.").await;
+            continue;
+        }
         tokio::spawn(process(db.clone(), cfg.clone(), tz.clone(), id));
     }
 }
@@ -597,6 +642,8 @@ async fn upload(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>
         Err(e) => return AppError::from(e).into_response(),
     }
     let Some(ext) = ocr::sniff(&body) else { return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "that is not a JPEG or PNG picture") };
+    // Only the picture is kept: no EXIF/GPS, no text chunks (the phone strips them, but this API is open to any client).
+    let Some(body) = ocr::strip_metadata(&body).map(Bytes::from) else { return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "that picture is damaged") };
     let path = image_file(&dir, id, ext);
     if std::fs::write(&path, &body).is_err() {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "could not keep the photo");
@@ -748,12 +795,12 @@ async fn confirm(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid
     let report = receipts::ingest_one(&app.db, &retailer, "photo", parsed.when.clone().expect("set above"), parsed, &who, &app.cfg.tz, &forced).await?;
     let rid: Uuid = serde_json::from_value(report["id"].clone()).map_err(|_| AppError::Invalid("no receipt"))?;
     let duplicate = report["duplicate"] == true;
-    sqlx::query("UPDATE receipt_scans SET state = 'confirmed', receipt_id = $2, image_path = NULL, image_deleted_at = now(), updated_at = now() WHERE id = $1 AND state = 'ready'")
+    sqlx::query("UPDATE receipt_scans SET state = 'confirmed', receipt_id = $2, image_path = NULL, image_deleted_at = now(), ocr_text = NULL, updated_at = now() WHERE id = $1 AND state = 'ready'")
         .bind(id)
         .bind(rid)
         .execute(&app.db)
         .await?;
-    // The photo goes as soon as the person has confirmed; the reading stays with the receipt.
+    // The photo and the raw OCR text go as soon as the person has confirmed; the proposal stays (undo needs it).
     delete_file(&image);
     let mut v = result_of(&app.db, rid, if duplicate { 0 } else { created }).await?;
     v["duplicate"] = json!(duplicate);

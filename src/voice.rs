@@ -30,6 +30,11 @@ pub fn not_known_add(asked: &str) -> String {
     format!("I don't know {asked} yet, so I didn't add it. To add something new, say add {asked} to the list.")
 }
 
+/// "add eggs milk and bread": a list that cannot be told apart safely. Nothing was added.
+pub fn unclear_add(asked: &str) -> String {
+    format!("I heard {asked}, but I can't tell where one item ends and the next begins, so I didn't add anything. Say each item on its own, like add eggs to the list.")
+}
+
 /// One name from "add eggs and milk to the list".
 pub struct AddedOne<'a> {
     pub item: &'a str,

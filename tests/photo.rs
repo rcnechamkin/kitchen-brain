@@ -257,7 +257,9 @@ async fn confirming_buys_ticks_the_list_records_prices_and_deletes_the_photo(poo
     assert_eq!(r.photos(), 0, "the photo is deleted once confirmed");
     let (path, text): (Option<String>, Option<String>) =
         sqlx::query_as("SELECT image_path, ocr_text FROM receipt_scans WHERE id = $1").bind(id).fetch_one(&pool).await.unwrap();
-    assert_eq!((path, text.is_some()), (None, true), "the text stays with the receipt");
+    assert_eq!((path, text), (None, None), "the photo and the OCR text are gone once confirmed");
+    let kept: Option<Value> = sqlx::query_scalar("SELECT proposal FROM receipt_scans WHERE id = $1").bind(id).fetch_one(&pool).await.unwrap();
+    assert!(kept.is_some(), "the proposal stays so an undone receipt can be checked again");
     // Prices by item, store and day.
     let eggs = item(&pool, "eggs").await;
     let (_, pr) = call(&app, "GET", &format!("/api/v1/items/{eggs}/prices"), None).await;
@@ -612,4 +614,296 @@ async fn a_clean_reading_does_not_bother_the_runner_unless_asked_to_always(pool:
     let v = scan(&app, Uuid::new_v4()).await;
     assert_eq!(v["proposal"]["model"], "used");
     assert!(!log.lock().unwrap().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// S2 review fixes (sprint/s2-fix-kb).
+// ---------------------------------------------------------------------------
+
+/// A pale picture with a few dark marks (so it is a picture, not a blank), `w` x `h`.
+fn pale(w: u32, h: u32) -> Vec<u8> {
+    let mut g = image::GrayImage::from_pixel(w, h, image::Luma([235]));
+    for y in (0..h).step_by(97) {
+        for x in 0..w.min(60) {
+            g.put_pixel(x, y, image::Luma([30]));
+        }
+    }
+    let mut out = Vec::new();
+    image::DynamicImage::ImageLuma8(g).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    out
+}
+
+async fn state_of(pool: &PgPool, id: Uuid) -> String {
+    sqlx::query_scalar("SELECT state FROM receipt_scans WHERE id = $1").bind(id).fetch_one(pool).await.unwrap()
+}
+
+/// MED 1: a 100 x 8000 picture is under the 40 MP input cap, but scaling it up to 1400 wide made 157 MP (a 100 x 400000
+/// one made 7.8 GB and took the server down; `resume` then did it again at every boot). Now the picture is refused
+/// with a sentence, before anything big is allocated, and a normal tall receipt still reads.
+#[sqlx::test]
+async fn an_extreme_aspect_picture_is_refused_before_it_is_scaled_up(pool: PgPool) {
+    let r = rig(&fred(2), None, Policy::Off);
+    let app = r.app(pool.clone());
+    assert!(kitchen_brain::ocr::preprocess(&pale(100, 8000)).is_err(), "the scaled-up size must be capped");
+    assert!(kitchen_brain::ocr::preprocess_light(&pale(100, 8000)).is_err());
+    let id = Uuid::new_v4();
+    let v = scan(&app, id).await;
+    assert_eq!(v["state"], "ready", "a normal photo still reads: {v}");
+    let tall = Uuid::new_v4();
+    let (s, _) = put_photo(&app, tall, pale(100, 8000)).await;
+    assert!(s == StatusCode::ACCEPTED || s == StatusCode::OK, "{s}");
+    for _ in 0..100 {
+        if state_of(&pool, tall).await == "failed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (_, v) = call(&app, "GET", &format!("/api/v1/receipts/scans/{tall}"), None).await;
+    assert_eq!(v["state"], "failed", "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| !e.is_empty()));
+    // A long but real receipt (1:8) is fine.
+    let (w, h) = kitchen_brain::ocr::preprocess(&pale(900, 7000)).map(|png| image::load_from_memory(&png).unwrap().to_luma8().dimensions()).unwrap();
+    assert!(u64::from(w) * u64::from(h) <= 30_000_000, "{w}x{h}");
+}
+
+/// MED 1b: a scan whose reading crashed the process MAX_TRIES times is not started again at boot: it fails, stays in
+/// the list (reviewable) and can be discarded. One that crashed fewer times is retried as before.
+#[sqlx::test]
+async fn resume_gives_up_on_a_scan_that_keeps_crashing_the_reading(pool: PgPool) {
+    let r = rig(&fred(2), None, Policy::Off);
+    let app = r.app(pool.clone());
+    let (once, crashing) = (Uuid::new_v4(), Uuid::new_v4());
+    for id in [once, crashing] {
+        scan(&app, id).await;
+        sqlx::query("UPDATE receipt_scans SET state = 'reading', ocr_text = NULL, proposal = NULL WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+    }
+    sqlx::query("UPDATE receipt_scans SET attempts = 1 WHERE id = $1").bind(once).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE receipt_scans SET attempts = 3 WHERE id = $1").bind(crashing).execute(&pool).await.unwrap();
+    kitchen_brain::scan::resume(pool.clone(), r.scan.clone(), kitchen_brain::DEFAULT_TZ.into()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (_, v) = call(&app, "GET", &format!("/api/v1/receipts/scans/{crashing}"), None).await;
+    assert_eq!(v["state"], "failed", "{v}");
+    assert!(v["error"].as_str().unwrap().contains("discard"), "{v}");
+    let (_, l) = call(&app, "GET", "/api/v1/receipts/scans", None).await;
+    assert!(l["scans"].as_array().unwrap().iter().any(|s| s["id"] == json!(crashing)), "still reviewable in the list");
+    assert_eq!(call(&app, "POST", &format!("/api/v1/receipts/scans/{crashing}/discard"), None).await.0, StatusCode::OK);
+    assert_eq!(state_of(&pool, crashing).await, "discarded");
+    for _ in 0..100 {
+        if state_of(&pool, once).await == "ready" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(state_of(&pool, once).await, "ready", "a scan that crashed once is read again");
+    let tries: i32 = sqlx::query_scalar("SELECT attempts FROM receipt_scans WHERE id = $1").bind(once).fetch_one(&pool).await.unwrap();
+    assert_eq!(tries, 2, "every start is counted");
+}
+
+impl Rig {
+    /// Make the fake tesseract wait until `open()` (so a test can act while a photo is being read). It leaves `tesseract.started`
+    /// when it is running, i.e. the photo has been preprocessed and the reading is at the OCR step.
+    fn gate(&self) {
+        let bin = self.dir.join("tesseract");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo tesseract 5.fake; exit 0; fi\ntouch \"$0.started\"\nwhile [ ! -e \"$0.go\" ]; do sleep 0.1; done\ncat \"$0.txt\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fn open(&self) {
+        std::fs::write(self.dir.join("tesseract.go"), "").unwrap();
+    }
+}
+
+/// MED 6: a scan discarded while it is being read stays discarded: no OCR text, no proposal, not in the list.
+#[sqlx::test]
+async fn a_scan_discarded_while_it_is_read_stays_discarded(pool: PgPool) {
+    let r = rig(&fred(2), None, Policy::Off);
+    r.gate();
+    let app = r.app(pool.clone());
+    let id = Uuid::new_v4();
+    let (s, _) = put_photo(&app, id, png()).await;
+    assert_eq!(s, StatusCode::ACCEPTED);
+    for _ in 0..600 {
+        if r.dir.join("tesseract.started").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(r.dir.join("tesseract.started").exists(), "the reading never reached the OCR step");
+    assert_eq!(state_of(&pool, id).await, "reading");
+    assert_eq!(call(&app, "POST", &format!("/api/v1/receipts/scans/{id}/discard"), None).await.0, StatusCode::OK);
+    r.open();
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    let (st, text, prop): (String, Option<String>, Option<Value>) =
+        sqlx::query_as("SELECT state, ocr_text, proposal FROM receipt_scans WHERE id = $1").bind(id).fetch_one(&pool).await.unwrap();
+    assert_eq!((st.as_str(), text, prop), ("discarded", None, None));
+    assert_eq!(call(&app, "GET", &format!("/api/v1/receipts/scans/{id}"), None).await.0, StatusCode::NOT_FOUND);
+    let (_, l) = call(&app, "GET", "/api/v1/receipts/scans", None).await;
+    assert!(!l["scans"].as_array().unwrap().iter().any(|s| s["id"] == json!(id)));
+    assert_eq!(call(&app, "POST", &format!("/api/v1/receipts/scans/{id}/confirm"), Some(json!({ "lines": [] }))).await.0, StatusCode::CONFLICT);
+    assert_eq!(r.photos(), 0);
+}
+
+type Snapshot = (Vec<(String, String, bool)>, i64, i64, i64, i64);
+
+/// Everything an undo has to restore: each item's state and whether it has a purchase, the events, the list lines.
+async fn snapshot(pool: &PgPool) -> Snapshot {
+    let items: Vec<(String, String, bool)> =
+        sqlx::query_as("SELECT name_key, stock_state, last_bought_at IS NULL FROM items ORDER BY name_key").fetch_all(pool).await.unwrap();
+    (
+        items,
+        count(pool, "item_events").await,
+        sqlx::query_scalar("SELECT count(*) FROM item_events WHERE kind = 'BOUGHT'").fetch_one(pool).await.unwrap(),
+        count(pool, "list_entries").await,
+        sqlx::query_scalar("SELECT count(*) FROM list_entries WHERE checked").fetch_one(pool).await.unwrap(),
+    )
+}
+
+/// MED 2: the photo logs the purchases, the Kroger JSON of the same trip is "covered" by them. Taking both back, in
+/// either order, must leave no BOUGHT event, no ticked list line and the pre-receipt stock states.
+#[sqlx::test]
+async fn undoing_the_photo_and_the_kroger_json_of_one_trip_leaves_nothing_behind(pool: PgPool) {
+    let r = rig(&fred(0), None, Policy::Off);
+    let app = r.app(pool.clone());
+    for undo_photo_first in [true, false] {
+        for table in ["receipt_scans", "receipts", "item_events", "list_entries"] {
+            sqlx::query(&format!("DELETE FROM {table}")).execute(&pool).await.unwrap();
+        }
+        sqlx::query("UPDATE items SET stock_state = 'UNKNOWN', last_bought_at = NULL").execute(&pool).await.unwrap();
+        call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs" }))).await;
+        sqlx::query("UPDATE item_events SET at = now() - interval '3 days'").execute(&pool).await.unwrap();
+        let before = snapshot(&pool).await;
+        ingest(&app, &r, Source::Photo, 0).await;
+        ingest(&app, &r, Source::Json, 0).await;
+        assert_eq!(state(&pool, "eggs").await, "STOCKED");
+        let photo: Uuid = sqlx::query_scalar("SELECT id FROM receipts WHERE format = 'photo'").fetch_one(&pool).await.unwrap();
+        let json_rcpt: Uuid = sqlx::query_scalar("SELECT id FROM receipts WHERE format = 'kroger_json'").fetch_one(&pool).await.unwrap();
+        let order = if undo_photo_first { [photo, json_rcpt] } else { [json_rcpt, photo] };
+        for (i, rid) in order.iter().enumerate() {
+            let (s, u) = call(&app, "POST", &format!("/api/v1/receipts/{rid}/undo"), None).await;
+            assert_eq!(s, StatusCode::OK, "{u}");
+            if i == 0 {
+                assert_eq!(state(&pool, "eggs").await, "STOCKED", "the other receipt still says it happened");
+            }
+        }
+        assert_eq!(snapshot(&pool).await, before, "photo first: {undo_photo_first}");
+        assert_eq!(bought(&pool, "eggs").await.len(), 0);
+        assert_eq!(state(&pool, "eggs").await, "OUT");
+    }
+}
+
+/// MED 3: taking a receipt back also takes back the aliases ITS "Remember this next time" created, and only those.
+#[sqlx::test]
+async fn undo_removes_the_aliases_the_receipt_created_and_only_those(pool: PgPool) {
+    let r = rig(&fred(2), None, Policy::Off);
+    let app = r.app(pool.clone());
+    let towels = item(&pool, "paper towels").await;
+    let banana = item(&pool, "banana").await;
+    let aliases =
+        || async { sqlx::query_as::<_, (String, Option<Uuid>)>("SELECT key, item_id FROM receipt_aliases ORDER BY key").fetch_all(&pool).await.unwrap() };
+    // A hand-made alias: not any receipt's.
+    sqlx::query("INSERT INTO receipt_aliases (kind, key, item_id, confirmed_by) VALUES ('name', 'fred_meyer:hand made', $1, 'Sam')")
+        .bind(banana)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Receipt 1 remembers the oat milk and the paper towels.
+    let id1 = Uuid::new_v4();
+    let v = scan(&app, id1).await;
+    let mut body = accept_certain(&v);
+    for l in body["lines"].as_array_mut().unwrap() {
+        if l["n"] == pline(&v, "OATLY OAT MILK")["n"] {
+            *l = json!({ "n": l["n"], "action": "new", "itemName": "Oat milk", "remember": true });
+        } else if l["n"] == pline(&v, "KRO PAPER TWL")["n"] {
+            *l = json!({ "n": l["n"], "action": "item", "itemId": towels, "remember": true });
+        }
+    }
+    let (s, c1) = call(&app, "POST", &format!("/api/v1/receipts/scans/{id1}/confirm"), Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{c1}");
+    let after_one = aliases().await;
+    assert!(after_one.len() >= 3, "{after_one:?}");
+    // Receipt 2 (another day, another paper) remembers the paper towels again (already known) and the bananas (new).
+    std::fs::write(r.dir.join("tesseract.txt"), fred(20).replace("TC# 4821 0093 1177 2650\n", "")).unwrap();
+    let id2 = Uuid::new_v4();
+    let v2 = scan(&app, id2).await;
+    let mut body2 = accept_certain(&v2);
+    for l in body2["lines"].as_array_mut().unwrap() {
+        if l["n"] == pline(&v2, "KRO PAPER TWL")["n"] {
+            *l = json!({ "n": l["n"], "action": "item", "itemId": towels, "remember": true });
+        } else if l["n"] == pline(&v2, "BANANAS")["n"] {
+            *l = json!({ "n": l["n"], "action": "item", "itemId": banana, "remember": true });
+        }
+    }
+    let (s, c2) = call(&app, "POST", &format!("/api/v1/receipts/scans/{id2}/confirm"), Some(body2)).await;
+    assert_eq!(s, StatusCode::OK, "{c2}");
+    let after_two = aliases().await;
+    assert!(after_two.len() > after_one.len(), "the bananas were remembered: {after_two:?}");
+    // Undo receipt 2: its banana alias goes; the paper-towel alias (receipt 1's) and the hand-made one stay.
+    let (s, _) = call(&app, "POST", &format!("/api/v1/receipts/{}/undo", c2["receiptId"].as_str().unwrap()), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(aliases().await, after_one, "only what receipt 2 created went");
+    // Undo receipt 1: everything it created goes, the hand-made alias stays.
+    let (s, _) = call(&app, "POST", &format!("/api/v1/receipts/{}/undo", c1["receiptId"].as_str().unwrap()), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(aliases().await, vec![("fred_meyer:hand made".to_string(), Some(banana))]);
+    // ...so a new scan of that paper asks again instead of settling the printed line by itself.
+    std::fs::write(r.dir.join("tesseract.txt"), fred(1).replace("TC# 4821 0093 1177 2650\n", "")).unwrap();
+    let again = scan(&app, Uuid::new_v4()).await;
+    let line = pline(&again, "OATLY OAT MILK");
+    assert_ne!(line["item"]["how"], "alias", "{line}");
+    assert_ne!(line["certain"], true, "{line}");
+}
+
+/// LOW 7: the stored photo carries no EXIF / XMP / text metadata (a phone's GPS fix), and still decodes.
+#[sqlx::test]
+async fn stored_photos_carry_no_metadata(pool: PgPool) {
+    let r = rig(&fred(2), None, Policy::Off);
+    let app = r.app(pool.clone());
+    // A JPEG with an EXIF APP1 segment holding a (fake) GPS tag.
+    let mut jpg = Vec::new();
+    let g = image::GrayImage::from_pixel(300, 300, image::Luma([200]));
+    image::DynamicImage::ImageLuma8(g).write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg).unwrap();
+    let payload = b"Exif\0\0GPSLatitudeSECRET-45.5231,-122.6765";
+    let mut seg = vec![0xFF, 0xE1, 0, (payload.len() + 2) as u8];
+    seg.extend_from_slice(payload);
+    let mut with_exif = jpg[..2].to_vec();
+    with_exif.extend(seg);
+    with_exif.extend_from_slice(&jpg[2..]);
+    assert!(with_exif.windows(6).any(|w| w == b"SECRET"));
+    // A PNG with a tEXt chunk.
+    let plain = png();
+    let mut text = Vec::new();
+    let chunk = b"tEXtCommentGPSSECRET-45.5,-122.6";
+    text.extend_from_slice(&((chunk.len() - 4) as u32).to_be_bytes());
+    text.extend_from_slice(chunk);
+    text.extend_from_slice(&crc32(chunk).to_be_bytes());
+    let mut with_text = plain[..33].to_vec(); // signature + IHDR (8 + 25)
+    with_text.extend(text);
+    with_text.extend_from_slice(&plain[33..]);
+    assert!(with_text.windows(6).any(|w| w == b"SECRET"));
+    for bytes in [with_exif, with_text] {
+        let id = Uuid::new_v4();
+        let (s, _) = put_photo(&app, id, bytes.clone()).await;
+        assert!(s == StatusCode::ACCEPTED || s == StatusCode::OK, "{s}");
+        let (path, n): (String, i32) =
+            sqlx::query_as("SELECT image_path, image_bytes FROM receipt_scans WHERE id = $1").bind(id).fetch_one(&pool).await.unwrap();
+        let stored = std::fs::read(&path).unwrap();
+        assert!(!stored.windows(6).any(|w| w == b"SECRET"), "the metadata must not be stored");
+        assert_eq!(stored.len() as i32, n);
+        assert!(stored.len() < bytes.len());
+        assert!(image::load_from_memory(&stored).is_ok(), "still a picture");
+    }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for b in data {
+        crc ^= u32::from(*b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
 }

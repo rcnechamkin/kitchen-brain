@@ -3,7 +3,8 @@
 //!
 //! Spec (env `BRAIN_SCOPED_KEYS`, or a file named by `BRAIN_SCOPED_KEYS_FILE`; entries
 //! separated by `;` or newlines): `name=scope=key`
-//!   * `read`   only GET/HEAD and the read-only voice questions (list, check, running-low);
+//!   * `read`   only the allow-listed GETs (lists, items, stock, recipes, events without who; see `is_read_request` and
+//!     docs/read-keys.md) and the read-only voice questions (list, check, running-low);
 //!   * `write`  everything the household key can do (a service such as Kern or Home
 //!     Assistant; the X-Who it sends is believed, Kern names the person);
 //!   * `person` like `write`, but X-Who is forced to the key's name, so a phone cannot
@@ -95,16 +96,48 @@ impl KeyRing {
     }
 }
 
-/// GETs a `read` key may NOT make: the export is the whole database (every list, item and the full event history,
-/// with who did what), far more than "look at the lists". It needs a household, `write` or `person` key.
-const READ_KEY_NEVER: &[&str] = &["/api/v1/export"];
+/// What a `read` key is for: looking at the household's lists, stock and recipes. Two consumers use it today: Kern's
+/// read calls (`services/kern-core/src/kitchen.rs`: GET /inventory, /stock, /lists/{id}, /recipes/makeable) and the
+/// Home Assistant jobs under `ha/` (vocab build, phrase report, TTS warm-up: GET /items, /lists, /stock, /events,
+/// /voice/sentences.yaml), plus the three read-only voice questions. Everything else is denied to a read key: the
+/// export, receipts and photo scans (store, prices, OCR line text), price history, product facts, the Kroger account,
+/// the household diet and who is shopping. The table is in `docs/read-keys.md`; a test per denied path is in
+/// `tests/keys.rs`. It is an allow-list: a new GET route is closed to read keys until it is added here.
+const READ_KEY_GET: &[&str] = &[
+    "/api/v1/lists",
+    "/api/v1/items",
+    "/api/v1/stock",
+    "/api/v1/inventory",
+    "/api/v1/recipes",
+    "/api/v1/recipes/makeable",
+    "/api/v1/events",
+    "/api/v1/aisles",
+    "/api/v1/categories",
+    "/api/v1/stats",
+    "/api/v1/rhythm",
+    "/api/v1/sets",
+    "/api/v1/tonight",
+    "/api/v1/replenish",
+    "/api/v1/kern",
+    "/api/v1/voice/sentences.yaml",
+];
 
-/// May a `read` key make this request? GET/HEAD (except the export), plus the voice questions that
-/// are POSTs only because they carry a body.
+/// GET routes with one id after the prefix (`/api/v1/lists/{id}`, `/api/v1/recipes/{id}`).
+const READ_KEY_GET_ONE: &[&str] = &["/api/v1/lists/", "/api/v1/recipes/"];
+
+/// May a `read` key make this request? An allow-listed GET/HEAD, plus the voice questions that are POSTs only
+/// because they carry a body.
 pub fn is_read_request(method: &Method, path: &str) -> bool {
-    if READ_KEY_NEVER.contains(&path) {
-        return false;
+    match *method {
+        Method::GET | Method::HEAD => {
+            READ_KEY_GET.contains(&path) || READ_KEY_GET_ONE.iter().any(|p| path.strip_prefix(p).is_some_and(|rest| !rest.is_empty() && !rest.contains('/')))
+        }
+        Method::POST => matches!(path, "/api/v1/voice/list" | "/api/v1/voice/check" | "/api/v1/voice/running-low"),
+        _ => false,
     }
-    matches!(*method, Method::GET | Method::HEAD)
-        || (*method == Method::POST && matches!(path, "/api/v1/voice/list" | "/api/v1/voice/check" | "/api/v1/voice/running-low"))
 }
+
+/// Set on a request made with a `read` key: responses that name who did what (events, a list's added-by / checked-by)
+/// leave the names out.
+#[derive(Clone, Copy, Debug)]
+pub struct HideWho;

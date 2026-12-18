@@ -93,4 +93,22 @@ grep -q "pg_dump failed" "$t/err" || fail "no failure message: $(cat "$t/err")"
 if KB_DUMP_CMD='printf "CREATE TABLE public.items (id int);\nINSERT 1\n"' KB_BACKUP_DIR="$t/srv" sh "$here/backup-db.sh" >/dev/null 2>"$t/err"; then fail "a truncated dump was accepted"; fi
 grep -q "incomplete" "$t/err" || fail "no incomplete message"
 [ -z "$(ls "$t/srv" | grep -E '^kitchen-brain' || true)" ] || fail "truncated dump kept"
+
+# 6. LOW 8: killed (SIGTERM, as at shutdown) in the middle of the dump, the plaintext .sql.part is removed, not left
+#    behind next to the encrypted dumps. (The shell runs its trap when the foreground dump command returns.)
+rm -f "$t/srv"/kitchen-brain-* "$t/srv"/.age-recipients
+KB_DUMP_CMD='printf "CREATE TABLE public.items (id int);\nINSERT secret row\n"; sleep 2' KB_BACKUP_DIR="$t/srv" sh "$here/backup-db.sh" >/dev/null 2>&1 &
+pid=$!; sleep 1
+ls "$t/srv" | grep -q '\.sql\.part$' || fail "the test never saw the partial dump"
+kill -TERM "$pid"; wait "$pid" || true; sleep 1
+[ -z "$(ls -A "$t/srv" | grep -E '\.part$' || true)" ] || fail "a plaintext .part file was left after the script was killed: $(ls -A "$t/srv")"
+
+# 7. LOW 8: a .part left by a run that was killed hard (SIGKILL, power) is swept at the next start; a fresh one
+#    (another run in progress) is not touched.
+printf 'plaintext secret row\n' > "$t/srv/kitchen-brain-20200101-000000.sql.part"; touch -d '2 hours ago' "$t/srv/kitchen-brain-20200101-000000.sql.part"
+printf 'x' > "$t/srv/kitchen-brain-20200102-000000.part"; touch -d '2 hours ago' "$t/srv/kitchen-brain-20200102-000000.part"
+printf 'x' > "$t/srv/kitchen-brain-20200103-000000.sql.part"
+sleep 1; KB_BACKUP_DIR="$t/srv" sh "$here/backup-db.sh" >/dev/null 2>&1
+[ ! -e "$t/srv/kitchen-brain-20200101-000000.sql.part" ] && [ ! -e "$t/srv/kitchen-brain-20200102-000000.part" ] || fail "stale partial dumps were not swept"
+[ -e "$t/srv/kitchen-brain-20200103-000000.sql.part" ] || fail "a fresh partial (maybe a run in progress) was removed"
 echo "ok: backup-db tests passed"

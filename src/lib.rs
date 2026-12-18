@@ -25,6 +25,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
+use axum::Extension;
 use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
@@ -269,6 +270,9 @@ async fn guard(State(app): State<App>, mut req: Request, next: Next) -> Response
                 if k.scope == keys::Scope::Read && !keys::is_read_request(req.method(), req.uri().path()) {
                     return (StatusCode::FORBIDDEN, Json(json!({ "detail": "this key can only read" }))).into_response();
                 }
+                if k.scope == keys::Scope::Read {
+                    req.extensions_mut().insert(keys::HideWho);
+                }
                 if k.scope == keys::Scope::Person {
                     if let Ok(v) = HeaderValue::from_str(&k.name) {
                         req.headers_mut().insert("x-who", v);
@@ -390,9 +394,12 @@ async fn voice_add(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     let asked = clean(&body.item)?;
     // A bare "out of X" naming nothing the catalog knows is probably not about groceries: say so, write nothing.
     let whole_known = store::heard_known(&app.db, asked).await?;
-    let parts = names::split_spoken(asked);
-    if parts.len() > 1 && !whole_known {
-        return voice_add_many(&app, &headers, &body, parts).await;
+    if !whole_known {
+        match plan_add(&app, asked, is_strict(&body.strict)).await? {
+            AddPlan::Many(parts) => return voice_add_many(&app, &headers, &body, parts).await,
+            AddPlan::Unclear => return Ok(Json(json!({ "result": "unclear", "known": false, "speech": voice::unclear_add(asked) }))),
+            AddPlan::One => {}
+        }
     }
     if is_strict(&body.strict) && !whole_known {
         return Ok(Json(json!({ "result": "unknown", "known": false, "speech": voice::not_known_add(asked) })));
@@ -404,6 +411,54 @@ async fn voice_add(State(app): State<App>, headers: HeaderMap, Json(body): Json<
     let mut reply = serde_json::to_value(&added).unwrap_or_else(|_| json!({}));
     reply["speech"] = json!(speech);
     Ok(Json(reply))
+}
+
+enum AddPlan {
+    /// The phrase is one item (a name, a product said with an "and", or a known name).
+    One,
+    /// Several items, each its own name.
+    Many(Vec<String>),
+    /// A list that cannot be told apart safely: nothing is written, the reply asks again.
+    Unclear,
+}
+
+/// Is "add X" one item or several, for a phrase that is not itself a known item? Never guesses its way into junk:
+///   1. every part (split at commas and "and", an Oxford comma counts once) is a known item -> several ("salt and pepper",
+///      "eggs, and milk");
+///   2. else a product said with an "and" stays whole ("half and half", "mac and cheese", "salt and vinegar chips");
+///   3. a broken list ("eggs and and milk", a trailing "and", more than eight parts) -> unclear;
+///   4. a bare sentence (strict) goes on to `voice_add_many`, which writes only when every part is known;
+///   5. an explicit "add ... to the list" makes a new item only from a part that is plausibly one (`names::plausible_new_item`:
+///      not a fragment, not a run of known items with nothing between them like "eggs milk"); otherwise -> unclear.
+async fn plan_add(app: &App, asked: &str, strict: bool) -> AppResult<AddPlan> {
+    let loose = names::split_spoken(asked);
+    if loose.len() > 1 && all_known(app, &loose).await? {
+        return Ok(AddPlan::Many(loose));
+    }
+    let parts = names::split_spoken_whole_products(asked);
+    if parts.len() < 2 {
+        return Ok(if names::looks_like_list(asked, true) { AddPlan::Unclear } else { AddPlan::One });
+    }
+    if strict || all_known(app, &parts).await? {
+        return Ok(AddPlan::Many(parts));
+    }
+    let words = store::item_keys(&app.db).await?;
+    let known_word = |w: &str| names::variants(w).iter().any(|v| words.contains(v));
+    for p in &parts {
+        if !store::heard_known(&app.db, p).await? && !names::plausible_new_item(p, &known_word) {
+            return Ok(AddPlan::Unclear);
+        }
+    }
+    Ok(AddPlan::Many(parts))
+}
+
+async fn all_known(app: &App, parts: &[String]) -> AppResult<bool> {
+    for p in parts {
+        if !store::heard_known(&app.db, p).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// "Add eggs and milk to the list": each name is its own item. Only when the whole phrase is not itself a
@@ -525,9 +580,16 @@ async fn lists(State(app): State<App>) -> AppResult<Json<Vec<store::ListSummary>
 
 /// One list, by id (the phones) or by store name (other programs: Kern's
 /// `kitchen_list_get`). `main`, `shopping`, `grocery` mean the main store's list.
-async fn list(State(app): State<App>, Path(id): Path<String>) -> AppResult<Json<store::ListDetail>> {
+async fn list(State(app): State<App>, hide: Option<Extension<keys::HideWho>>, Path(id): Path<String>) -> AppResult<Json<store::ListDetail>> {
     let id = resolve_list(&app, &id).await?;
-    Ok(Json(store::list(&app.db, id).await?))
+    let mut detail = store::list(&app.db, id).await?;
+    if hide.is_some() {
+        for e in detail.items.iter_mut().chain(detail.also_here.iter_mut()) {
+            e.added_by.clear();
+            e.checked_by.clear();
+        }
+    }
+    Ok(Json(detail))
 }
 
 /// A list id, or a store name matched the way voice matches spoken store names.
@@ -727,8 +789,12 @@ async fn rhythm(State(app): State<App>) -> AppResult<Json<store::Rhythm>> {
     Ok(Json(store::rhythm(&app.db).await?))
 }
 
-async fn events(State(app): State<App>, Query(q): Query<EventsQuery>) -> AppResult<Json<Vec<store::Event>>> {
-    Ok(Json(store::events(&app.db, q.limit.unwrap_or(200).clamp(1, 5000)).await?))
+async fn events(State(app): State<App>, hide: Option<Extension<keys::HideWho>>, Query(q): Query<EventsQuery>) -> AppResult<Json<Vec<store::Event>>> {
+    let mut events = store::events(&app.db, q.limit.unwrap_or(200).clamp(1, 5000)).await?;
+    if hide.is_some() {
+        events.iter_mut().for_each(|e| e.who.clear());
+    }
+    Ok(Json(events))
 }
 
 async fn sets(State(app): State<App>) -> AppResult<Json<Vec<store::Set>>> {

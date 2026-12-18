@@ -36,7 +36,7 @@ cody-phone=person=<random> # a phone: X-Who is forced to "cody-phone"
 ```
 
 The compose file now passes `BRAIN_SCOPED_KEYS_FILE` through (it did not before, so the file was ignored). A read key
-cannot download `/api/v1/export` (the whole household); use the household key or a `write` key for that. Request bodies are
+can look at lists, stock, recipes and events (without who) only; it cannot download `/api/v1/export`, receipts, photo scans, prices, the Kroger account or the diet (table: `docs/read-keys.md`); use the household key or a `write` key for those. Request bodies are
 capped at 2 MiB everywhere. The Kern repo's `ops/rotate/rotate-kb-keys.sh` does all of this for you (`lock-the-door --yes`,
 `person NAME --qr`, `kern`): see that repo's `ops/rotate/README.md`. **Every phone and Home Assistant needs its key before
 the door is locked.**
