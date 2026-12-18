@@ -314,7 +314,7 @@ consumption, scans barcodes or types quantities.
   unconfirmed scan and its photo expire after 7 days (a failed one after 1); the OCR text and the proposal stay with a
   confirmed receipt.
   Env: `RECEIPT_IMAGE_DIR` (unset = capture off), `TESSERACT_BIN`, `RECEIPT_OCR_PSM` (6), `RECEIPT_OCR_SECS` (120),
-  `RECEIPT_PREPROCESS=off`, `RECEIPT_MODEL=off|auto|always` (auto), `RECEIPT_MODEL_WAIT_SECS` (90), `KERN_JOBS_URL`,
+  `RECEIPT_PREPROCESS=off|light|full` (light), `RECEIPT_MODEL=off|auto|always` (auto), `RECEIPT_MODEL_WAIT_SECS` (90), `KERN_JOBS_URL`,
   `KERN_JOBS_TOKEN_FILE`. The eval harness is `tests/receipt_eval.rs` with `tools/receipt-eval/`.
 - Buying rhythm (`GET /api/v1/replenish`): usual gap in days, confidence, and "due" (the existing rule). Tonight's
   ranking has one more key after missing, check and low: fewer Have lines whose item is overdue by its own

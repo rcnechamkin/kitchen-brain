@@ -51,6 +51,8 @@ pub struct ScanCfg {
     pub tesseract: String,
     pub psm: u8,
     pub preprocess: bool,
+    /// Scale, stretch and deskew only, no binarising (the default; measured best). `RECEIPT_PREPROCESS=full` also binarises.
+    pub light: bool,
     pub ocr_timeout: Duration,
     pub jobs: Option<Jobs>,
     pub policy: Policy,
@@ -69,6 +71,7 @@ impl ScanCfg {
             tesseract: env("TESSERACT_BIN").unwrap_or_else(|| "tesseract".into()),
             psm: env("RECEIPT_OCR_PSM").and_then(|v| v.parse().ok()).filter(|p| (3..=13).contains(p)).unwrap_or(6),
             preprocess: env("RECEIPT_PREPROCESS").as_deref() != Some("off"),
+            light: env("RECEIPT_PREPROCESS").as_deref() != Some("full"),
             ocr_timeout: Duration::from_secs(env("RECEIPT_OCR_SECS").and_then(|v| v.parse().ok()).unwrap_or(120)),
             jobs: Jobs::from_env(),
             policy: match env("RECEIPT_MODEL").as_deref() {
@@ -118,7 +121,10 @@ pub async fn read_text(cfg: &ScanCfg, bytes: &[u8]) -> Result<(String, Timings),
     let started = Instant::now();
     let input = if cfg.preprocess {
         let b = bytes.to_vec();
-        tokio::task::spawn_blocking(move || ocr::preprocess(&b)).await.map_err(|_| "reading the photo failed".to_string())??
+        let light = cfg.light;
+        tokio::task::spawn_blocking(move || if light { ocr::preprocess_light(&b) } else { ocr::preprocess(&b) })
+            .await
+            .map_err(|_| "reading the photo failed".to_string())??
     } else {
         bytes.to_vec()
     };

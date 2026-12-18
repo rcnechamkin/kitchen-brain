@@ -169,3 +169,7 @@ Photograph -> `PUT /api/v1/receipts/scans/{uuid}` -> preprocess, tesseract (loca
 - **Retention**: see AGENTS.md; the photo is deleted when the receipt is confirmed or the scan discarded.
 - Migrations: `0033_receipt_scans.sql` (scans, the `photo` format, `receipt_lines.entry_id`), `0034_price_observations.sql`
   (prices, `receipts.day`).
+- **Preprocessing** (`RECEIPT_PREPROCESS`): `light` (default) scales to about 1400-2600 px wide, stretches contrast and deskews
+  without binarising; `full` also binarises (adaptive threshold); `off` sends the photo as is. On the 37 degraded synthetic
+  photos (deterministic arm, line F1): light 0.60, off 0.50, full 0.42; median time 2.4 s, 0.2 s, 1.9 s (G9, 2 threads).
+  Synthetic renders are not real phone photos: re-measure on real receipts before trusting these.

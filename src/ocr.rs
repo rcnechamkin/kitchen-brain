@@ -158,6 +158,15 @@ fn rotate(g: &GrayImage, deg: f32) -> GrayImage {
 
 /// Grayscale, scaled so the text is big enough, contrast stretched, thresholded, straightened; as PNG bytes.
 pub fn preprocess(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    prepare(bytes, true)
+}
+
+/// Gentler: scale, contrast stretch and deskew, but keep the grey levels (tesseract does its own binarisation).
+pub fn preprocess_light(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    prepare(bytes, false)
+}
+
+fn prepare(bytes: &[u8], binarise: bool) -> Result<Vec<u8>, String> {
     let mut g = decode(bytes)?;
     let (w, h) = g.dimensions();
     let target = if w < 1400 {
@@ -171,8 +180,8 @@ pub fn preprocess(bytes: &[u8]) -> Result<Vec<u8>, String> {
         g = imageops::resize(&g, (w as f32 * target) as u32, (h as f32 * target) as u32, imageops::FilterType::CatmullRom);
     }
     stretch(&mut g);
-    let mut bin = threshold(&g);
-    let deg = skew_degrees(&bin);
+    let mut bin = if binarise { threshold(&g) } else { g.clone() };
+    let deg = skew_degrees(&threshold(&g));
     if deg.abs() >= 0.5 {
         bin = rotate(&bin, deg);
     }
