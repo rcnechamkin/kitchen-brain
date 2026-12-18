@@ -1,0 +1,1069 @@
+{
+ "contract": "kern-kb",
+ "version": 1,
+ "about": "Machine-checked contract between Kern (kern-core src/kitchen.rs) and Kitchen Brain (src/lib.rs). Copies: kitchen-brain docs/contract/kern-kb.v1.json (source of truth) and Kern services/kern-core/tests/contract/kern-kb.v1.json. Both repos pin the same hash (CONTRACT_HASH in their contract test): change the file in KB, update the pin in both, copy the file to Kern.",
+ "shapeLanguage": "A shape is a string, array or object. Strings: string int bool uuid datetime requestid any null const:X enum:a|b ?T (T or null) $Name (a shape from shapes). Array [S]: every element matches S; [] is empty only. Object: every key must be present (key? = optional), and no other keys are allowed.",
+ "headers": {
+  "key": "x-api-key",
+  "who": "x-who",
+  "kernWho": "Kern"
+ },
+ "shapes": {
+  "Error": {
+   "detail": "string"
+  },
+  "Item": {
+   "id": "uuid",
+   "name": "string",
+   "state": "enum:UNKNOWN|STOCKED|LOW|OUT",
+   "staple": "bool",
+   "lists": [
+    "string"
+   ]
+  },
+  "InventoryFound": {
+   "outcome": "const:found",
+   "item": "$Item",
+   "candidates": []
+  },
+  "InventoryAsk": {
+   "outcome": "const:ask",
+   "item": "null",
+   "candidates": [
+    "$Item"
+   ]
+  },
+  "InventoryUnknown": {
+   "outcome": "const:unknown",
+   "item": "null",
+   "candidates": []
+  },
+  "ChangeApplied": {
+   "requestId": "requestid",
+   "replayed": "bool",
+   "outcome": "const:applied",
+   "action": "enum:out|low|have|bought",
+   "item": "$Item",
+   "before": "enum:UNKNOWN|STOCKED|LOW|OUT",
+   "changed": "bool",
+   "created": "bool",
+   "list": "?string",
+   "logged": "int",
+   "candidates": []
+  },
+  "ChangeAsk": {
+   "requestId": "requestid",
+   "replayed": "bool",
+   "outcome": "const:ask",
+   "action": "enum:out|low|have|bought",
+   "item": "null",
+   "candidates": [
+    "$Item"
+   ]
+  },
+  "ChangeUnknown": {
+   "requestId": "requestid",
+   "replayed": "bool",
+   "outcome": "const:unknown",
+   "action": "enum:out|low|have|bought",
+   "item": "null",
+   "candidates": []
+  },
+  "Entry": {
+   "id": "uuid",
+   "itemId": "uuid",
+   "name": "string",
+   "quantity": "int",
+   "note": "string",
+   "checked": "bool",
+   "aisle": "string",
+   "aislePos": "int",
+   "staple": "bool",
+   "usualListId": "?uuid",
+   "usualListIds": [
+    "uuid"
+   ],
+   "listId": "uuid",
+   "list": "string",
+   "addedBy": "string",
+   "checkedBy": "string",
+   "addedAt": "datetime",
+   "checkedAt": "?datetime"
+  },
+  "ListDetail": {
+   "id": "uuid",
+   "name": "string",
+   "items": [
+    "$Entry"
+   ],
+   "alsoHere": [
+    "$Entry"
+   ]
+  },
+  "RemoveReply": {
+   "requestId": "requestid",
+   "replayed": "bool",
+   "outcome": "enum:applied|ask",
+   "list": "string",
+   "changed": "bool",
+   "removed": [
+    "string"
+   ],
+   "notOnList": [
+    "string"
+   ],
+   "ask": [
+    {
+     "asked": "string",
+     "candidates": [
+      "$Item"
+     ]
+    }
+   ],
+   "unknown": [
+    "string"
+   ]
+  },
+  "Staple": {
+   "id": "uuid",
+   "name": "string",
+   "aisle": "string",
+   "aislePos": "int",
+   "category": "string",
+   "categoryPos": "int",
+   "categoryId": "?uuid",
+   "state": "enum:UNKNOWN|STOCKED|LOW|OUT",
+   "usualListId": "?uuid",
+   "usualListIds": [
+    "uuid"
+   ],
+   "staple": "bool",
+   "usualQuantity": "int"
+  },
+  "Stock": [
+   "$Staple"
+  ],
+  "Makeable": {
+   "recipes": [
+    "$RecipeBrief"
+   ],
+   "hintMatched": "bool",
+   "total": "int"
+  },
+  "RecipeBrief": {
+   "id": "uuid",
+   "name": "string",
+   "status": "enum:ready|check|short",
+   "missing": [
+    "string"
+   ],
+   "low": [
+    "string"
+   ],
+   "check": [
+    "string"
+   ]
+  }
+ },
+ "cases": [
+  {
+   "id": "inventory.look.found",
+   "why": "GET reads an exact (or plural) name; changes nothing",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/inventory",
+    "query": {
+     "item": "oat milk"
+    }
+   },
+   "status": 200,
+   "response": "InventoryFound",
+   "example": {
+    "outcome": "found",
+    "item": {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "Oat Milk",
+     "state": "UNKNOWN",
+     "staple": false,
+     "lists": []
+    },
+    "candidates": []
+   },
+   "expect": {
+    "/outcome": "found",
+    "/item/name": "Oat Milk",
+    "/item/state": "UNKNOWN"
+   }
+  },
+  {
+   "id": "inventory.look.ask",
+   "why": "a near name is a question, never a guess",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/inventory",
+    "query": {
+     "item": "oatmilk"
+    }
+   },
+   "status": 200,
+   "response": "InventoryAsk",
+   "example": {
+    "outcome": "ask",
+    "item": null,
+    "candidates": [
+     {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Oat Milk",
+      "state": "UNKNOWN",
+      "staple": false,
+      "lists": []
+     }
+    ]
+   },
+   "expect": {
+    "/outcome": "ask"
+   }
+  },
+  {
+   "id": "inventory.look.unknown",
+   "why": "nothing like it",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/inventory",
+    "query": {
+     "item": "zorblax"
+    }
+   },
+   "status": 200,
+   "response": "InventoryUnknown",
+   "example": {
+    "outcome": "unknown",
+    "item": null,
+    "candidates": []
+   },
+   "expect": {
+    "/outcome": "unknown"
+   }
+  },
+  {
+   "id": "inventory.look.nokey",
+   "why": "no X-API-Key when a key is set",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/inventory",
+    "query": {
+     "item": "oat milk"
+    },
+    "key": false
+   },
+   "status": 401,
+   "response": "Error",
+   "example": {
+    "detail": "bad api key"
+   },
+   "expect": {
+    "/detail": "bad api key"
+   }
+  },
+  {
+   "id": "inventory.out.applied",
+   "why": "out puts the item on its list; Kern's add",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-out-0001",
+     "action": "out",
+     "item": "oat milk"
+    },
+    "bodyShape": {
+     "requestId": "requestid",
+     "action": "enum:out|low|have|bought",
+     "item": "string",
+     "list?": "string",
+     "quantity?": "int",
+     "create?": "bool"
+    }
+   },
+   "status": 200,
+   "response": "ChangeApplied",
+   "example": {
+    "requestId": "contract-out-0001",
+    "replayed": false,
+    "outcome": "applied",
+    "action": "out",
+    "item": {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "Oat Milk",
+     "state": "OUT",
+     "staple": false,
+     "lists": [
+      "Fred Meyer"
+     ]
+    },
+    "before": "UNKNOWN",
+    "changed": true,
+    "created": false,
+    "list": "Fred Meyer",
+    "logged": 1,
+    "candidates": []
+   },
+   "expect": {
+    "/outcome": "applied",
+    "/replayed": false,
+    "/list": "Fred Meyer",
+    "/item/state": "OUT",
+    "/changed": true,
+    "/logged": 1
+   }
+  },
+  {
+   "id": "inventory.out.replayed",
+   "why": "same request id and body: first reply, replayed true, nothing new",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-out-0001",
+     "action": "out",
+     "item": "oat milk"
+    }
+   },
+   "status": 200,
+   "response": "ChangeApplied",
+   "example": {
+    "requestId": "contract-out-0001",
+    "replayed": true,
+    "outcome": "applied",
+    "action": "out",
+    "item": {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "Oat Milk",
+     "state": "OUT",
+     "staple": false,
+     "lists": [
+      "Fred Meyer"
+     ]
+    },
+    "before": "UNKNOWN",
+    "changed": true,
+    "created": false,
+    "list": "Fred Meyer",
+    "logged": 1,
+    "candidates": []
+   },
+   "expect": {
+    "/replayed": true,
+    "/item/state": "OUT"
+   }
+  },
+  {
+   "id": "inventory.out.conflict",
+   "why": "same request id, different body: 409, nothing changes",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-out-0001",
+     "action": "bought",
+     "item": "oat milk"
+    }
+   },
+   "status": 409,
+   "response": "Error",
+   "example": {
+    "detail": "request id was already used for a different change"
+   },
+   "expect": {
+    "/detail": "request id was already used for a different change"
+   }
+  },
+  {
+   "id": "inventory.out.ask",
+   "why": "near name with create is still a question",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-ask-0001",
+     "action": "out",
+     "item": "dishwashr pods",
+     "create": true
+    }
+   },
+   "status": 200,
+   "response": "ChangeAsk",
+   "example": {
+    "requestId": "contract-ask-0001",
+    "replayed": false,
+    "outcome": "ask",
+    "action": "out",
+    "item": null,
+    "candidates": [
+     {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Dishwasher Pods",
+      "state": "UNKNOWN",
+      "staple": false,
+      "lists": []
+     }
+    ]
+   },
+   "expect": {
+    "/outcome": "ask"
+   }
+  },
+  {
+   "id": "inventory.out.ask.replayed",
+   "why": "an ask is remembered too: asking again with the same id replays it",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-ask-0001",
+     "action": "out",
+     "item": "dishwashr pods",
+     "create": true
+    }
+   },
+   "status": 200,
+   "response": "ChangeAsk",
+   "example": {
+    "requestId": "contract-ask-0001",
+    "replayed": true,
+    "outcome": "ask",
+    "action": "out",
+    "item": null,
+    "candidates": [
+     {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Dishwasher Pods",
+      "state": "UNKNOWN",
+      "staple": false,
+      "lists": []
+     }
+    ]
+   },
+   "expect": {
+    "/replayed": true
+   }
+  },
+  {
+   "id": "inventory.out.unknown",
+   "why": "a name that matches nothing, no create: nothing changes",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-unk-0001",
+     "action": "out",
+     "item": "zorblax"
+    }
+   },
+   "status": 200,
+   "response": "ChangeUnknown",
+   "example": {
+    "requestId": "contract-unk-0001",
+    "replayed": false,
+    "outcome": "unknown",
+    "action": "out",
+    "item": null,
+    "candidates": []
+   },
+   "expect": {
+    "/outcome": "unknown"
+   }
+  },
+  {
+   "id": "inventory.out.store",
+   "why": "out with a store named files it there",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-out-0002",
+     "action": "out",
+     "item": "paper towels",
+     "list": "costco"
+    }
+   },
+   "status": 200,
+   "response": "ChangeApplied",
+   "example": {
+    "requestId": "contract-out-0002",
+    "replayed": false,
+    "outcome": "applied",
+    "action": "out",
+    "item": {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "Paper Towels",
+     "state": "OUT",
+     "staple": false,
+     "lists": [
+      "Costco"
+     ]
+    },
+    "before": "UNKNOWN",
+    "changed": true,
+    "created": false,
+    "list": "Costco",
+    "logged": 1,
+    "candidates": []
+   },
+   "expect": {
+    "/list": "Costco"
+   }
+  },
+  {
+   "id": "inventory.have.applied",
+   "why": "have takes it off the lists",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-have-0001",
+     "action": "have",
+     "item": "eggs"
+    }
+   },
+   "status": 200,
+   "response": "ChangeApplied",
+   "example": {
+    "requestId": "contract-have-0001",
+    "replayed": false,
+    "outcome": "applied",
+    "action": "have",
+    "item": {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "Eggs",
+     "state": "STOCKED",
+     "staple": false,
+     "lists": []
+    },
+    "before": "UNKNOWN",
+    "changed": true,
+    "created": false,
+    "list": null,
+    "logged": 1,
+    "candidates": []
+   },
+   "expect": {
+    "/item/state": "STOCKED",
+    "/list": null
+   }
+  },
+  {
+   "id": "inventory.badstore",
+   "why": "a store Kitchen Brain does not know: 422",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-bad-0001",
+     "action": "out",
+     "item": "eggs",
+     "list": "Narnia"
+    }
+   },
+   "status": 422,
+   "response": "Error",
+   "example": {
+    "detail": "no such store"
+   },
+   "expect": {
+    "/detail": "no such store"
+   }
+  },
+  {
+   "id": "inventory.both",
+   "why": "item and itemId together: 400",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-bad-0002",
+     "action": "out",
+     "item": "eggs",
+     "itemId": "00000000-0000-4000-8000-000000000001"
+    }
+   },
+   "status": 400,
+   "response": "Error",
+   "example": {
+    "detail": "send item or itemId, not both"
+   },
+   "expect": {
+    "/detail": "send item or itemId, not both"
+   }
+  },
+  {
+   "id": "inventory.shortid",
+   "why": "request id under 8 characters: 422",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "short",
+     "action": "out",
+     "item": "eggs"
+    }
+   },
+   "status": 422,
+   "response": "Error",
+   "example": {
+    "detail": "requestId must be 8-100 letters, digits or -_.:"
+   }
+  },
+  {
+   "id": "inventory.nokey",
+   "why": "no key: 401 and nothing changes",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-nokey-1",
+     "action": "out",
+     "item": "eggs"
+    },
+    "key": false
+   },
+   "status": 401,
+   "response": "Error",
+   "example": {
+    "detail": "bad api key"
+   },
+   "expect": {
+    "/detail": "bad api key"
+   }
+  },
+  {
+   "id": "list.get.main",
+   "why": "'main' is the main store; lines carry who added them (stored, never shown on phones)",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/lists/main"
+   },
+   "status": 200,
+   "response": "ListDetail",
+   "example": {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "name": "Fred Meyer",
+    "items": [
+     {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "itemId": "00000000-0000-4000-8000-000000000001",
+      "name": "Oat Milk",
+      "quantity": 1,
+      "note": "",
+      "checked": false,
+      "aisle": "Dairy",
+      "aislePos": 3,
+      "staple": false,
+      "usualListId": null,
+      "usualListIds": [],
+      "listId": "00000000-0000-4000-8000-000000000003",
+      "list": "Fred Meyer",
+      "addedBy": "Kern",
+      "checkedBy": "",
+      "addedAt": "2026-12-18T08:00:00Z",
+      "checkedAt": null
+     }
+    ],
+    "alsoHere": []
+   },
+   "expect": {
+    "/name": "Fred Meyer",
+    "/items/0/name": "Oat Milk",
+    "/items/0/addedBy": "Kern",
+    "/items/0/checked": false
+   }
+  },
+  {
+   "id": "list.get.store",
+   "why": "a store by name",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/lists/Costco"
+   },
+   "status": 200,
+   "response": "ListDetail",
+   "example": {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "name": "Costco",
+    "items": [
+     {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "itemId": "00000000-0000-4000-8000-000000000001",
+      "name": "Paper Towels",
+      "quantity": 1,
+      "note": "",
+      "checked": false,
+      "aisle": "Dairy",
+      "aislePos": 3,
+      "staple": false,
+      "usualListId": null,
+      "usualListIds": [],
+      "listId": "00000000-0000-4000-8000-000000000003",
+      "list": "Costco",
+      "addedBy": "Kern",
+      "checkedBy": "",
+      "addedAt": "2026-12-18T08:00:00Z",
+      "checkedAt": null
+     }
+    ],
+    "alsoHere": []
+   },
+   "expect": {
+    "/name": "Costco",
+    "/items/0/name": "Paper Towels"
+   }
+  },
+  {
+   "id": "list.get.unknown",
+   "why": "unknown store: 404",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/lists/narnia%20market"
+   },
+   "status": 404,
+   "response": "Error",
+   "example": {
+    "detail": "no such list"
+   },
+   "expect": {
+    "/detail": "no such list"
+   }
+  },
+  {
+   "id": "list.get.nokey",
+   "why": "no key: 401",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/lists/main",
+    "key": false
+   },
+   "status": 401,
+   "response": "Error",
+   "example": {
+    "detail": "bad api key"
+   }
+  },
+  {
+   "id": "list.remove.applied",
+   "why": "exact names come off; others are reported, not guessed",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/lists/main/remove",
+    "body": {
+     "requestId": "contract-rm-0001",
+     "items": [
+      "Oat Milk",
+      "Eggs",
+      "unobtainium"
+     ]
+    },
+    "bodyShape": {
+     "requestId": "requestid",
+     "items": [
+      "string"
+     ]
+    }
+   },
+   "status": 200,
+   "response": "RemoveReply",
+   "example": {
+    "requestId": "contract-rm-0001",
+    "replayed": false,
+    "outcome": "applied",
+    "list": "Fred Meyer",
+    "changed": true,
+    "removed": [
+     "Oat Milk"
+    ],
+    "notOnList": [
+     "Eggs"
+    ],
+    "ask": [],
+    "unknown": [
+     "unobtainium"
+    ]
+   },
+   "expect": {
+    "/outcome": "applied",
+    "/removed": [
+     "Oat Milk"
+    ],
+    "/notOnList": [
+     "Eggs"
+    ],
+    "/unknown": [
+     "unobtainium"
+    ]
+   }
+  },
+  {
+   "id": "list.remove.replayed",
+   "why": "retry after a timeout: first reply, nothing changes",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/lists/main/remove",
+    "body": {
+     "requestId": "contract-rm-0001",
+     "items": [
+      "Oat Milk",
+      "Eggs",
+      "unobtainium"
+     ]
+    }
+   },
+   "status": 200,
+   "response": "RemoveReply",
+   "example": {
+    "requestId": "contract-rm-0001",
+    "replayed": true,
+    "outcome": "applied",
+    "list": "Fred Meyer",
+    "changed": true,
+    "removed": [
+     "Oat Milk"
+    ],
+    "notOnList": [
+     "Eggs"
+    ],
+    "ask": [],
+    "unknown": [
+     "unobtainium"
+    ]
+   },
+   "expect": {
+    "/replayed": true
+   }
+  },
+  {
+   "id": "list.remove.conflict",
+   "why": "same id, other list or items: 409",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/lists/costco/remove",
+    "body": {
+     "requestId": "contract-rm-0001",
+     "items": [
+      "Oat Milk",
+      "Eggs",
+      "unobtainium"
+     ]
+    }
+   },
+   "status": 409,
+   "response": "Error",
+   "example": {
+    "detail": "request id was already used for a different change"
+   }
+  },
+  {
+   "id": "list.remove.ask",
+   "why": "near names are a question; nothing removed",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/lists/main/remove",
+    "body": {
+     "requestId": "contract-rm-0002",
+     "items": [
+      "oat"
+     ]
+    }
+   },
+   "status": 200,
+   "response": "RemoveReply",
+   "example": {
+    "requestId": "contract-rm-0002",
+    "replayed": false,
+    "outcome": "ask",
+    "list": "Fred Meyer",
+    "changed": false,
+    "removed": [],
+    "notOnList": [],
+    "ask": [
+     {
+      "asked": "oat",
+      "candidates": [
+       {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "name": "Oat Milk",
+        "state": "UNKNOWN",
+        "staple": false,
+        "lists": []
+       }
+      ]
+     }
+    ],
+    "unknown": []
+   },
+   "expect": {
+    "/outcome": "ask",
+    "/removed": []
+   }
+  },
+  {
+   "id": "list.remove.empty",
+   "why": "no items: 422",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/lists/main/remove",
+    "body": {
+     "requestId": "contract-rm-0003",
+     "items": []
+    }
+   },
+   "status": 422,
+   "response": "Error",
+   "example": {
+    "detail": "items must hold 1-20 names"
+   }
+  },
+  {
+   "id": "list.remove.nokey",
+   "why": "no key: 401",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/lists/main/remove",
+    "body": {
+     "requestId": "contract-rm-0004",
+     "items": [
+      "eggs"
+     ]
+    },
+    "key": false
+   },
+   "status": 401,
+   "response": "Error",
+   "example": {
+    "detail": "bad api key"
+   }
+  },
+  {
+   "id": "stock.pantry",
+   "why": "the pantry, for 'what's running low'",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/stock"
+   },
+   "status": 200,
+   "response": "Stock",
+   "example": [
+    {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "Eggs",
+     "aisle": "Dairy",
+     "aislePos": 3,
+     "category": "Fresh",
+     "categoryPos": 1,
+     "categoryId": null,
+     "state": "STOCKED",
+     "usualListId": null,
+     "usualListIds": [],
+     "staple": true,
+     "usualQuantity": 1
+    }
+   ]
+  },
+  {
+   "id": "recipes.setup",
+   "why": "setup (phone route, not part of the contract): one recipe",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/recipes",
+    "body": {
+     "name": "Contract pancakes",
+     "ingredients": [
+      "2 eggs",
+      "1 cup milk"
+     ]
+    }
+   },
+   "status": 200,
+   "setup": true
+  },
+  {
+   "id": "recipes.makeable",
+   "why": "Tonight's deterministic ranking, compact",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/recipes/makeable",
+    "query": {
+     "limit": "5"
+    }
+   },
+   "status": 200,
+   "response": "Makeable",
+   "example": {
+    "recipes": [
+     {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Contract pancakes",
+      "status": "check",
+      "missing": [],
+      "low": [],
+      "check": [
+       "Milk"
+      ]
+     }
+    ],
+    "hintMatched": true,
+    "total": 1
+   },
+   "expect": {
+    "/recipes/0/name": "Contract pancakes",
+    "/hintMatched": true,
+    "/total": 1
+   }
+  },
+  {
+   "id": "recipes.makeable.hint",
+   "why": "a hint that matches nothing: full ranking, hintMatched false",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/recipes/makeable",
+    "query": {
+     "hint": "vegetarian",
+     "limit": "5"
+    }
+   },
+   "status": 200,
+   "response": "Makeable",
+   "example": {
+    "recipes": [
+     {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Contract pancakes",
+      "status": "check",
+      "missing": [],
+      "low": [],
+      "check": [
+       "Milk"
+      ]
+     }
+    ],
+    "hintMatched": false,
+    "total": 1
+   },
+   "expect": {
+    "/hintMatched": false
+   }
+  },
+  {
+   "id": "recipes.makeable.nokey",
+   "why": "no key: 401",
+   "request": {
+    "method": "GET",
+    "path": "/api/v1/recipes/makeable",
+    "key": false
+   },
+   "status": 401,
+   "response": "Error",
+   "example": {
+    "detail": "bad api key"
+   }
+  }
+ ]
+}
