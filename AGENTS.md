@@ -268,11 +268,16 @@ consumption, scans barcodes or types quantities.
   fetched time and license. Only a background loop fetches (a few products at a time, paced,
   never on a request path); the routes read the cache; offline, the facts are just absent.
   Never store a value a source didn't return: missing is unknown, and an empty allergen list is
-  unknown. FDC needs `FDC_API_KEY` and is off without it; `ENRICHMENT=off` turns it all off. No
+  unknown. Enrichment is OFF by default (it sends product barcodes to world.openfoodfacts.org, and to
+  api.nal.usda.gov with a key): it runs only with `ENRICHMENT=on`; FDC also needs `FDC_API_KEY`. No
   picture is ever fetched (img-src is 'self'). Tests use recorded responses in
   `tests/data/enrich`, never the network. `src/reconcile.rs` picks a display value when sources
   disagree (fixed priors, no model). Household exclusions (`diet_exclusions`, default none) are
   checked by `src/diet.rs` before `src/substitutes.rs` suggests a product.
+- Phone writes that are not idempotent carry `X-Request-Id` (`src/idem.rs`, the phone queue stamps one id per queued
+  change, kept across retries and app restarts): the first 2xx answer is kept in `applied_requests` (`hdr:` prefix) and
+  the same id again gets it back with `X-Replayed: true` and changes nothing; a failed try is forgotten; same id with
+  another method/path/body is 409. New queued ops get this for free; routes with a body `requestId` keep using that.
 - Send to cart takes turns (`Kroger.send_turn`) and accepts an optional `requestId` that makes a
   retry return the first answer (`applied_requests`, same rules as /inventory).
 - Receipts (`docs/receipts.md`): `POST /api/v1/receipts {text | json, retailer?, purchasedAt?}`. A line becomes a

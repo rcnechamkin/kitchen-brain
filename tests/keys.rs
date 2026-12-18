@@ -15,7 +15,14 @@ const MASTER: &str = "household-master-key-0001";
 const SPEC: &str = "ha-read=read=ha-read-key-0123456789\nkern=write=kern-write-key-0123456789;cody-phone=person=cody-phone-key-0123456789";
 
 fn app(pool: PgPool, master: Option<&str>) -> Router {
-    let cfg = Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: master.map(str::to_string), kern_origin: None, kroger: None };
+    let cfg = Config {
+        default_list: "Fred Meyer".into(),
+        web_dir: "web/dist".into(),
+        api_key: master.map(str::to_string),
+        kern_origin: None,
+        kroger: None,
+        tz: kitchen_brain::DEFAULT_TZ.into(),
+    };
     router_with_keys(pool, cfg, KeyRing::parse(SPEC).unwrap())
 }
 
@@ -104,4 +111,61 @@ async fn scoped_keys_only_still_require_a_key_when_there_is_no_household_key(poo
     let app = app(pool, None);
     assert_eq!(send(&app, None, "", "GET", "/api/v1/lists", None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(send(&app, Some("kern-write-key-0123456789"), "", "GET", "/api/v1/lists", None).await.0, StatusCode::OK);
+}
+
+// ---- Kern's key (review KB-1): the contract's `/inventory` route with each scope ----
+
+const KERN_WRITE: &str = "kern-write-key-0123456789";
+const PHONE: &str = "cody-phone-key-0123456789";
+const READ: &str = "ha-read-key-0123456789";
+
+async fn last_who(pool: &PgPool) -> String {
+    sqlx::query_scalar::<_, String>("SELECT who FROM item_events ORDER BY at DESC, id DESC LIMIT 1").fetch_one(pool).await.unwrap_or_default()
+}
+
+#[sqlx::test]
+async fn kern_write_key_keeps_the_person_it_names(pool: PgPool) {
+    let app = app(pool.clone(), Some(MASTER));
+    let body = json!({ "requestId": "keys-kern-out-0001", "action": "out", "item": "oat milk" });
+    let (s, v) = send(&app, Some(KERN_WRITE), "Cody", "POST", "/api/v1/inventory", Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["outcome"], "applied");
+    assert_eq!(last_who(&pool).await, "Cody", "a write key stores the person Kern named in X-Who");
+}
+
+#[sqlx::test]
+async fn a_person_key_overrides_the_who_kern_sends(pool: PgPool) {
+    // The wrong key for Kern: every write is stored as the key's own name. This test pins the behaviour that
+    // docs/OWNER-STEPS.md warns about ("Kern's key must be scope write").
+    let app = app(pool.clone(), Some(MASTER));
+    let body = json!({ "requestId": "keys-person-out-0001", "action": "out", "item": "oat milk" });
+    let (s, _) = send(&app, Some(PHONE), "Cody", "POST", "/api/v1/inventory", Some(body)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(last_who(&pool).await, "cody-phone", "the key's name wins over X-Who");
+}
+
+#[sqlx::test]
+async fn a_read_key_may_look_and_ask_but_gets_the_contract_error_on_writes(pool: PgPool) {
+    let app = app(pool.clone(), Some(MASTER));
+    // A write to make something to look up.
+    let body = json!({ "requestId": "keys-seed-out-0001", "action": "out", "item": "oat milk" });
+    assert_eq!(send(&app, Some(KERN_WRITE), "Cody", "POST", "/api/v1/inventory", Some(body)).await.0, StatusCode::OK);
+
+    let (s, v) = send(&app, Some(READ), "", "GET", "/api/v1/inventory?item=oat%20milk", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["outcome"], "found");
+    for path in ["/api/v1/voice/list", "/api/v1/voice/check", "/api/v1/voice/running-low"] {
+        let (s, v) = send(&app, Some(READ), "", "POST", path, Some(json!({ "item": "oat milk" }))).await;
+        assert_eq!(s, StatusCode::OK, "{path}: {v}");
+    }
+
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM item_events").fetch_one(&pool).await.unwrap();
+    let body = json!({ "requestId": "keys-read-out-0001", "action": "out", "item": "paper towels" });
+    let (s, v) = send(&app, Some(READ), "Cody", "POST", "/api/v1/inventory", Some(body)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // The contract's Error shape: exactly {"detail": string}.
+    assert_eq!(v.as_object().map(|o| o.len()), Some(1), "{v}");
+    assert_eq!(v["detail"], "this key can only read");
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM item_events").fetch_one(&pool).await.unwrap();
+    assert_eq!(before, after, "the refused write changed nothing");
 }

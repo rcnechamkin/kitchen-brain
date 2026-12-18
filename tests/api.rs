@@ -23,7 +23,17 @@ async fn set_checked(app: &Router, entry: &str, on: bool) {
 }
 
 fn app(pool: PgPool) -> Router {
-    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: None, kroger: None })
+    router(
+        pool,
+        Config {
+            default_list: "Fred Meyer".into(),
+            web_dir: "web/dist".into(),
+            api_key: None,
+            kern_origin: None,
+            kroger: None,
+            tz: kitchen_brain::DEFAULT_TZ.into(),
+        },
+    )
 }
 
 async fn call(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -175,8 +185,17 @@ async fn bad_requests_are_rejected(pool: PgPool) {
 
 #[sqlx::test]
 async fn voice_add_honours_the_api_key(pool: PgPool) {
-    let app =
-        router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some("s3cret".into()), kern_origin: None, kroger: None });
+    let app = router(
+        pool,
+        Config {
+            default_list: "Fred Meyer".into(),
+            web_dir: "web/dist".into(),
+            api_key: Some("s3cret".into()),
+            kern_origin: None,
+            kroger: None,
+            tz: kitchen_brain::DEFAULT_TZ.into(),
+        },
+    );
     let (status, _) = call_without_key(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
@@ -936,7 +955,17 @@ async fn voice_moves_removes_from_one_list_and_clears_a_list(pool: PgPool) {
 const KEY: &str = "test-key-123";
 
 fn keyed_app(pool: PgPool) -> Router {
-    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: Some(KEY.into()), kern_origin: None, kroger: None })
+    router(
+        pool,
+        Config {
+            default_list: "Fred Meyer".into(),
+            web_dir: "web/dist".into(),
+            api_key: Some(KEY.into()),
+            kern_origin: None,
+            kroger: None,
+            tz: kitchen_brain::DEFAULT_TZ.into(),
+        },
+    )
 }
 
 /// As Kern would call it: with the API key and a name in X-Who.
@@ -1294,7 +1323,17 @@ async fn the_whole_api_needs_the_key_when_one_is_set(pool: PgPool) {
     assert_eq!(raw(&app, "/healthz", None).await.0, StatusCode::OK);
     assert_ne!(raw(&app, "/index.html", None).await.0, StatusCode::UNAUTHORIZED);
     // With no key configured, nothing is asked for (today's LAN setup keeps working).
-    let open = router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: None, kroger: None });
+    let open = router(
+        pool,
+        Config {
+            default_list: "Fred Meyer".into(),
+            web_dir: "web/dist".into(),
+            api_key: None,
+            kern_origin: None,
+            kroger: None,
+            tz: kitchen_brain::DEFAULT_TZ.into(),
+        },
+    );
     assert_eq!(raw(&open, "/api/v1/lists", None).await.0, StatusCode::OK);
 }
 
@@ -1305,6 +1344,7 @@ async fn every_response_carries_the_csp(pool: PgPool) {
         web_dir: "web/dist".into(),
         api_key: None,
         kern_origin: Some("https://kern.example.net/".into()),
+        tz: kitchen_brain::DEFAULT_TZ.into(),
         kroger: None,
     };
     let app = router(pool.clone(), cfg);
@@ -1323,6 +1363,7 @@ async fn every_response_carries_the_csp(pool: PgPool) {
         web_dir: "web/dist".into(),
         api_key: None,
         kern_origin: Some("https://x.net/a; img-src *".into()),
+        tz: kitchen_brain::DEFAULT_TZ.into(),
         kroger: None,
     };
     let app = router(pool, cfg);

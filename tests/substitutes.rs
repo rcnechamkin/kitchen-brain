@@ -88,6 +88,7 @@ fn config(api_base: Option<&str>) -> Config {
         web_dir: "web/dist".into(),
         api_key: None,
         kern_origin: None,
+        tz: kitchen_brain::DEFAULT_TZ.into(),
         kroger: api_base.map(|base| Settings {
             client_id: "id".into(),
             client_secret: "secret".into(),

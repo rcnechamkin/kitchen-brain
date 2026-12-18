@@ -84,7 +84,14 @@ fn enricher(base: &str, fdc_key: Option<&str>) -> Enricher {
 }
 
 fn config() -> Config {
-    Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: None, kern_origin: None, kroger: None }
+    Config {
+        default_list: "Fred Meyer".into(),
+        web_dir: "web/dist".into(),
+        api_key: None,
+        kern_origin: None,
+        kroger: None,
+        tz: kitchen_brain::DEFAULT_TZ.into(),
+    }
 }
 
 async fn call(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {

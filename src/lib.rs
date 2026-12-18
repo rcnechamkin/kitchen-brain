@@ -1,6 +1,7 @@
 pub mod diet;
 pub mod enrich;
 pub mod error;
+mod idem;
 pub mod keys;
 pub mod kroger;
 pub mod names;
@@ -48,7 +49,12 @@ pub struct Config {
     /// The Kroger app's keys (secrets/kroger.env). None keeps the Kroger integration off:
     /// its routes say 404 and the phone app shows nothing of it.
     pub kroger: Option<kroger::Settings>,
+    /// The household's IANA time zone (`KB_TZ`), used to read a receipt time that carries no offset.
+    pub tz: String,
 }
+
+/// Where the household is, unless `KB_TZ` says otherwise.
+pub const DEFAULT_TZ: &str = "America/Los_Angeles";
 
 #[derive(Clone)]
 pub(crate) struct App {
@@ -57,6 +63,8 @@ pub(crate) struct App {
     csp: HeaderValue,
     pub(crate) kroger: Option<Arc<kroger::Kroger>>,
     pub(crate) keys: Arc<keys::KeyRing>,
+    /// Takes turns for requests that carry an `X-Request-Id` (see `idem`).
+    pub(crate) idem_turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// The inline style in index.html (paints the background before style.css loads).
@@ -165,7 +173,7 @@ pub fn router_with_keys(db: PgPool, mut cfg: Config, keys: keys::KeyRing) -> Rou
     cfg.kern_origin = cfg.kern_origin.as_deref().and_then(valid_origin);
     let csp = HeaderValue::from_str(&content_security_policy(cfg.kern_origin.as_deref())).expect("csp is ascii");
     let kroger = cfg.kroger.clone().map(|s| Arc::new(kroger::Kroger::new(s)));
-    let app = App { db, cfg: Arc::new(cfg), csp, kroger, keys: Arc::new(keys) };
+    let app = App { db, cfg: Arc::new(cfg), csp, kroger, keys: Arc::new(keys), idem_turn: Arc::default() };
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/lists", get(lists).post(create_list))
@@ -219,6 +227,7 @@ pub fn router_with_keys(db: PgPool, mut cfg: Config, keys: keys::KeyRing) -> Rou
         .merge(receipts::routes())
         .merge(replenish::routes())
         .fallback_service(web)
+        .layer(middleware::from_fn_with_state(app.clone(), idem::replay))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }

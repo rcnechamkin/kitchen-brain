@@ -10,7 +10,13 @@ export function onAction(fn: () => void): void {
   redraw = fn;
 }
 
+/** A stable id for one queued change (8-100 characters the server accepts). Saved with the queue, so it survives the app closing. */
+function newRid(): string {
+  return "q-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+}
+
 export function commit(...ops: Op[]): void {
+  for (const op of ops) op.rid ??= newRid();
   state.queue.push(...ops);
   recategorize();
   save();

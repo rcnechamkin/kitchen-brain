@@ -140,7 +140,7 @@ export interface EntryPatch {
 }
 
 /** A change made on this phone that the server has not confirmed yet. */
-export type Op =
+type OpBody =
   | { op: "add"; tmp: string; listId: string; item: string; quantity?: number }
   | { op: "check"; id: string; checked: boolean; at?: string }
   | { op: "del"; id: string }
@@ -165,6 +165,9 @@ export type Op =
   | { op: "recipe"; tmp?: string; id?: string; body: RecipeDraft }
   | { op: "recipeDel"; id: string }
   | { op: "examples" };
+
+/** A queued change. `rid` is chosen when it is queued and sent as X-Request-Id on every try, so a replay after a lost answer is recognised by the server. */
+export type Op = OpBody & { rid?: string };
 
 /** How one recipe line stands against the Pantry. */
 export type Need = "have" | "low" | "missing" | "check" | "untracked";

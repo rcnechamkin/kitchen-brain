@@ -98,12 +98,21 @@ has. Read-only and optional: Kitchen Brain works the same with none of it.
   between calls (12 a minute, under both sources' limits). A 429 stops the run for an hour. No
   HTTP route ever waits on the internet: `GET /api/v1/products/{gtin}` reads the cache only.
   Offline, nothing happens and the facts are simply absent.
-- **Switches.** `ENRICHMENT=off` (or `0`, `false`, `no`) turns the whole loop off. FDC is off
+- **Switches.** **Off by default.** Nothing leaves the house unless `ENRICHMENT=on` is set (also
+  `1`, `true`, `yes`); unset or anything else is off. FDC is additionally off
   unless `FDC_API_KEY` is set (a free key from api.nal.usda.gov; sent in the `X-Api-Key`
   header, never in a URL, never logged). FDC is only asked for products OFF has no entry or no
   ingredients for.
-- **What is sent out.** A barcode (OFF: the 13-digit form; FDC: the GTIN-14) and a User-Agent
-  `KitchenBrain/<version> (self-hosted household pantry; barcode lookups only)`. Nothing else.
+- **What is sent out** (only with `ENRICHMENT=on`). One product barcode per request, nothing else:
+  - To `world.openfoodfacts.org` (HTTPS, no key): `GET /api/v2/product/<13-digit code>.json?fields=<fixed field list>`.
+  - Only with `FDC_API_KEY` set, and only for products OFF lacks, to `api.nal.usda.gov`:
+    `GET /fdc/v1/foods/search?query=<GTIN-14>&dataType=Branded&pageSize=5`, with the key in an
+    `X-Api-Key` header.
+  - Headers: `User-Agent: KitchenBrain/<version> (self-hosted household pantry; barcode lookups only)`
+    plus the HTTP client's standard `Accept` and `Host`. No cookies, no household name, no item names,
+    quantities or list contents. Redirects are not followed.
+  - Both sites can still see this server's IP address and which barcodes it asks about over time. A barcode
+    list is in effect a shopping list, which is why this is opt-in.
 - **`product_facts`.** One row per (product, source): `status` (`found`, `not_found`, `error`),
   `source_id` (OFF code, FDC id), `license`, `fetched_at`, `expires_at`, `attempts`, `facts`
   (JSON, only the fields the source returned). TTLs: OFF 90 days found / 14 days a miss; FDC 180

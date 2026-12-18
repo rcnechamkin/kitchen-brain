@@ -32,3 +32,22 @@ cody-phone=person=<random> # a phone: X-Who is forced to "cody-phone"
 ```
 
 Undo: unset the variable; behaviour returns to the single household key (or open while the key is off).
+
+**Kern's key must be scope `write`.** Kern names the person it acts for in `X-Who`. A `person` key would
+overwrite that with the key's own name (every Kern write would be stored as that person and "added by Kern"
+would never appear); a `read` key gets 403 on every write, which Kern reports as "can't reach the kitchen list".
+Use `kern=write=<random>` as above (or the household key). Tests: `tests/keys.rs`.
+
+## Product facts from the internet are OFF (opt in if you want them)
+
+Kitchen Brain no longer looks products up online unless you set `ENRICHMENT=on` in its environment (the
+compose `.env`). With it on, a background loop sends one product barcode at a time (GTIN only, no names, no
+quantities, no household info) to `world.openfoodfacts.org`, and to `api.nal.usda.gov` only if you also set
+`FDC_API_KEY`. Headers: `User-Agent: KitchenBrain/<version> (self-hosted household pantry; barcode lookups
+only)` plus the standard `Accept`/`Host`; the FDC key goes in `X-Api-Key`. Those sites can see the server's IP
+and the barcodes asked. Nothing else in Kitchen Brain changes with it off; the facts are just absent.
+Details: `docs/products.md`.
+
+## Receipt time zone
+
+Receipts with a local time use `KB_TZ` (default `America/Los_Angeles`). Set it if the house is elsewhere.

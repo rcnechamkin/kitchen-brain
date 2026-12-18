@@ -10,6 +10,8 @@ export interface Req {
   body: any;
   who: string;
   key: string | null;
+  /** X-Request-Id, when the phone sent one. */
+  rid?: string;
 }
 export type Fault = { when: (r: Req) => boolean; kind: "drop-before" | "drop-after" | "status" | "hang"; status?: number; times?: number };
 
@@ -67,6 +69,7 @@ export class FakeServer {
       body: init.body ? JSON.parse(String(init.body)) : undefined,
       who: decodeURIComponent(headers["X-Who"] ?? ""),
       key: headers["X-API-Key"] ?? null,
+      rid: headers["X-Request-Id"],
     };
     this.tried.push(req);
     if (this.offline) throw new TypeError("Failed to fetch");
@@ -88,7 +91,21 @@ export class FakeServer {
     return respond(r.status, r.body);
   }
 
+  /** Answers kept by request id, like the server's `applied_requests`: the same id gets the first answer again. */
+  private kept = new Map<string, { status: number; body: any }>();
+
   handle(req: Req): { status: number; body: any } {
+    if (req.rid && req.method !== "GET") {
+      const first = this.kept.get(req.rid);
+      if (first) return first;
+      const r = this.handle1(req);
+      if (r.status < 300) this.kept.set(req.rid, r);
+      return r;
+    }
+    return this.handle1(req);
+  }
+
+  private handle1(req: Req): { status: number; body: any } {
     if (this.requiredKey !== null && req.key !== this.requiredKey) return { status: 401, body: { detail: "bad api key" } };
     this.seen.push(req);
     const { method, path, body } = req;

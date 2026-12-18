@@ -159,6 +159,19 @@ class Unchanged(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(match(text)[0])
 
+    # The short templates ("out of {shop_item}", "low on {shop_item}") are anchored at the start of the sentence, so
+    # speech that merely contains those words, or has no item after them, is not for the kitchen. (Written 2026-12-18
+    # without hassil available to run them: run `python3 -m unittest test_sentences -v` where it is installed.
+    # Known limit, deliberately NOT asserted: {shop_item} is a wildcard, so a sentence that STARTS with the words,
+    # e.g. "out of curiosity" or "low on battery", does match and would add or flag an item of that name.)
+    NOT_KITCHEN = ["get out of the car", "we drove out of town", "the stove is low on the shelf", "running low on", "low on", "out of", "was it out of stock"]
+
+    def test_short_templates_need_to_start_the_sentence_and_name_an_item(self):
+        for text in self.NOT_KITCHEN:
+            with self.subTest(text=text):
+                intent = match(text)[0]
+                self.assertFalse(intent and intent.startswith("Kitchen"), f"{text!r} matched {intent}")
+
 
 if __name__ == "__main__":
     unittest.main()

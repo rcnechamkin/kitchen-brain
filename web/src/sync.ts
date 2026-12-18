@@ -1,6 +1,6 @@
 // Sends queued changes in order, then pulls the latest lists and pantry.
 // Offline or server down: the queue simply waits.
-import { api, HttpError } from "./api";
+import { api, HttpError, useRid } from "./api";
 import { notify } from "./notice";
 import { isTemp, save, state, today } from "./state";
 import type { Op } from "./types";
@@ -174,7 +174,11 @@ export async function sync(): Promise<void> {
   try {
     for (let op = state.queue[0]; op; op = state.queue[0]) {
       try {
-        await send(op);
+        // The call this change makes (the first await inside send) takes the id with it, on every try.
+        useRid(op.rid);
+        const sending = send(op);
+        useRid(undefined);
+        await sending;
       } catch (e) {
         // 4xx: the server won't take it (gone, or not allowed). Drop it and say so.
         // 401 is different: this phone needs the household key. Keep it for later.

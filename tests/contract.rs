@@ -22,7 +22,17 @@ const CONTRACT_HASH: &str = "91fee1745df189d5";
 const KEY: &str = "contract-key-123";
 
 fn app(pool: PgPool, key: Option<&str>) -> Router {
-    router(pool, Config { default_list: "Fred Meyer".into(), web_dir: "web/dist".into(), api_key: key.map(Into::into), kern_origin: None, kroger: None })
+    router(
+        pool,
+        Config {
+            default_list: "Fred Meyer".into(),
+            web_dir: "web/dist".into(),
+            api_key: key.map(Into::into),
+            kern_origin: None,
+            kroger: None,
+            tz: kitchen_brain::DEFAULT_TZ.into(),
+        },
+    )
 }
 
 async fn send(app: &Router, req: &Value) -> (StatusCode, Value) {

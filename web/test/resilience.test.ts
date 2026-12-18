@@ -7,7 +7,7 @@ import { FakeServer } from "./support/server.ts";
 import { saved } from "./support/browser.ts";
 import { state } from "../src/state.ts";
 import { sync } from "../src/sync.ts";
-import { addTo, editEntry, setKey, setStock, tapStaple, toggle } from "../src/actions.ts";
+import { addTo, commit, editEntry, setKey, setStock, tapStaple, toggle } from "../src/actions.ts";
 import { settle } from "../src/notice.ts";
 import { limits } from "../src/api.ts";
 
@@ -238,4 +238,31 @@ test("a connection that never answers is given up on, so the next sync can send 
   assert.equal(state.queue.length, 0);
   assert.deepEqual(server.open("fm"), ["Oat milk"]);
   limits.timeoutMs = 20_000;
+});
+
+test("every try of one queued change carries the same X-Request-Id, and a replay after a lost answer is answered, not refused", async () => {
+  // Creating a recipe is not idempotent: the second try would be refused ("already exists") and the phone would say
+  // "Not saved" for something that was saved. With the id the server gives the first answer again.
+  server.faults.push({ when: (r) => r.method === "POST" && r.path === "/recipes", kind: "drop-after" });
+  commit({ op: "recipe", tmp: "tmp-r1", body: { name: "Soup", lines: ["1 onion"], steps: [], serves: "", sourceUrl: "" } as never });
+  await wait();
+  assert.equal(state.queue.length, 1, "kept: the phone never heard back");
+  await idle();
+  assert.equal(state.queue.length, 0);
+  assert.equal(state.notice, null, "no 'Not saved' for a change that was saved");
+  const tries = server.tried.filter((r) => r.method === "POST" && r.path === "/recipes");
+  assert.equal(tries.length, 2);
+  assert.ok(tries[0]!.rid && tries[0]!.rid === tries[1]!.rid, `same id both times: ${tries.map((t) => t.rid)}`);
+  assert.equal(server.recipes.length, 1);
+});
+
+test("two different changes get different ids, and a plain read sends none", async () => {
+  server.offline = true;
+  commit({ op: "baseline" }, { op: "baseline" });
+  const [a, b] = state.queue;
+  assert.ok(a!.rid && b!.rid && a!.rid !== b!.rid);
+  state.queue.length = 0;
+  server.offline = false;
+  await idle();
+  assert.ok(server.seen.filter((r) => r.method === "GET").every((r) => r.rid === undefined));
 });
