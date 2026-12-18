@@ -1794,3 +1794,66 @@ async fn the_usual_store_becomes_a_set_of_one(pool: PgPool) {
     let costco: sqlx::types::Uuid = sqlx::query_scalar("SELECT id FROM lists WHERE name = 'Costco'").fetch_one(&pool).await.unwrap();
     assert_eq!(sets, vec![("Eggs".into(), vec![costco], Some(costco)), ("Milk".into(), vec![], None)]);
 }
+
+/// Sprint 2 (WS5): a bare "out of X" or "we need X" carries no list word, so it can be ordinary talk
+/// ("out of curiosity"). Home Assistant marks those `strict`: a known item is added as always, anything the
+/// catalog doesn't know is explained and nothing is written. The explicit "add X to the list" still creates.
+#[sqlx::test]
+async fn strict_voice_add_never_creates_an_item(pool: PgPool) {
+    let app = app(pool);
+    let before = call(&app, "GET", "/api/v1/items", None).await.1.as_array().unwrap().len();
+
+    for said in ["curiosity", "course", "time"] {
+        let (status, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": said, "strict": "yes" }))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(r["result"], "unknown");
+        let speech = r["speech"].as_str().unwrap();
+        assert!(speech.contains(&format!("say add {said} to the list")), "{speech}");
+    }
+    assert_eq!(call(&app, "GET", "/api/v1/items", None).await.1.as_array().unwrap().len(), before);
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+    assert!(kinds(&app, "Curiosity").await.is_empty());
+
+    // A known item still goes on the list, strict or not (as a bool or HA's "yes").
+    for strict in [json!("yes"), json!(true)] {
+        let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs", "strict": strict }))).await;
+        assert!(matches!(r["result"].as_str(), Some("added" | "already_on_list")), "{r}");
+    }
+    assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Eggs"]);
+
+    // The plain form (no strict, or HA's empty string) keeps making new items, as before.
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "kumquats", "strict": "" }))).await;
+    assert_eq!(r["known"], false);
+    assert!(open_names(&app, "Fred Meyer").await.contains(&"Kumquats".to_string()));
+}
+
+/// "Add eggs and milk to the list" is two items, not one called "Eggs And Milk". A name that is itself in
+/// the catalog stays whole.
+#[sqlx::test]
+async fn voice_add_splits_a_spoken_list(pool: PgPool) {
+    let app = app(pool);
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs and oat milk" }))).await;
+    assert_eq!(r["result"], "added");
+    assert_eq!(r["items"].as_array().unwrap().len(), 2);
+    assert_eq!(r["speech"], "Okay, added eggs and oat milk to the Fred Meyer list.");
+    let open = open_names(&app, "Fred Meyer").await;
+    assert!(open.contains(&"Eggs".to_string()) && open.contains(&"Oat Milk".to_string()), "{open:?}");
+    assert!(!open.iter().any(|n| n.to_lowercase().contains(" and ")));
+
+    // Again: both already there.
+    let (_, again) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs, oat milk" }))).await;
+    assert_eq!(again["speech"], "You've already got eggs and oat milk on the list.");
+
+    // One of the two is new (explicit add): it is made, and the reply says so.
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs and kumquats" }))).await;
+    assert!(r["speech"].as_str().unwrap().contains("new one"), "{r}");
+
+    // A bare sentence adds nothing unless every part is known.
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk and the garden", "strict": "yes" }))).await;
+    assert_eq!(r["result"], "unknown");
+    assert!(!open_names(&app, "Fred Meyer").await.iter().any(|n| n.to_lowercase().contains("garden")));
+
+    // A catalog name with "and" in it is one thing (and half and half is in the catalog).
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "half and half" }))).await;
+    assert_eq!(r["item"]["name"], "Half and half");
+}

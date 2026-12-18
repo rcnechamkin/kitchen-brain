@@ -15,12 +15,16 @@ intents:
       - sentences:
           - "(add|put) {shop_item} (to|on) [the|my] {shop_list} list for {purpose}"
           - "(add|put) {shop_item} (to|on) [the|my] list for {purpose}"
+      # No list word, so it may be ordinary talk ("out of curiosity", "we need to leave"). strict: Kitchen
+      # Brain then adds only an item it already knows, and otherwise says so and writes nothing.
       - sentences:
           - "(I'm|I am|we're|we are) [all] out of {shop_item}"
           - "(I|we) ran out of {shop_item}"
           - "(I've|we've|I have|we have) run out of {shop_item}"
           - "(I|we) need [more] {shop_item}"
           - "out of {shop_item}"
+        slots:
+          strict: "yes"
   KitchenHaveItem:
     data:
       - sentences:
@@ -82,6 +86,7 @@ intents:
           - "(have|got) (we|I) got [any] {shop_item} [left] [(at home|in the house|in the pantry|in the fridge)]"
           - "got any {shop_item} [left]"
           - "any {shop_item} left"
+          - "(is|are) [the] {shop_item} on [the|my] list"
           # Questions, not reports: they read the stock and change nothing.
           - "(are|am) (we|I) (low|running low|almost out|nearly out) (on|of) {shop_item}"
   KitchenRunningLow:

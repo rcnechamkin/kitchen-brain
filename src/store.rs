@@ -1420,6 +1420,11 @@ pub async fn bought_by_name(db: &PgPool, raw: &str) -> AppResult<Option<String>>
     Ok(Some(name))
 }
 
+/// Does voice know an item by this heard name? Read-only.
+pub async fn heard_known(db: &PgPool, raw: &str) -> AppResult<bool> {
+    Ok(item_by_name(db, raw).await?.is_some())
+}
+
 async fn item_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(Uuid, String)>> {
     let mut conn = db.acquire().await?;
     Ok(find_heard(&mut conn, raw).await?.map(|(id, name, _)| (id, name)))

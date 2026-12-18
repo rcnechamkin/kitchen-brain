@@ -25,6 +25,46 @@ pub fn added(item: &str, list: &str, already: bool, known: bool) -> String {
     }
 }
 
+/// A short "out of X" / "we need X" whose X is not in the catalog: nothing was added.
+pub fn not_known_add(asked: &str) -> String {
+    format!("I don't know {asked} yet, so I didn't add it. To add something new, say add {asked} to the list.")
+}
+
+/// One name from "add eggs and milk to the list".
+pub struct AddedOne<'a> {
+    pub item: &'a str,
+    pub list: &'a str,
+    pub already: bool,
+    pub known: bool,
+}
+
+/// "Okay, added eggs and milk to the Fred Meyer list." Grouped by list; names already there and new
+/// names are said once each, in as few words as it takes.
+pub fn added_many(all: &[AddedOne]) -> String {
+    let mut lists: Vec<&str> = vec![];
+    for a in all.iter().filter(|a| !a.already) {
+        if !lists.contains(&a.list) {
+            lists.push(a.list);
+        }
+    }
+    let out: Vec<String> = lists
+        .iter()
+        .map(|l| {
+            let names: Vec<String> = all.iter().filter(|a| !a.already && a.list == *l).map(|a| a.item.to_lowercase()).collect();
+            format!("{} to the {l} list", join(&names))
+        })
+        .collect();
+    let said = if out.is_empty() { String::new() } else { format!("Okay, added {}.", join(&out)) };
+    let already: Vec<String> = all.iter().filter(|a| a.already).map(|a| a.item.to_lowercase()).collect();
+    let on_it = if already.is_empty() { String::new() } else { format!(" You've already got {} on the list.", join(&already)) };
+    let new: Vec<String> = all.iter().filter(|a| !a.already && !a.known).map(|a| a.item.to_lowercase()).collect();
+    let fresh = match new.len() {
+        0 => String::new(),
+        1 => " That's a new one, so give it an aisle in the app.".to_string(),
+        _ => " Those are new, so give them an aisle in the app.".to_string(),
+    };
+    format!("{said}{on_it}{fresh}").trim().to_string()
+}
 pub fn have(item: Option<&str>, asked: &str) -> String {
     match item {
         Some(name) => format!("Okay, we have {}.", name.to_lowercase()),
@@ -301,6 +341,7 @@ intents:
           - "mark {{shop_item}} as (bought|purchased)"
           - "got any {{shop_item}} [left]"
           - "any {{shop_item}} left"
+          - "(is|are) [the] {{shop_item}} on [the|my] list"
           - "(are|am) (we|I) (low|running low|almost out|nearly out) (on|of) {{shop_item}}"
           - "read [me] [the|my] {{shop_list}} list"
           - "read [me] [the|my] list"
@@ -375,6 +416,7 @@ mod tests {
             "mark {shop_item} as (bought|purchased)",
             "got any {shop_item} [left]",
             "any {shop_item} left",
+            "(is|are) [the] {shop_item} on [the|my] list",
             "(are|am) (we|I) (low|running low|almost out|nearly out) (on|of) {shop_item}",
             "read [me] [the|my] {shop_list} list",
             "read [me] [the|my] list",
