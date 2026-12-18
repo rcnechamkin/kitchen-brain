@@ -15,4 +15,5 @@ intents:
     data:
       - sentences:
           - "forget it"
+          - "never mind [never mind]"
           - "never mind that"

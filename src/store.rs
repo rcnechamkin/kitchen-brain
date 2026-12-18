@@ -1427,6 +1427,11 @@ pub async fn bought_by_name(db: &PgPool, raw: &str) -> AppResult<Option<String>>
     Ok(Some(name))
 }
 
+/// Does voice know an item by this heard name? Read-only.
+pub async fn heard_known(db: &PgPool, raw: &str) -> AppResult<bool> {
+    Ok(item_by_name(db, raw).await?.is_some())
+}
+
 async fn item_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(Uuid, String)>> {
     let mut conn = db.acquire().await?;
     Ok(find_heard(&mut conn, raw).await?.map(|(id, name, _)| (id, name)))
@@ -2257,16 +2262,24 @@ pub async fn clear_tonight(db: &PgPool, day: chrono::NaiveDate) -> AppResult<()>
 
 /// "Undo that": the newest line put on any list in the last 10 minutes and not yet
 /// ticked comes back off, through the same undo as removing it by hand (the OUT
-/// row goes and the item's state goes back). Returns its name and list.
-pub async fn undo_last_add(db: &PgPool, who: &str) -> AppResult<Option<(String, String)>> {
-    let last: Option<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT e.id, i.name, l.name FROM list_entries e JOIN items i ON i.id = e.item_id JOIN lists l ON l.id = e.list_id
-         WHERE NOT e.checked AND e.added_at > now() - interval '10 minutes'
-         ORDER BY e.added_at DESC, e.id DESC LIMIT 1",
+/// row goes and the item's state goes back). So do the lines put on in the same
+/// breath (within a second: "add eggs and milk" is one thing said, so one undo; spoken requests are never that close).
+/// Returns each name and list, newest first.
+pub async fn undo_last_add(db: &PgPool, who: &str) -> AppResult<Vec<(String, String)>> {
+    let last: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "WITH newest AS (
+           SELECT added_at FROM list_entries WHERE NOT checked AND added_at > now() - interval '10 minutes'
+           ORDER BY added_at DESC, id DESC LIMIT 1)
+         SELECT e.id, i.name, l.name FROM list_entries e JOIN items i ON i.id = e.item_id JOIN lists l ON l.id = e.list_id, newest
+         WHERE NOT e.checked AND e.added_at > now() - interval '10 minutes' AND e.added_at >= newest.added_at - interval '1 second'
+         ORDER BY e.added_at DESC, e.id DESC",
     )
-    .fetch_optional(db)
+    .fetch_all(db)
     .await?;
-    let Some((entry, name, list)) = last else { return Ok(None) };
-    delete_entry(db, entry, who).await?;
-    Ok(Some((name, list)))
+    let mut done = vec![];
+    for (entry, name, list) in last {
+        delete_entry(db, entry, who).await?;
+        done.push((name, list));
+    }
+    Ok(done)
 }

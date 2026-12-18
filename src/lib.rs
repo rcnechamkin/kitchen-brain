@@ -104,6 +104,19 @@ struct AddBody {
     item: String,
     list: Option<String>,
     quantity: Option<i32>,
+    /// Set by Home Assistant for sentences that carry no list word ("out of X", "we need X"): such a
+    /// sentence may be ordinary talk ("out of curiosity"), so it never creates a new item.
+    #[serde(default)]
+    strict: Option<Value>,
+}
+
+/// "yes", "true" or true: how HA's template and a JSON client both say it.
+fn is_strict(v: &Option<Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => matches!(s.trim().to_lowercase().as_str(), "yes" | "true" | "1"),
+        _ => false,
+    }
 }
 
 #[derive(Deserialize)]
@@ -363,13 +376,44 @@ async fn default_list(app: &App) -> AppResult<store::ListSummary> {
 /// The reply includes `speech`, the sentence to say back.
 async fn voice_add(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
+    let asked = clean(&body.item)?;
+    // A bare "out of X" naming nothing the catalog knows is probably not about groceries: say so, write nothing.
+    let whole_known = store::heard_known(&app.db, asked).await?;
+    let parts = names::split_spoken(asked);
+    if parts.len() > 1 && !whole_known {
+        return voice_add_many(&app, &headers, &body, parts).await;
+    }
+    if is_strict(&body.strict) && !whole_known {
+        return Ok(Json(json!({ "result": "unknown", "known": false, "speech": voice::not_known_add(asked) })));
+    }
     let named = named_list(&app, body.list.as_deref()).await?;
     let fallback = default_list(&app).await?;
-    let added = store::add(&app.db, named.as_ref(), &fallback, clean(&body.item)?, body.quantity, Source::Voice, &who(&headers)).await?;
+    let added = store::add(&app.db, named.as_ref(), &fallback, asked, body.quantity, Source::Voice, &who(&headers)).await?;
     let speech = voice::added(&added.item.name, &added.list, added.result == "already_on_list", added.known);
     let mut reply = serde_json::to_value(&added).unwrap_or_else(|_| json!({}));
     reply["speech"] = json!(speech);
     Ok(Json(reply))
+}
+
+/// "Add eggs and milk to the list": each name is its own item. Only when the whole phrase is not itself a
+/// known item ("mac and cheese"). A bare sentence (strict) adds only items the catalog already knows.
+async fn voice_add_many(app: &App, headers: &HeaderMap, body: &AddBody, parts: Vec<String>) -> AppResult<Json<Value>> {
+    if is_strict(&body.strict) {
+        for p in &parts {
+            if !store::heard_known(&app.db, p).await? {
+                return Ok(Json(json!({ "result": "unknown", "known": false, "speech": voice::not_known_add(p) })));
+            }
+        }
+    }
+    let named = named_list(app, body.list.as_deref()).await?;
+    let fallback = default_list(app).await?;
+    let mut done: Vec<store::Added> = vec![];
+    for p in &parts {
+        done.push(store::add(&app.db, named.as_ref(), &fallback, p, body.quantity, Source::Voice, &who(headers)).await?);
+    }
+    let said: Vec<voice::AddedOne> =
+        done.iter().map(|a| voice::AddedOne { item: &a.item.name, list: &a.list, already: a.result == "already_on_list", known: a.known }).collect();
+    Ok(Json(json!({ "result": "added", "items": done, "speech": voice::added_many(&said) })))
 }
 
 /// Voice: "we have X".
@@ -920,9 +964,10 @@ async fn tonight_clear(State(app): State<App>, Query(q): Query<DayQuery>) -> App
 /// last 10 minutes comes back off. No model, no name needed.
 async fn undo_last_add(State(app): State<App>, headers: HeaderMap) -> AppResult<Json<Value>> {
     let undone = store::undo_last_add(&app.db, &who(&headers)).await?;
-    let speech = voice::undone(undone.as_ref().map(|(n, l)| (n.as_str(), l.as_str())));
-    let undone = undone.map(|(name, list)| json!({ "name": name, "list": list }));
-    Ok(Json(json!({ "undone": undone, "speech": speech })))
+    let speech = voice::undone_many(&undone);
+    // "undone" stays the newest one (what callers already read); "all" has every line taken back.
+    let all: Vec<Value> = undone.iter().map(|(name, list)| json!({ "name": name, "list": list })).collect();
+    Ok(Json(json!({ "undone": all.first(), "all": all, "speech": speech })))
 }
 
 #[derive(Deserialize)]

@@ -16,7 +16,7 @@ rest_command:
     # secrets.yaml BEFORE installing this version, or the package won't load.
     headers:
       X-API-Key: !secret kitchen_brain_api_key
-    payload: '{"item": {{ item | default("") | tojson }}, "list": {{ list | default("") | tojson }}}'
+    payload: '{"item": {{ item | default("") | tojson }}, "list": {{ list | default("") | tojson }}, "strict": {{ strict | default("") | tojson }}}'
 
 intent_script:
   KitchenAddItem:
@@ -28,6 +28,7 @@ intent_script:
           op: "add"
           item: "{{ shop_item | default('') }}"
           list: "{{ shop_list | default('') }}"
+          strict: "{{ strict | default('') }}"
         response_variable: kb
         continue_on_error: true
       - stop: ""

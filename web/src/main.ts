@@ -1,5 +1,5 @@
 // Kitchen: offline-first shopping list and pantry.
-import { keyFromAddress, markSeen, onAction, whenShown } from "./actions";
+import { keyFromAddress, markSeen, onAction, undoAdd, whenShown } from "./actions";
 import { checkStatus, loadOrigin, onKernChange, pairFromAddress } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
@@ -37,9 +37,13 @@ onSyncChange(() => {
 });
 wireAddBox();
 // A new thing's aisle was a guess: say where it went, and let it be changed in a tap.
-onGuessed((itemId, name, aisle) =>
-  notify(`${name} went in ${aisle}`, () => openAislePicker({ itemId, name, aisle, aislePos: 0 }), undefined, "Change"),
-);
+onGuessed((itemId, name, aisle) => {
+  // The row may already have been taken back (Undo) before the server answered.
+  const here = state.list && (state.entries[state.list] ?? []).some((e) => !e.checked && e.name.toLowerCase() === name.toLowerCase());
+  if (!here) return;
+  const listId = state.list!;
+  notify(`${name} went in ${aisle}`, () => undoAdd(listId, name), undefined, "Undo", { label: "Change", act: () => openAislePicker({ itemId, name, aisle, aislePos: 0 }) });
+});
 
 // Keep the screen on while the list is open in the store.
 let lock: WakeLockSentinel | null = null;

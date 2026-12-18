@@ -147,6 +147,26 @@ pub fn closest(heard: &str, names: &[String]) -> Option<usize> {
     }
 }
 
+/// "eggs and milk", "eggs, milk and flour" -> ["eggs", "milk", "flour"]. One name when there is no
+/// separator, no empty part, or more than eight parts (that is a sentence, not a shopping list).
+/// Only a way to try: the caller keeps the whole phrase when it is itself a known item ("mac and cheese").
+pub fn split_spoken(text: &str) -> Vec<String> {
+    let words: Vec<String> = text.replace(',', " , ").split_whitespace().map(String::from).collect();
+    let mut parts: Vec<Vec<&str>> = vec![vec![]];
+    for w in &words {
+        if w == "," || w.eq_ignore_ascii_case("and") {
+            parts.push(vec![]);
+        } else {
+            if let Some(p) = parts.last_mut() {
+                p.push(w.as_str());
+            }
+        }
+    }
+    if parts.len() < 2 || parts.len() > 8 || parts.iter().any(|p| p.is_empty()) {
+        return vec![key(text)];
+    }
+    parts.iter().map(|p| p.join(" ").to_lowercase()).collect()
+}
 #[cfg(test)]
 mod tests {
     #[test]
@@ -194,5 +214,21 @@ mod tests {
         assert_eq!(spoken_plural("berry").as_deref(), Some("berries"));
         assert_eq!(spoken_plural("eggs"), None);
         assert_eq!(spoken_plural("olive oil"), None);
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::split_spoken;
+
+    #[test]
+    fn splits_lists_but_keeps_single_names_whole() {
+        assert_eq!(split_spoken("eggs and milk"), ["eggs", "milk"]);
+        assert_eq!(split_spoken("eggs, milk and flour"), ["eggs", "milk", "flour"]);
+        assert_eq!(split_spoken("  Eggs  AND Milk "), ["eggs", "milk"]);
+        assert_eq!(split_spoken("oat milk"), ["oat milk"]);
+        assert_eq!(split_spoken("eggs and"), ["eggs and"]);
+        assert_eq!(split_spoken("and eggs"), ["and eggs"]);
+        assert_eq!(split_spoken("a, b, c, d, e, f, g, h, i"), ["a, b, c, d, e, f, g, h, i"]);
     }
 }

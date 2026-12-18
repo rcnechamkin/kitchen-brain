@@ -1,0 +1,72 @@
+# Sanitised voice request shapes, for measuring how many Home Assistant answers locally (ha/measure_local_share.py).
+# weight<TAB>phrase<TAB>source. {item} is replaced by a synthetic catalog name. No household names, no transcripts.
+# source "real": a shape seen in the 30-day heard log (counts are the log's: 12 real requests, weights = times heard,
+# items replaced by {item}). source "probe": plausible phrasing written by hand, NOT measured frequency (ASSUMED).
+3	what time is it	real
+1	turn off the library lamp	real
+1	what's the temperature outside	real
+1	add {item} to the shopping list	real
+1	add it to the shopping list	real
+2	temperature outside	real
+1	turn off the corner lamp	real
+1	{item}	real
+1	never mind never mind	real
+1	add {item} to the list	probe
+1	put {item} on the list	probe
+1	add {item} and {item2} to the list	probe
+1	add {item} and {item2} to the costco list	probe
+1	we're out of {item}	probe
+1	we are out of {item} and {item2}	probe
+1	i'm out of {item}	probe
+1	out of {item}	probe
+1	we need {item}	probe
+1	we need more {item}	probe
+1	i need {item} and {item2}	probe
+1	we ran out of {item}	probe
+1	we're low on {item}	probe
+1	low on {item}	probe
+1	we're running low on {item}	probe
+1	running low on {item}	probe
+1	we're almost out of {item}	probe
+1	do we have {item}	probe
+1	do we have any {item} left	probe
+1	got any {item}	probe
+1	are we out of {item}	probe
+1	are we low on {item}	probe
+1	is there any {item}	probe
+1	is {item} on the list	probe
+1	is the {item} on the list	probe
+1	what's on the list	probe
+1	what's on the costco list	probe
+1	read me the list	probe
+1	what do we need	probe
+1	what do we need from costco	probe
+1	what are we running low on	probe
+1	what are we out of	probe
+1	take {item} off the list	probe
+1	take {item} off the costco list	probe
+1	remove {item} from the shopping list	probe
+1	move {item} to the costco list	probe
+1	clear the costco list	probe
+1	undo that	probe
+1	undo	probe
+1	take that back	probe
+1	i bought {item}	probe
+1	we picked up {item}	probe
+1	we have {item}	probe
+1	mark {item} as bought	probe
+1	what can we make for dinner	probe
+1	what's for dinner	probe
+1	send the fred meyer list to my cart	probe
+1	what day is it	probe
+1	set a timer for ten minutes	probe
+1	how's the weather	probe
+1	is it raining	probe
+1	do i need an umbrella	probe
+1	never mind	probe
+1	forget it	probe
+1	yes	probe_must_stay_with_kern
+1	no	probe_must_stay_with_kern
+1	cancel that	probe_must_stay_with_kern
+1	tell me a joke	probe_must_stay_with_kern
+1	what's the weather tomorrow	probe_must_stay_with_kern

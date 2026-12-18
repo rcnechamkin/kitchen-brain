@@ -439,7 +439,13 @@ function draw(): void {
   status.className = state.online && !state.locked ? "late" : ""; // "Saving" only shows if it takes a while
   placeNotice();
   notice.hidden = !state.notice;
-  if (state.notice) notice.replaceChildren(state.notice.text, ...(state.notice.undo ? [button("link", state.notice.undo, state.notice.label ?? "Undo")] : []));
+  if (state.notice) {
+    const acts = [
+      ...(state.notice.undo ? [button("link", state.notice.undo, state.notice.label ?? "Undo")] : []),
+      ...(state.notice.more ? [button("link", state.notice.more.act, state.notice.more.label)] : []),
+    ];
+    notice.replaceChildren(state.notice.text, ...(acts.length > 1 ? [el("span", { className: "acts" }, ...acts)] : acts));
+  }
   badge();
 }
 
