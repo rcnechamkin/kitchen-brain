@@ -364,7 +364,7 @@ async fn confirming_logs_the_purchase_once_and_remembers_the_answer(pool: PgPool
     let newest = oat_lines[0]["id"].as_str().unwrap().to_string(); // newest receipt first
     let oat = item(&pool, "oat milk").await;
 
-    let (status, done) = call(&app, "POST", &format!("/api/v1/receipts/lines/{newest}/confirm"), Some(json!({ "itemId": oat }))).await;
+    let (status, done) = call(&app, "POST", &format!("/api/v1/receipts/lines/{newest}/confirm"), Some(json!({ "itemId": oat, "remember": true }))).await;
     assert_eq!(status, StatusCode::OK, "{done}");
     assert_eq!((done["changed"].as_bool(), done["status"].as_str(), done["alsoSettled"].as_i64()), (Some(true), Some("bought"), Some(1)));
     // Both receipts' lines became purchases at their own days; stock is STOCKED.
@@ -484,7 +484,7 @@ async fn disagreeing_or_shared_evidence_is_a_question_not_a_guess(pool: PgPool) 
 #[sqlx::test]
 async fn costco_item_numbers_wait_for_a_person_and_are_remembered(pool: PgPool) {
     let app = app(pool.clone());
-    let day = (Utc::now() - Duration::days(2)).format("%m/%d/%Y").to_string();
+    let day = (Utc::now() - Duration::days(5)).format("%m/%d/%Y").to_string();
     let text = COSTCO.replace("12/10/2026", &day);
     let r = post(&app, json!({ "text": text })).await;
     assert_eq!(line(&r, "EGGS")["status"], "bought");
@@ -497,7 +497,9 @@ async fn costco_item_numbers_wait_for_a_person_and_are_remembered(pool: PgPool) 
     assert_eq!((gtin, why.as_deref()), (None, Some("unconfirmed")));
     // A person says it is toilet paper, once; next month's receipt knows by the item number alone.
     let tp = item(&pool, "toilet paper").await;
-    let (_, done) = call(&app, "POST", &format!("/api/v1/receipts/lines/{}/confirm", tissue["id"].as_str().unwrap()), Some(json!({ "itemId": tp }))).await;
+    let (_, done) =
+        call(&app, "POST", &format!("/api/v1/receipts/lines/{}/confirm", tissue["id"].as_str().unwrap()), Some(json!({ "itemId": tp, "remember": true })))
+            .await;
     assert_eq!(done["status"], "bought");
     let next = post(&app, json!({ "retailer": "costco", "purchasedAt": (Utc::now() - Duration::days(1)).to_rfc3339(), "text": "E 1850733 KIRKLAND BATH TISSUE 30 ROLL 21.99 A\nTC# 4" })).await;
     let l = line(&next, "KIRKLAND BATH TISSUE");
@@ -697,4 +699,135 @@ async fn a_receipt_time_without_an_offset_is_read_in_the_configured_zone(pool: P
     let la_local: String = sqlx::query_scalar("SELECT to_char($1 AT TIME ZONE 'America/Los_Angeles', 'HH24:MI')").bind(at).fetch_one(&pool).await.unwrap();
     assert_eq!(tokyo_local, "17:42");
     assert_ne!(la_local, "17:42", "the zone came from the configuration, not a built-in");
+}
+
+async fn events(pool: &PgPool, key: &str) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT e.kind, e.source FROM item_events e JOIN items i ON i.id = e.item_id WHERE i.name_key = $1 ORDER BY e.at, e.id")
+        .bind(key)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// A receipt trip as text (with the register's TC#) and the same trip as Kroger purchase-history JSON (its own id).
+fn trip_text(days_ago: i64) -> Value {
+    let day = (Utc::now() - Duration::days(days_ago)).format("%m/%d/%Y").to_string();
+    json!({ "text": format!("FRED MEYER\n{day} 05:42 PM\nTC# 4821 0093 1177 2650\nEGGS 12 CT 3.29 F\nBUTTER 4.29 F\nTOTAL 7.58\n") })
+}
+
+fn trip_json(days_ago: i64, id: &str) -> Value {
+    let iso = (Utc::now() - Duration::days(days_ago)).format("%Y-%m-%d").to_string();
+    json!({ "json": { "data": [{ "receiptId": id, "transactionTime": format!("{iso}T17:45:00-08:00"),
+        "items": [{ "upc": "0000000004011", "description": "Eggs", "quantity": 1, "extendedPrice": 3.29 }, { "upc": "0000000004012", "description": "Butter", "quantity": 1, "extendedPrice": 4.29 }] }] } })
+}
+
+/// rev2 M1: a purchase is never in the future. A receipt dated hours ahead (a date-only receipt is read as noon) used
+/// to become the item's newest event, so a run-out said afterwards and undone at once left a false OUT behind.
+#[sqlx::test]
+async fn a_receipt_dated_in_the_future_does_not_break_the_ten_minute_undo(pool: PgPool) {
+    let app = app(pool.clone());
+    let at = (Utc::now() + Duration::hours(3)).to_rfc3339();
+    let (s, r) =
+        call(&app, "POST", "/api/v1/receipts", Some(json!({ "retailer": "fred_meyer", "purchasedAt": at, "text": "MILK 3.49 F\nEGGS 3.29 F\n" }))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["counts"]["bought"], 2, "{r}");
+    let bought = bought(&pool, "milk").await;
+    assert!(bought.iter().all(|(_, t)| *t <= Utc::now()), "the BOUGHT is clamped to now: {bought:?}");
+    let (s, added) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await;
+    assert_eq!(s, StatusCode::OK, "{added}");
+    let entry: String =
+        sqlx::query_scalar("SELECT e.id::text FROM list_entries e JOIN items i ON i.id = e.item_id WHERE i.name_key = 'milk'").fetch_one(&pool).await.unwrap();
+    let (s, _) = call(&app, "DELETE", &format!("/api/v1/entries/{entry}"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let ev = events(&pool, "milk").await;
+    assert!(!ev.iter().any(|(k, _)| k == "OUT"), "an undo within 10 minutes must leave no OUT row: {ev:?}");
+    // The receipt keeps its own stated time.
+    let kept: DateTime<Utc> = sqlx::query_scalar("SELECT purchased_at FROM receipts LIMIT 1").fetch_one(&pool).await.unwrap();
+    assert!(kept > Utc::now() + Duration::hours(2), "receipts.purchased_at is what the receipt said");
+}
+
+/// rev2 M2: the same trip read twice (text and Kroger JSON, different ids) is one purchase.
+#[sqlx::test]
+async fn the_same_trip_as_text_and_as_kroger_json_is_one_purchase(pool: PgPool) {
+    let app = app(pool.clone());
+    let (s, a) = call(&app, "POST", "/api/v1/receipts", Some(trip_text(2))).await;
+    assert_eq!(s, StatusCode::OK, "{a}");
+    let (s, b) = call(&app, "POST", "/api/v1/receipts", Some(trip_json(2, "FM-0123-20261215-0001"))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    for key in ["eggs", "butter"] {
+        let ev = events(&pool, key).await;
+        assert_eq!(ev.iter().filter(|(k, _)| k == "BOUGHT").count(), 1, "one trip must be one purchase of {key}: {ev:?}");
+    }
+}
+
+/// rev2 M2, the other side: a genuinely separate trip (days later, outside the window) still counts.
+#[sqlx::test]
+async fn a_separate_trip_outside_the_window_is_still_a_purchase(pool: PgPool) {
+    let app = app(pool.clone());
+    let (s, a) = call(&app, "POST", "/api/v1/receipts", Some(trip_text(6))).await;
+    assert_eq!(s, StatusCode::OK, "{a}");
+    let (s, b) = call(&app, "POST", "/api/v1/receipts", Some(trip_json(2, "FM-0123-20261215-0002"))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let ev = events(&pool, "eggs").await;
+    assert_eq!(ev.iter().filter(|(k, _)| k == "BOUGHT").count(), 2, "two trips four days apart are two purchases: {ev:?}");
+}
+
+/// rev2 M4: a confirm that does not say `remember` saves nothing, so one mistap cannot decide later receipts.
+#[sqlx::test]
+async fn confirming_with_no_remember_flag_saves_no_alias_and_settles_only_that_line(pool: PgPool) {
+    let app = app(pool.clone());
+    post(&app, json!({ "text": fred(6) })).await;
+    post(&app, json!({ "text": fred(3).replace("TC# 4821 0093 1177 2650", "TC# 5555 6666") })).await;
+    let (_, q) = call(&app, "GET", "/api/v1/receipts/review", None).await;
+    let id = q["lines"].as_array().unwrap().iter().find(|l| l["name"] == "OATLY OAT MILK").unwrap()["id"].as_str().unwrap().to_string();
+    let oat = item(&pool, "oat milk").await;
+    let (s, done) = call(&app, "POST", &format!("/api/v1/receipts/lines/{id}/confirm"), Some(json!({ "itemId": oat }))).await;
+    assert_eq!(s, StatusCode::OK, "{done}");
+    assert_eq!((done["status"].as_str(), done["alsoSettled"].as_i64()), (Some("bought"), Some(0)));
+    assert_eq!(count(&pool, "receipt_aliases").await, 0);
+    assert_eq!(bought(&pool, "oat milk").await.len(), 1);
+    let (_, q) = call(&app, "GET", "/api/v1/receipts/review", None).await;
+    assert!(q["lines"].as_array().unwrap().iter().any(|l| l["name"] == "OATLY OAT MILK"), "the other receipt's line still waits");
+}
+
+/// rev2 M4: saved answers can be listed and forgotten; after that the same line is asked about again.
+#[sqlx::test]
+async fn a_saved_answer_can_be_listed_and_forgotten(pool: PgPool) {
+    let app = app(pool.clone());
+    post(&app, json!({ "text": fred(6) })).await;
+    let (_, q) = call(&app, "GET", "/api/v1/receipts/review", None).await;
+    let id = q["lines"].as_array().unwrap().iter().find(|l| l["name"] == "OATLY OAT MILK").unwrap()["id"].as_str().unwrap().to_string();
+    let oat = item(&pool, "oat milk").await;
+    call(&app, "POST", &format!("/api/v1/receipts/lines/{id}/confirm"), Some(json!({ "itemId": oat, "remember": true }))).await;
+    let (s, list) = call(&app, "GET", "/api/v1/receipts/aliases", None).await;
+    assert_eq!(s, StatusCode::OK, "{list}");
+    let all = list["aliases"].as_array().unwrap();
+    assert!(!all.is_empty() && all.iter().all(|a| a["itemName"] == "Oat Milk" && a["itemId"] == json!(oat)), "{list}");
+    let name = all.iter().find(|a| a["kind"] == "name").expect("the printed name is saved");
+    let url = |kind: &str, key: &str| format!("/api/v1/receipts/aliases?kind={kind}&key={}", key.replace(' ', "%20").replace(':', "%3A"));
+    for a in all {
+        let (s, r) = call(&app, "DELETE", &url(a["kind"].as_str().unwrap(), a["key"].as_str().unwrap()), None).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+    }
+    assert_eq!(count(&pool, "receipt_aliases").await, 0);
+    let (s, _) = call(&app, "DELETE", &url("name", name["key"].as_str().unwrap()), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "forgetting twice is a 404");
+    // The next receipt with that line is asked about again.
+    let again = post(&app, json!({ "text": fred(1).replace("TC# 4821 0093 1177 2650", "TC# 7777 8888") })).await;
+    assert_eq!(line(&again, "OATLY OAT MILK")["status"], "pending", "{again}");
+}
+
+/// rev2 L2: one purchasedAt cannot date several receipts of a Kroger export.
+#[sqlx::test]
+async fn one_purchased_at_with_several_receipts_is_refused(pool: PgPool) {
+    let app = app(pool.clone());
+    let iso = (Utc::now() - Duration::days(2)).format("%Y-%m-%d").to_string();
+    let one = |id: &str| json!({ "receiptId": id, "transactionTime": format!("{iso}T17:45:00-08:00"), "items": [{ "upc": "0000000004011", "description": "Eggs", "quantity": 1, "extendedPrice": 3.29 }] });
+    let body = json!({ "purchasedAt": iso, "json": { "data": [one("FM-A-0001"), one("FM-B-0002")] } });
+    let (s, r) = call(&app, "POST", "/api/v1/receipts", Some(body)).await;
+    assert!(s.is_client_error(), "{s} {r}");
+    assert_eq!(count(&pool, "receipts").await, 0, "nothing was written");
+    // The same export without purchasedAt is fine.
+    let (s, r) = call(&app, "POST", "/api/v1/receipts", Some(json!({ "json": { "data": [one("FM-A-0001"), one("FM-B-0002")] } }))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
 }

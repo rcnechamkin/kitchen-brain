@@ -1,5 +1,5 @@
 import { state } from "./state";
-import type { Added, Aisle, CartReport, Category, Entry, KInfo, KLocation, KProduct, KrogerStatus, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, ReceiptReview, Recipe, RecipeDraft, Rhythm, Shopper, Staple, StockChange, Tonight } from "./types";
+import type { Added, Aisle, CartReport, Category, Entry, KInfo, KLocation, KProduct, KrogerStatus, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, ReceiptAlias, ReceiptReview, Recipe, RecipeDraft, Rhythm, Shopper, Staple, StockChange, Tonight } from "./types";
 
 export class HttpError extends Error {
   constructor(
@@ -101,7 +101,10 @@ export const api = {
   krogerCart: (again = false) => call<CartReport>("POST", "/kroger/cart", { again }),
   /** Receipt lines waiting for a person. */
   receiptReview: () => call<ReceiptReview>("GET", "/receipts/review"),
-  confirmReceiptLine: (id: string, itemId: string) => call<unknown>("POST", `/receipts/lines/${id}/confirm`, { itemId }),
+  /** `remember`: save the answer for the same product, code and printed name. Off unless the person ticks it. */
+  confirmReceiptLine: (id: string, itemId: string, remember = false) => call<unknown>("POST", `/receipts/lines/${id}/confirm`, { itemId, remember }),
+  receiptAliases: () => call<{ aliases: ReceiptAlias[] }>("GET", "/receipts/aliases"),
+  forgetReceiptAlias: (a: { kind: string; key: string }) => call<unknown>("DELETE", `/receipts/aliases?kind=${encodeURIComponent(a.kind)}&key=${encodeURIComponent(a.key)}`),
   ignoreReceiptLine: (id: string) => call<unknown>("POST", `/receipts/lines/${id}/ignore`, {}),
   /** The export, fetched with the key (a plain link can't send it). */
   exportFile: async (): Promise<Blob> => {

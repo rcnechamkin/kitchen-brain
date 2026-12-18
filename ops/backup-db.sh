@@ -3,14 +3,16 @@
 #
 # A gzipped pg_dump, mode 0600, in a 0700 directory. Where it goes:
 #   KB_BACKUP_DIR (default /srv/kern/backups/kitchen-brain: the LUKS volume, not the plain root disk).
-#   If that directory does not exist yet the script falls back to ~/kitchen/backups and says so loudly
-#   on stderr (cron log); the owner step in docs/OWNER-STEPS.md creates it.
+#   If that directory cannot be created or written the script falls back to KB_BACKUP_FALLBACK_DIR
+#   (default ~/kitchen/backups, the old location) and says so loudly on stderr (cron log); the owner
+#   step in docs/OWNER-STEPS.md creates it.
 # Optional encryption: if KB_BACKUP_AGE_RECIPIENTS (default <dir>/.age-recipients) names a file of age
 #   PUBLIC recipients and `age` is installed, the dump is written as .sql.gz.age and the plaintext is
 #   removed; the host can then write backups but never read them. Restore:
 #   age -d -i KEY FILE | gunzip | docker compose -f docker-compose.dev.yml exec -T db psql -U brain -d kitchen_brain
-# Optional off-box copy (best effort, never fatal): KB_BACKUP_COPY_TO (default "avrana:backups/kitchen-brain/",
-#   set to "none" to turn off). Unencrypted dumps are only copied when KB_BACKUP_COPY_PLAIN=1.
+# Off-box copy (best effort, never fatal): KB_BACKUP_COPY_TO (default "avrana:backups/kitchen-brain/", as before;
+#   "none" turns it off). With no recipients file the plain dump is copied, as it always was. With a recipients
+#   file only the encrypted file is ever copied (if age is missing the dump stays on the G9 and says so).
 # Keeps 30 days. Each run tells Home Assistant how it went (ha/kitchen_alerts.yaml) if <dir>/.ha-webhook
 # holds the webhook URL; that file stays off the repo.
 # Plain restore: gunzip -c FILE | docker compose -f docker-compose.dev.yml exec -T db psql -U brain -d kitchen_brain
@@ -19,9 +21,10 @@ set -eu
 umask 077
 cd "${KB_DIR:-$HOME/kitchen/kitchen-brain}"
 out="${KB_BACKUP_DIR:-/srv/kern/backups/kitchen-brain}"
-if [ ! -d "$out" ]; then
-  echo "WARNING: $out does not exist; writing to ~/kitchen/backups on the unencrypted root disk (see docs/OWNER-STEPS.md)" >&2
-  out="$HOME/kitchen/backups"
+if ! { mkdir -p "$out" 2>/dev/null && [ -w "$out" ]; }; then
+  fb="${KB_BACKUP_FALLBACK_DIR:-$HOME/kitchen/backups}"
+  echo "WARNING: $out is not writable; writing to $fb on the unencrypted root disk (see docs/OWNER-STEPS.md)" >&2
+  out="$fb"
 fi
 hook="$out/.ha-webhook"
 [ -r "$hook" ] || hook="$HOME/kitchen/backups/.ha-webhook"
@@ -52,15 +55,15 @@ if [ -r "$recips" ] && command -v age >/dev/null 2>&1; then
   age -R "$recips" -o "$base.age.part" "$base.part" && mv "$base.age.part" "$base.age" && rm -f "$base.part"
   file="$base.age"; enc=1
 else
-  [ -r "$recips" ] && echo "WARNING: $recips exists but age is not installed; dump left unencrypted" >&2
+  [ -r "$recips" ] && echo "WARNING: $recips exists but age is not installed; dump left unencrypted and not copied off-box" >&2
   mv "$base.part" "$base"; file="$base"; enc=0
 fi
 chmod 600 "$file"
 find "$out" \( -name 'kitchen-brain-*.sql.gz' -o -name 'kitchen-brain-*.sql.gz.age' \) -mtime +30 -delete
 
 dest="${KB_BACKUP_COPY_TO:-avrana:backups/kitchen-brain/}"
-if [ "$dest" = none ] || { [ "$enc" = 0 ] && [ "${KB_BACKUP_COPY_PLAIN:-0}" != 1 ] && [ -z "${KB_BACKUP_COPY_TO:-}" ]; }; then
-  report true "Saved on the G9 only (no off-box copy configured)."
+if [ "$dest" = none ] || { [ "$enc" = 0 ] && [ -r "$recips" ]; }; then
+  report true "Saved on the G9 only (no off-box copy)."
 else
   host=${dest%%:*}; rdir=${dest#*:}
   if ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" "mkdir -p $rdir && find $rdir -name 'kitchen-brain-*.sql.gz*' -mtime +30 -delete" \

@@ -326,6 +326,15 @@ export interface ReceiptLine {
   candidates: { id: string; name: string }[];
 }
 
+/** An answer the receipt review was asked to remember: a product, a store code or a printed name, and the item it means. */
+export interface ReceiptAlias {
+  kind: "gtin" | "code" | "name";
+  key: string;
+  itemId: string | null;
+  itemName: string | null;
+  confirmedBy: string;
+}
+
 export interface ReceiptReview {
   total: number;
   lines: ReceiptLine[];

@@ -41,10 +41,22 @@ pub(crate) async fn replay(State(app): State<App>, req: Request, next: Next) -> 
     let Ok(bytes) = axum::body::to_bytes(body, LIMIT).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({ "detail": "request too large" }))).into_response();
     };
-    let what = json!({ "http": parts.method.as_str(), "uri": parts.uri.to_string(), "body": String::from_utf8_lossy(&bytes) });
     // One at a time: a second request with the same id waits for the first to finish, then replays it. These are
     // quick local writes, so one lock is enough. The claim itself is a short transaction (nothing held meanwhile).
-    let _turn = app.idem_turn.lock().await;
+    let turn = app.idem_turn.clone().lock_owned().await;
+    // Claim, the handler and the stored answer run as ONE task that a dropped connection cannot cancel (the
+    // caller only awaits its handle). Otherwise a phone that hangs up after the handler committed but before the
+    // answer was stored would leave a claim with no answer, and the retry would run the committed write again.
+    // A hard crash of the process inside that window is still possible; the retry then takes the claim over.
+    let task = tokio::spawn(async move {
+        let _turn = turn;
+        apply(app, key, parts, bytes, next).await
+    });
+    task.await.unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({ "detail": "the change did not finish" }))).into_response())
+}
+
+async fn apply(app: App, key: String, parts: axum::http::request::Parts, bytes: axum::body::Bytes, next: Next) -> Response {
+    let what = json!({ "http": parts.method.as_str(), "uri": parts.uri.to_string(), "body": String::from_utf8_lossy(&bytes) });
     match store::claim_for_send(&app.db, &key, &what).await {
         Err(e) => return e.into_response(),
         Ok(Some(first)) => {

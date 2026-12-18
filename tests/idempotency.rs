@@ -144,3 +144,28 @@ async fn an_answer_that_was_never_kept_is_taken_over_by_the_retry(pool: PgPool) 
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_requests WHERE request_id = 'hdr:phone-crash-00001'").fetch_one(&pool).await.unwrap();
     assert_eq!(rows, 0, "the refused retry released the claim");
 }
+
+/// A phone that hangs up at any moment must not leave a claim without an answer next to a committed write: the
+/// claim, the handler and the stored answer are one task the connection cannot cancel (src/idem.rs, review rev2 M3).
+/// The hang-up is tried at many moments (0 to ~12 ms after sending); whatever the moment, once things settle there
+/// is no claim left without an answer, and the retry with the same id leaves exactly one aisle.
+#[sqlx::test]
+async fn a_client_that_hangs_up_mid_request_leaves_no_half_finished_claim(pool: PgPool) {
+    let app = app(pool.clone());
+    for i in 0..40u64 {
+        let (rid, name) = (format!("phone-hangup-{i:04}"), format!("Hangup Aisle {i}"));
+        let sent = call(&app, Some(&rid), "POST", "/api/v1/aisles", Some(json!({ "name": name })));
+        tokio::select! { _ = sent => {}, _ = tokio::time::sleep(std::time::Duration::from_micros(i * 300)) => {} }
+        // The client is gone (its future dropped). Let whatever the server started finish.
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let open: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_requests WHERE request_id = $1 AND reply = '{}'::jsonb")
+            .bind(format!("hdr:{rid}"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(open, 0, "hang-up after {} us left a claim without an answer", i * 300);
+        let (s, v, _) = call(&app, Some(&rid), "POST", "/api/v1/aisles", Some(json!({ "name": name }))).await;
+        assert_eq!(s, StatusCode::OK, "the retry after a hang-up at {} us: {v}", i * 300);
+        assert_eq!(aisle_names(&app).await.iter().filter(|n| **n == name).count(), 1);
+    }
+}

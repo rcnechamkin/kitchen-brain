@@ -1,5 +1,5 @@
 // How a receipt line waiting for review reads on the phone. Pure, so it can be tested alone.
-import type { ReceiptLine } from "./types";
+import type { ReceiptAlias, ReceiptLine } from "./types";
 
 const STORES: Record<string, string> = { fred_meyer: "Fred Meyer", costco: "Costco", target: "Target" };
 
@@ -23,6 +23,12 @@ export function dayLabel(iso: string): string {
 /** "Fred Meyer · Dec 14 · 64OZ · $4.99", leaving out what is missing. */
 export function facts(line: ReceiptLine): string {
   return [storeName(line.retailer), dayLabel(line.purchasedAt), line.size, line.priceCents === null ? "" : dollars(line.priceCents)].filter(Boolean).join(" · ");
+}
+
+/** One saved answer in words: what the register printed, and what it was taken to be. */
+export function aliasLabel(a: ReceiptAlias): string {
+  const what = a.kind === "name" ? a.key.slice(a.key.indexOf(":") + 1) : a.kind === "gtin" ? `Product ${a.key}` : `Code ${a.key.slice(a.key.indexOf(":") + 1)}`;
+  return `${what} → ${a.itemName ?? "Not an item"}`;
 }
 
 /** What the screen says it will do, in the household's words: the item, or "nothing". */

@@ -1345,17 +1345,20 @@ pub enum ReceiptBuy {
 /// A purchase read off a receipt, at the receipt's own time. Same rules as every purchase:
 /// BOUGHT in the log, the item STOCKED, its unbought list lines gone. Two differences, because
 /// a receipt arrives after the fact:
-///   * a BOUGHT from a person within `RECEIPT_WINDOW` of the receipt is the same purchase,
-///     so the receipt adds nothing (no second BOUGHT, no change of state);
+///   * a BOUGHT from a person, or from another receipt (the same trip read twice), within
+///     `RECEIPT_WINDOW` of the receipt is the same purchase, so the receipt adds nothing (no
+///     second BOUGHT, no change of state);
 ///   * a receipt older than the item's newest event goes into the history only: a run-out
 ///     said since means the stock state is already newer than the receipt.
 ///
 /// The caller has matched the item with certainty; this never guesses.
 pub async fn bought_from_receipt(tx: &mut PgConnection, item_id: Uuid, at: DateTime<Utc>, list_id: Option<Uuid>) -> AppResult<ReceiptBuy> {
     require(&mut *tx, "items", item_id, "no such item").await?;
+    // A purchase is never in the future (a date-only receipt is read as noon): a later event would be hidden behind it.
+    let at = at.min(Utc::now());
     let covered: Option<i64> = sqlx::query_scalar(&format!(
         "SELECT id FROM item_events
-          WHERE item_id = $1 AND kind = 'BOUGHT' AND source <> 'receipt'
+          WHERE item_id = $1 AND kind = 'BOUGHT'
             AND at BETWEEN $2 - interval '{RECEIPT_WINDOW}' AND $2 + interval '{RECEIPT_WINDOW}'
           ORDER BY abs(extract(epoch FROM at - $2)), id LIMIT 1"
     ))
