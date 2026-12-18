@@ -1465,7 +1465,8 @@ pub async fn item_for_receipt(tx: &mut PgConnection, raw: &str) -> AppResult<(Uu
     if let Some((id, _, _)) = find_item(&mut *tx, raw).await? {
         return Ok((id, false));
     }
-    Ok((new_item(&mut *tx, raw, &names::variants(raw)[0]).await?, true))
+    let (id, _) = new_item(&mut *tx, raw, &names::variants(raw)[0]).await?;
+    Ok((id, true))
 }
 
 /// Catalog items for the receipt review's "choose an item": names, plurals and prefixes; no query = the most bought.
