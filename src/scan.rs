@@ -257,7 +257,7 @@ pub async fn proposal(db: &PgPool, reading: &Reading, tz: &str) -> AppResult<Val
     let p = &reading.parsed;
     let mut conn = db.acquire().await?;
     let items = receipts::all_items(&mut conn).await?;
-    let retailer = p.retailer.clone();
+    let retailer = p.retailer.clone().or_else(|| p.store_guess.clone());
     let mut lines = vec![];
     let mut sum = 0i64;
     for (i, l) in p.lines.iter().enumerate() {
@@ -336,7 +336,7 @@ pub async fn proposal(db: &PgPool, reading: &Reading, tz: &str) -> AppResult<Val
     Ok(json!({
         "retailer": retailer, "retailerName": retailer.as_deref().map(display_store), "purchasedAt": day.map(|d| d.to_string()), "time": time,
         "receiptId": p.id, "totalCents": p.total_cents, "subtotalCents": p.subtotal_cents, "sumCents": sum,
-        "checks": { "store": if retailer.is_some() { "ok" } else { "missing" }, "date": date_check, "arithmetic": arithmetic(p) },
+        "checks": { "store": if p.retailer.is_some() { "ok" } else if retailer.is_some() { "guess" } else { "missing" }, "date": date_check, "arithmetic": arithmetic(p) },
         "model": reading.model, "sameTrip": same, "lines": lines,
     }))
 }

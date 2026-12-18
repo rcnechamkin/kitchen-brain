@@ -76,6 +76,8 @@ pub struct Parsed {
     pub subtotal_cents: Option<i64>,
     /// Sum of the negative-priced lines (discounts, coupons) that were skipped.
     pub discount_cents: i64,
+    /// A store name read off the top of the paper when it is none of the chains we know (a person confirms it).
+    pub store_guess: Option<String>,
     pub lines: Vec<Line>,
     /// Lines recognised as not items (tax, tender, savings, fees).
     pub skipped: usize,
@@ -422,13 +424,14 @@ fn modifier(line: &str) -> Option<Modifier> {
 /// when every character could be a digit: names are never rewritten.
 fn fix_token(tok: &str) -> String {
     let shaped = tok.chars().any(|c| matches!(c, '.' | ',' | '/' | ':')) && tok.chars().filter(char::is_ascii_digit).count() >= 2;
-    if !shaped || !tok.chars().all(|c| c.is_ascii_digit() || "$-.,/:OoIl|SsBb*".contains(c)) {
+    let clocky = tok.contains(':') || tok.contains('/');
+    if !shaped || !tok.chars().all(|c| c.is_ascii_digit() || "$-.,/:OoIl|SsBb*".contains(c) || (c == '@' && clocky)) {
         return tok.to_string();
     }
     let mut t: String = tok
         .chars()
         .map(|c| match c {
-            'O' | 'o' => '0',
+            'O' | 'o' | '@' => '0',
             'I' | 'l' | '|' => '1',
             'S' | 's' => '5',
             'B' | 'b' => '8',
@@ -443,13 +446,43 @@ fn fix_token(tok: &str) -> String {
             }
         }
     }
+    // 12/14/2626 -> 12/14/2026: a zero read as 6, 8 or 9 inside the year ("20xx" is the only century a till prints now)
+    let parts: Vec<&str> = t.split('/').collect();
+    if let [m, d, y] = parts[..] {
+        let b = y.as_bytes();
+        if b.len() == 4 && b[0] == b'2' && matches!(b[1], b'6' | b'8' | b'9') && b[2] == b'2' && m.len() <= 2 && d.len() <= 2 {
+            t = format!("{m}/{d}/20{}", &y[2..]);
+        }
+    }
     t
+}
+
+/// Scanner and photo edges put stray marks at the ends of a line ("|     EGGS 3.29 F    !"): drop them, and a lone
+/// one-character mark standing apart at the start.
+fn clean_edges(line: &str) -> String {
+    const JUNK: &str = "|!{}[];\\'`";
+    let t = line.trim_matches(|c: char| c.is_whitespace() || JUNK.contains(c));
+    // "i     FRED MEYER", "1      i » ee": a single character, a wide gap, then the line
+    let mut it = t.char_indices();
+    if let (Some((_, c)), Some((i1, _))) = (it.next(), it.next()) {
+        let rest = &t[i1..];
+        let gap = rest.len() - rest.trim_start().len();
+        if gap >= 3
+            && (c.is_alphabetic() || c == '1' || c == '\\' || c == '.' || c == ',')
+            && !t[..i1].trim().is_empty()
+            && rest.trim().chars().any(char::is_alphanumeric)
+        {
+            return rest.trim().trim_matches(|c: char| JUNK.contains(c) || c.is_whitespace()).to_string();
+        }
+    }
+    t.to_string()
 }
 
 /// A line with its numeric-looking tokens repaired and a glued tax flag split off ("3.49F" -> "3.49 F").
 fn fix_line(line: &str) -> String {
     let mut out: Vec<String> = Vec::new();
-    for tok in line.split_whitespace() {
+    let cleaned = clean_edges(line);
+    for tok in cleaned.split_whitespace() {
         let t = fix_token(tok);
         let split = t.char_indices().last().filter(|(i, c)| *i > 3 && (c.is_ascii_alphabetic() || *c == '*') && price_token(&t[..*i]).is_some());
         match split {
@@ -543,6 +576,41 @@ fn other_date_context(lower: &str) -> bool {
     .any(|w| lower.contains(w))
 }
 
+/// A line that is only a few words of letters: a brand or a description printed above the item it belongs to.
+fn brand_line(l: &str) -> bool {
+    let words: Vec<&str> = l.split_whitespace().collect();
+    (1..=4).contains(&words.len())
+        && l.chars().all(|c| c.is_alphabetic() || c == ' ' || c == '&' || c == '\'' || c == '-')
+        && l.chars().filter(|c| c.is_alphabetic()).count() >= 4
+}
+
+/// The shop's name from the first lines of the paper: words only (letters, "&", "'", "."), at least two words or six
+/// letters, and nothing that reads as a price, a date or the OCR's noise. "Hearth & Crumb Bakery" -> hearth_and_crumb_bakery.
+fn store_guess(text: &str) -> Option<String> {
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()).take(3) {
+        let l = clean_edges(line);
+        let total = l.chars().filter(|c| !c.is_whitespace()).count();
+        let letters = l.chars().filter(|c| c.is_alphabetic()).count();
+        let words: Vec<&str> = l.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).collect();
+        let stray = l.split_whitespace().any(|w| w.chars().count() == 1 && w != "&" && !w.chars().all(char::is_alphabetic));
+        let lower = l.to_lowercase();
+        if total == 0
+            || letters * 100 < total * 85
+            || letters < 5
+            || stray
+            || words.len() > 5
+            || ["welcome", "thank", "receipt", "store", "tel", "www"].iter().any(|w| lower.contains(w))
+        {
+            continue;
+        }
+        if words.len() < 2 && letters < 6 {
+            continue;
+        }
+        return retailer_key(&l.replace('&', " and ").replace(['\'', '.'], ""));
+    }
+    None
+}
+
 /// A receipt's text, line by line. Reads what is certain and leaves the rest; never guesses a
 /// date or an id (a missing one stays None and the caller asks for it).
 pub fn parse_text(text: &str) -> Parsed {
@@ -621,7 +689,12 @@ pub fn parse_text(text: &str) -> Parsed {
             continue;
         }
         match item_line(line) {
-            Some(Ok(l)) => {
+            Some(Ok(mut l)) => {
+                // A brand or description on the line above ("ORGANIC VALLEY" over "WHOLE MILK 1 GAL"), once the header (an id or a date) is behind us.
+                if let Some(above) = name_only.take().filter(|a| (out.id.is_some() || !dates.is_empty()) && brand_line(a)) {
+                    l.name = format!("{above} {}", l.name);
+                    l.raw = format!("{above} {}", l.raw);
+                }
                 out.lines.push(l);
                 name_only = None;
             }
@@ -636,6 +709,9 @@ pub fn parse_text(text: &str) -> Parsed {
                 name_only = (name_key(line).len() >= 3 && !noisy(line)).then(|| line.to_string());
             }
         }
+    }
+    if out.retailer.is_none() {
+        out.store_guess = store_guess(text);
     }
     let chosen = dates.iter().find(|(_, _, other, has_time)| !other && *has_time).or_else(|| dates.iter().find(|(_, _, other, _)| !other));
     let time = chosen.and_then(|(n, ..)| times.iter().find(|(tn, ..)| tn == n)).or_else(|| times.iter().find(|(_, _, other)| !other)).map(|t| t.1);
