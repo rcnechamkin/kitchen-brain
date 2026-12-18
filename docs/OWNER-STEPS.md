@@ -7,9 +7,8 @@ LUKS volume), 30 days, with an `ssh avrana` copy that only works if the G9 has a
 
 1. `sudo install -d -o cody -g cody -m 700 /srv/kern/backups/kitchen-brain`
 2. Move the old dumps and the webhook: `mv ~/kitchen/backups/kitchen-brain-*.sql.gz /srv/kern/backups/kitchen-brain/`
-   and `cp -p ~/kitchen/backups/.ha-webhook /srv/kern/backups/kitchen-brain/` (the script also finds the
-   old webhook path). Then `shred -u` nothing is needed: the root-disk copies are removed by `rm`, but SSD
-   blocks are not wiped; the LUKS move protects new dumps only.
+   and `cp -p ~/kitchen/backups/.ha-webhook /srv/kern/backups/kitchen-brain/` (the script also finds the old
+   webhook path). Deleted root-disk files are not wiped from the SSD; the move protects new dumps.
 3. Optional encryption: `sudo apt install age`, put your PUBLIC age recipient (`age1...`, one per line) in
    `/srv/kern/backups/kitchen-brain/.age-recipients`. New dumps become `.sql.gz.age`; the host cannot read them.
    Keep the private key off the G9. Restore: `age -d -i KEYFILE FILE | gunzip | docker compose ... psql`.
