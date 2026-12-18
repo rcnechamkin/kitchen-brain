@@ -147,6 +147,11 @@ consumption, scans barcodes or types quantities.
   unknown; GET /api/v1/recipes/makeable?hint=&limit= is Tonight's
   deterministic ranking (`recipes::rank`) in a compact shape
   {recipes: [{id, name, status, missing, low, check}], hintMatched, total}.
+- The Kern <-> KB contract is `docs/contract/kern-kb.v1.json` (shapes and example requests/replies for the routes above, with auth and
+  error cases). `tests/contract.rs` runs every case against the router and fails on any drift; Kern keeps a pinned copy
+  (`services/kern-core/tests/contract/`). Changing a route's shape means changing the file, the `CONTRACT_HASH` in both repos' tests,
+  and Kern's copy. CI (`.github/workflows/ci.yml`) runs fmt (`rustfmt.toml`: max_width 160), clippy -D warnings, all tests, the web
+  typecheck/tests/build and the seed guard on every push to main, sprint/** and rc/**.
 - `ops/kb-test/seed.sh` refuses any target but http://127.0.0.1:8611 or
   http://localhost:8611 (`ops/kb-test/seed-guard.test.sh` checks it).
 - Voice questions change nothing: "do we have X?" (`/voice/check`),

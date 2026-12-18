@@ -16,15 +16,26 @@ function headers(): Record<string, string> {
   return h;
 }
 
+/** A request still unanswered after this long is given up. Without it a hung connection (a tunnel, a captive
+ *  portal) would keep the one running sync waiting for minutes and nothing queued would be sent meanwhile.
+ *  The change stays in the queue and is tried again, with the same effect as any lost answer. */
+export const limits = { timeoutMs: 20_000 };
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers_ = headers();
   if (body !== undefined) headers_["Content-Type"] = "application/json";
-  const res = await fetch("/api/v1" + path, { method, headers: headers_, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (!res.ok) {
-    const said = (await res.json().catch(() => ({}))) as { detail?: string };
-    throw new HttpError(res.status, said.detail ?? "");
+  const cut = new AbortController();
+  const timer = setTimeout(() => cut.abort(), limits.timeoutMs);
+  try {
+    const res = await fetch("/api/v1" + path, { method, headers: headers_, body: body === undefined ? undefined : JSON.stringify(body), signal: cut.signal });
+    if (!res.ok) {
+      const said = (await res.json().catch(() => ({}))) as { detail?: string };
+      throw new HttpError(res.status, said.detail ?? "");
+    }
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
   }
-  return (await res.json()) as T;
 }
 
 export const api = {
