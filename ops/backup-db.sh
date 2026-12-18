@@ -37,7 +37,18 @@ report() { # report true|false "what happened"
     -d "{\"ok\": $1, \"detail\": \"$2\"}" "$(cat "$hook")" >/dev/null \
     || echo "could not tell Home Assistant" >&2
 }
-trap 'rc=$?; [ "$rc" -eq 0 ] || report false "The kitchen backup failed."' EXIT
+# The plaintext dump (`$base.sql.part`) and the other partial files must never outlive the script, however it ends:
+# normal exit, failure, or a signal (SIGTERM at shutdown, SIGINT, SIGHUP). The signal traps turn the signal into an exit
+# so the EXIT trap below runs (the shell runs it once the dump command in the foreground returns). A SIGKILL or a power
+# cut cannot be trapped: the next run sweeps what it left (below).
+base=""
+cleanup() { [ -z "$base" ] || rm -f "$base.sql.part" "$base.part" "$base.age.part"; }
+trap 'rc=$?; cleanup; [ "$rc" -eq 0 ] || report false "The kitchen backup failed."' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+# Partial files older than half an hour are from a run that died hard (a fresh one may be another run in progress).
+find "$out" -maxdepth 1 \( -name 'kitchen-brain-*.part' -o -name 'kitchen-brain-*.sql.part' \) -mmin +30 -delete 2>/dev/null || true
 
 dump() {
   if [ -n "${KB_DUMP_CMD:-}" ]; then sh -c "$KB_DUMP_CMD"; else

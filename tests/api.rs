@@ -1878,3 +1878,57 @@ async fn undo_takes_back_everything_added_in_the_same_breath(pool: PgPool) {
     assert_eq!(one["all"].as_array().unwrap().len(), 1);
     assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Flour"]);
 }
+
+async fn items_named(pool: &PgPool, key: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM items WHERE name_key = $1").bind(key).fetch_one(pool).await.unwrap()
+}
+
+/// S2 review MED 5: "add X and Y to the list" must never make junk. A phrase that is one product stays one item even
+/// the first time it is said ("half and half", "mac and cheese"); an Oxford comma is still a list; a run of items with
+/// no separator ("eggs milk and bread") is not guessed at: nothing is written and the reply asks.
+#[sqlx::test]
+async fn voice_add_never_splits_a_product_or_makes_junk(pool: PgPool) {
+    let app = app(pool.clone());
+    // The first time the household says it: the catalog does not have it yet.
+    sqlx::query("DELETE FROM items WHERE name_key IN ('half and half', 'mac and cheese')").execute(&pool).await.unwrap();
+
+    // One product, said for the first time: one new item, never "Half".
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "half and half" }))).await;
+    assert_eq!(r["item"]["name"], "Half and half", "{r}");
+    assert_eq!(items_named(&pool, "half").await, 0, "no junk item 'Half'");
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "mac and cheese" }))).await;
+    assert_eq!(r["item"]["name"], "Mac and cheese", "{r}");
+    assert_eq!(items_named(&pool, "mac").await, 0, "no junk item 'Mac'");
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "salt and vinegar chips" }))).await;
+    assert_eq!(r["item"]["name"], "Salt and vinegar chips", "{r}");
+    assert_eq!(items_named(&pool, "vinegar chips").await, 0);
+
+    // Two things the catalog knows ("salt and pepper") are two items, said in a list or not.
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "salt and pepper" }))).await;
+    assert_eq!(r["items"].as_array().map(Vec::len), Some(2), "{r}");
+    assert_eq!(items_named(&pool, "salt and pepper").await, 0);
+    let open = open_names(&app, "Fred Meyer").await;
+    assert!(open.contains(&"Salt".to_string()) && open.contains(&"Pepper".to_string()), "{open:?}");
+
+    // An Oxford comma is still a list.
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs, and milk" }))).await;
+    assert_eq!(r["items"].as_array().map(Vec::len), Some(2), "{r}");
+    assert_eq!(items_named(&pool, "eggs, and milk").await, 0);
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "oat milk, eggs, and flour" }))).await;
+    assert_eq!(r["items"].as_array().map(Vec::len), Some(3), "{r}");
+
+    // A run of items with nothing between them is not guessed at: nothing is written, the reply asks.
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM items").fetch_one(&pool).await.unwrap();
+    let events: i64 = sqlx::query_scalar("SELECT count(*) FROM item_events").fetch_one(&pool).await.unwrap();
+    for said in ["eggs milk and bread", "eggs and and milk", "and"] {
+        let (s, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": said }))).await;
+        assert_eq!((s, r["result"].clone()), (StatusCode::OK, json!("unclear")), "{said}: {r}");
+        assert!(r["speech"].as_str().unwrap().contains(said), "{r}");
+    }
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM items").fetch_one(&pool).await.unwrap(), before, "no item was made");
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM item_events").fetch_one(&pool).await.unwrap(), events, "nothing was written");
+
+    // A new thing next to a known one is still fine when it is a plausible item.
+    let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs and kumquats" }))).await;
+    assert_eq!(r["items"].as_array().map(Vec::len), Some(2), "{r}");
+}

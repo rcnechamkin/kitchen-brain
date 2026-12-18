@@ -186,3 +186,80 @@ async fn a_read_key_cannot_download_the_export(pool: PgPool) {
     }
     assert!(!kitchen_brain::keys::is_read_request(&axum::http::Method::GET, "/api/v1/export"));
 }
+
+/// S2 review MED 4: the S1 fix only blocked the export. A read key is for looking at the lists, stock and recipes
+/// (Kern's read calls, Home Assistant's vocabulary and warm-up jobs); it must not pull receipts, scans, OCR text,
+/// prices, products, the Kroger account or the diet. Every other key still can. The table is in docs/read-keys.md.
+#[sqlx::test]
+async fn a_read_key_is_denied_receipts_scans_prices_and_the_rest_beyond_looking(pool: PgPool) {
+    let app = app(pool.clone(), Some(MASTER));
+    let id = "00000000-0000-0000-0000-000000000001";
+    let denied = [
+        "/api/v1/export",
+        "/api/v1/receipts",
+        "/api/v1/receipts/review",
+        "/api/v1/receipts/aliases",
+        "/api/v1/receipts/capture",
+        "/api/v1/receipts/items?q=milk",
+        "/api/v1/receipts/scans",
+        &format!("/api/v1/receipts/scans/{id}"),
+        &format!("/api/v1/receipts/{id}"),
+        &format!("/api/v1/items/{id}/prices"),
+        &format!("/api/v1/items/{id}/products"),
+        "/api/v1/products/00012345678905",
+        "/api/v1/kroger",
+        "/api/v1/kroger/items",
+        "/api/v1/kroger/locations",
+        "/api/v1/kroger/substitutes/milk",
+        "/api/v1/household/diet",
+        "/api/v1/shopping",
+    ];
+    for path in denied {
+        let (s, v) = send(&app, Some(READ), "", "GET", path, None).await;
+        assert_eq!((s, v["detail"].as_str()), (StatusCode::FORBIDDEN, Some("this key can only read")), "a read key must not GET {path}");
+        let (s, _) = send(&app, Some(KERN_WRITE), "Cody", "GET", path, None).await;
+        assert_ne!(s, StatusCode::FORBIDDEN, "a write key still may GET {path}");
+    }
+    // What a read key is for: Kern's reads (inventory, stock, lists, makeable recipes) and the HA jobs (items, lists,
+    // stock, events), plus the voice questions.
+    let (_, lists) = send(&app, Some(READ), "", "GET", "/api/v1/lists", None).await;
+    let main = lists[0]["id"].as_str().unwrap().to_string();
+    for path in [
+        "/api/v1/lists".to_string(),
+        format!("/api/v1/lists/{main}"),
+        "/api/v1/items".into(),
+        "/api/v1/stock".into(),
+        "/api/v1/inventory?item=milk".into(),
+        "/api/v1/recipes/makeable?limit=3".into(),
+        "/api/v1/recipes".into(),
+        "/api/v1/events?limit=50".into(),
+        "/api/v1/aisles".into(),
+        "/api/v1/stats".into(),
+        "/api/v1/voice/sentences.yaml".into(),
+    ] {
+        let (s, v) = send(&app, Some(READ), "", "GET", &path, None).await;
+        assert!(s.is_success(), "a read key may GET {path}: {s} {v}");
+    }
+}
+
+/// The events a read key may see (Home Assistant's warm-up counts names) carry no "who did what".
+#[sqlx::test]
+async fn a_read_key_sees_events_without_who(pool: PgPool) {
+    let app = app(pool, Some(MASTER));
+    let body = json!({ "requestId": "keys-events-out-0001", "action": "out", "item": "oat milk" });
+    assert_eq!(send(&app, Some(KERN_WRITE), "Cody", "POST", "/api/v1/inventory", Some(body)).await.0, StatusCode::OK);
+    let (s, v) = send(&app, Some(KERN_WRITE), "", "GET", "/api/v1/events?limit=5", None).await;
+    assert!(s.is_success() && v.as_array().unwrap().iter().any(|e| e["who"] == "Cody"), "a write key sees who: {v}");
+    let (s, v) = send(&app, Some(READ), "", "GET", "/api/v1/events?limit=5", None).await;
+    assert!(s.is_success(), "{v}");
+    let events = v.as_array().unwrap();
+    assert!(!events.is_empty() && events.iter().all(|e| e["name"].is_string() && e["who"] == ""), "no actor info for a read key: {v}");
+    // Nor does a list line say who added it (Kern only reads names and checked).
+    let (_, lists) = send(&app, Some(READ), "", "GET", "/api/v1/lists", None).await;
+    let main = lists[0]["id"].as_str().unwrap().to_string();
+    let (_, full) = send(&app, Some(KERN_WRITE), "", "GET", &format!("/api/v1/lists/{main}"), None).await;
+    assert!(full["items"].as_array().unwrap().iter().any(|e| e["addedBy"] == "Cody"), "a write key sees added-by: {full}");
+    let (s, l) = send(&app, Some(READ), "", "GET", &format!("/api/v1/lists/{main}"), None).await;
+    assert!(s.is_success());
+    assert!(l["items"].as_array().unwrap().iter().all(|e| e["addedBy"] == "" && e["checkedBy"] == "" && e["name"].is_string()), "{l}");
+}

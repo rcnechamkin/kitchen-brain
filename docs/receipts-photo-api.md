@@ -82,8 +82,13 @@ Errors: `422 {detail}` (no store or date, a date in the future, unknown item), `
 
 `POST /api/v1/receipts/{receiptId}/undo` -> `{ "undone": true, "counts": { "bought": n } }`
 Takes back what that receipt did: its purchases leave the history, items go back to their earlier state, list lines it
-ticked are unticked, prices it recorded are dropped, the receipt is deleted and its scan is back to `ready` so it can be
-checked again (the photo is gone by then; the text and the reading stay). Allowed for any receipt.
+ticked are unticked, prices it recorded are dropped, the aliases its "Remember this next time" created are deleted (only
+those; an alias that already existed stays), the receipt is deleted and its scan is back to `ready` so it can be checked
+again (the photo and the raw OCR text are gone by then; the proposal stays). Allowed for any receipt.
+
+When two receipts are the same trip (the photo logged the purchases, the Kroger export of that trip was "covered" by them),
+the purchase stays while either receipt is there; the list line it ticked is handed to the other receipt, and undoing the
+last one takes the purchase back too (no BOUGHT event, the line unticked, the stock state as it was).
 
 `POST /api/v1/receipts/scans/{id}/discard` -> `{ "discarded": true }` (the photo and the reading are deleted at once).
 
@@ -101,5 +106,15 @@ works the same.
 ## Retention (decided)
 
 The photo is stored only on the Kitchen Brain volume (`RECEIPT_IMAGE_DIR`, files 0600). It is deleted when the scan is
-confirmed or discarded; an unconfirmed scan's photo and reading are deleted after 7 days (failed: 1 day). The OCR text
-and the line results are kept with the receipt. No photo ever leaves the house.
+confirmed or discarded; an unconfirmed scan's photo and reading are deleted after 7 days (failed: 1 day). The raw OCR text
+(store address, loyalty and card digits) is deleted with the photo when the scan is confirmed; the proposal (lines, matches,
+prices) is kept because undo needs it. The stored photo has no EXIF/GPS/XMP or PNG text chunks: the server removes them on
+upload (no re-encode), whatever client sent it. No photo ever leaves the house.
+
+## Limits and crashes
+
+A picture longer than 12:1, or one that would be more than 30 megapixels (or 20,000 px on a side) after it is scaled to
+1400-2600 px wide, is refused with a sentence ("Couldn't read that photo"); the size is checked from the header, before
+anything is allocated. Photos are read one at a time. If the server dies while reading a scan, it is started again at the
+next boot, at most 3 tries in all (`receipt_scans.attempts`); after that it is marked failed ("set aside; discard it and
+take it again") and stays in the list until discarded. A scan discarded while it is being read stays discarded.

@@ -1045,8 +1045,11 @@ async fn receipt_turn(tx: &mut PgConnection) -> AppResult<()> {
 }
 
 /// A person's "remember this" for a printed line: its GTIN, code and printed name now mean `item` (None: not an item).
+/// An alias that is new is owned by `receipt` (undoing the receipt removes it); one that already existed keeps its owner.
+#[allow(clippy::too_many_arguments)]
 async fn remember_line(
     tx: &mut PgConnection,
+    receipt: Uuid,
     retailer: &str,
     key: &str,
     gtin: Option<String>,
@@ -1056,16 +1059,26 @@ async fn remember_line(
 ) -> AppResult<()> {
     for (kind, k) in [("gtin", gtin), ("code", code_key), ("name", (!key.is_empty()).then(|| format!("{retailer}:{key}")))] {
         let Some(k) = k else { continue };
-        sqlx::query(
-            "INSERT INTO receipt_aliases (kind, key, item_id, confirmed_by) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (kind, key) DO UPDATE SET item_id = EXCLUDED.item_id, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = now()",
+        let made = sqlx::query(
+            "INSERT INTO receipt_aliases (kind, key, item_id, confirmed_by, receipt_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (kind, key) DO NOTHING",
         )
         .bind(kind)
-        .bind(k)
+        .bind(&k)
         .bind(item)
         .bind(who)
+        .bind(receipt)
         .execute(&mut *tx)
-        .await?;
+        .await?
+        .rows_affected();
+        if made == 0 {
+            sqlx::query("UPDATE receipt_aliases SET item_id = $3, confirmed_by = $4, confirmed_at = now() WHERE kind = $1 AND key = $2")
+                .bind(kind)
+                .bind(&k)
+                .bind(item)
+                .bind(who)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     Ok(())
 }
@@ -1183,7 +1196,7 @@ pub(crate) async fn ingest_one(
             note_price(&mut tx, id, retailer, &day, item, x.gtin().as_deref(), &x.line).await?;
         }
         if force.is_some_and(|f| f.remember) {
-            remember_line(&mut tx, retailer, &x.key, x.gtin(), x.code_key(), item, who).await?;
+            remember_line(&mut tx, id, retailer, &x.key, x.gtin(), x.code_key(), item, who).await?;
         }
         let (source, raw_code) = match &x.code {
             Some((s, raw, _)) => (Some(s.as_str()), Some(raw.as_str())),
@@ -1379,7 +1392,7 @@ pub async fn answer(db: &PgPool, line_id: Uuid, answer: Answer, remember: bool, 
     settle(&mut tx, &line, item, "person", who).await?;
     let mut also = 0;
     if remember {
-        remember_line(&mut tx, &line.retailer, &line.key, line.gtin14.clone(), line.code_key(), item, who).await?;
+        remember_line(&mut tx, line.receipt_id, &line.retailer, &line.key, line.gtin14.clone(), line.code_key(), item, who).await?;
         let others: Vec<Waiting> = sqlx::query_as(
             "SELECT l.id, l.receipt_id, r.retailer, r.purchased_at, l.key, l.raw_code, l.code_source, l.gtin14, l.status, l.price_cents, l.quantity, l.size, l.name
                FROM receipt_lines l JOIN receipts r ON r.id = l.receipt_id
@@ -1449,9 +1462,10 @@ async fn settle(tx: &mut PgConnection, line: &Waiting, item: Option<Uuid>, how: 
 // Routes.
 // ---------------------------------------------------------------------------
 
-/// Take a receipt back: its purchases leave the history, its ticked list lines are unticked, its prices go and the
-/// receipt is deleted (a photo scan it came from is `ready` again). A purchase another receipt of the same trip was
-/// covered by stays (that receipt still says it happened).
+/// Take a receipt back: its purchases leave the history, its ticked list lines are unticked, its prices go, the aliases
+/// its "Remember this next time" created go (only those) and the receipt is deleted (a photo scan it came from is `ready`
+/// again). A purchase another receipt of the same trip also points at (it was "covered" by it) stays while that receipt
+/// does: the list line it ticked is handed to that receipt, so taking the last one back takes the purchase back too.
 pub async fn undo(db: &PgPool, receipt_id: Uuid) -> AppResult<Value> {
     let mut tx = db.begin().await?;
     receipt_turn(&mut tx).await?;
@@ -1459,25 +1473,33 @@ pub async fn undo(db: &PgPool, receipt_id: Uuid) -> AppResult<Value> {
     if !exists {
         return Err(AppError::NotFound("no such receipt"));
     }
-    let rows: Vec<(Uuid, i64, Option<Uuid>)> =
-        sqlx::query_as("SELECT item_id, event_id, entry_id FROM receipt_lines WHERE receipt_id = $1 AND status = 'bought' AND item_id IS NOT NULL AND event_id IS NOT NULL ORDER BY line_no")
+    // Lines that bought AND lines that were covered by a purchase: the last receipt that points at a purchase takes it back.
+    let rows: Vec<(Uuid, i64, Option<Uuid>, String)> =
+        sqlx::query_as("SELECT item_id, event_id, entry_id, status FROM receipt_lines WHERE receipt_id = $1 AND status IN ('bought', 'covered') AND item_id IS NOT NULL AND event_id IS NOT NULL ORDER BY line_no")
             .bind(receipt_id)
             .fetch_all(&mut *tx)
             .await?;
     let (mut taken, mut kept) = (0, 0);
-    for (item, event, entry) in rows {
-        let other: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM receipt_lines WHERE event_id = $1 AND receipt_id <> $2)")
+    for (item, event, entry, status) in rows {
+        let other: Option<Uuid> = sqlx::query_scalar("SELECT id FROM receipt_lines WHERE event_id = $1 AND receipt_id <> $2 ORDER BY id LIMIT 1")
             .bind(event)
             .bind(receipt_id)
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
-        if other {
-            kept += 1;
+        if let Some(other) = other {
+            if let Some(entry) = entry {
+                sqlx::query("UPDATE receipt_lines SET entry_id = $2 WHERE id = $1 AND entry_id IS NULL").bind(other).bind(entry).execute(&mut *tx).await?;
+            }
+            if status == "bought" {
+                kept += 1;
+            }
             continue;
         }
-        store::undo_receipt_purchase(&mut tx, item, event, entry).await?;
-        taken += 1;
+        if store::undo_receipt_purchase(&mut tx, item, event, entry).await? {
+            taken += 1;
+        }
     }
+    sqlx::query("DELETE FROM receipt_aliases WHERE receipt_id = $1").bind(receipt_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE receipt_scans SET state = 'ready', receipt_id = NULL, updated_at = now() WHERE receipt_id = $1")
         .bind(receipt_id)
         .execute(&mut *tx)

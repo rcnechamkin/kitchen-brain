@@ -1443,16 +1443,18 @@ async fn tick_for_receipt(tx: &mut PgConnection, item_id: Uuid, list_id: Option<
 
 /// Take back one purchase a receipt logged: the event goes, the list line it ticked is unticked and the
 /// item's state follows what is left in its history. A line someone else un-ticked or removed meanwhile is left alone.
-pub async fn undo_receipt_purchase(tx: &mut PgConnection, item_id: Uuid, event_id: i64, entry: Option<Uuid>) -> AppResult<()> {
+/// False when there was nothing to take back (the event is gone, or it was not a receipt's but a person's tick-off).
+pub async fn undo_receipt_purchase(tx: &mut PgConnection, item_id: Uuid, event_id: i64, entry: Option<Uuid>) -> AppResult<bool> {
     lock_item(&mut *tx, item_id).await?;
     let gone = sqlx::query("DELETE FROM item_events WHERE id = $1 AND source = 'receipt'").bind(event_id).execute(&mut *tx).await?.rows_affected();
     if gone == 0 {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(entry) = entry {
         sqlx::query("UPDATE list_entries SET checked = FALSE, checked_at = NULL WHERE id = $1 AND checked").bind(entry).execute(&mut *tx).await?;
     }
-    state_from_log(&mut *tx, item_id).await
+    state_from_log(&mut *tx, item_id).await?;
+    Ok(true)
 }
 
 /// An item for a name a person typed in the receipt review: the one that exists (exact name or plural), else a new one
@@ -1521,6 +1523,12 @@ pub async fn bought_by_name(db: &PgPool, raw: &str) -> AppResult<Option<String>>
     };
     restock(db, id, Restock::Bought, Source::Voice, "").await?;
     Ok(Some(name))
+}
+
+/// Every item's lookup key (for checking words of a spoken list against the catalog). Read-only.
+pub async fn item_keys(db: &PgPool) -> AppResult<std::collections::HashSet<String>> {
+    let keys: Vec<String> = sqlx::query_scalar("SELECT name_key FROM items").fetch_all(db).await?;
+    Ok(keys.into_iter().collect())
 }
 
 /// Does voice know an item by this heard name? Read-only.

@@ -147,26 +147,115 @@ pub fn closest(heard: &str, names: &[String]) -> Option<usize> {
     }
 }
 
-/// "eggs and milk", "eggs, milk and flour" -> ["eggs", "milk", "flour"]. One name when there is no
-/// separator, no empty part, or more than eight parts (that is a sentence, not a shopping list).
+/// Things that are said with an "and" in the middle and bought as ONE product. They are only kept whole when the
+/// catalog does not already know every part as its own item ("salt and pepper" with Salt and Pepper in the catalog is
+/// two items). Lowercase, words as the speech recognizer writes them.
+const ONE_PRODUCT: &[&str] = &[
+    "half and half",
+    "mac and cheese",
+    "macaroni and cheese",
+    "peanut butter and jelly",
+    "salt and vinegar",
+    "salt and pepper",
+    "sour cream and onion",
+    "cookies and cream",
+    "pork and beans",
+    "rice and beans",
+    "fish and chips",
+    "oil and vinegar",
+    "sweet and sour",
+    "bread and butter",
+    "lemon and pepper",
+    "black and white",
+    "hot and sour",
+];
+
+/// "eggs and milk", "eggs, milk and flour", "eggs, and milk" -> ["eggs", "milk", "flour"]. One name when there is no
+/// separator, an empty part ("eggs and and milk"), or more than eight parts (that is a sentence, not a shopping list).
 /// Only a way to try: the caller keeps the whole phrase when it is itself a known item ("mac and cheese").
 pub fn split_spoken(text: &str) -> Vec<String> {
-    let words: Vec<String> = text.replace(',', " , ").split_whitespace().map(String::from).collect();
+    split(text, false)
+}
+
+/// The same, but an "and" inside a product that is said with it ("half and half", "salt and vinegar chips") is not a
+/// separator.
+pub fn split_spoken_whole_products(text: &str) -> Vec<String> {
+    split(text, true)
+}
+
+/// Does the phrase look like a list (a comma or an "and" that separates)? When it does but `split_spoken` gives one
+/// part, the phrase is broken ("eggs and and milk") and must not become an item's name.
+pub fn looks_like_list(text: &str, keep_products: bool) -> bool {
+    let toks = tokens(text);
+    toks.iter().enumerate().any(|(i, t)| is_separator(&toks, i, t, keep_products))
+}
+
+fn tokens(text: &str) -> Vec<String> {
+    text.replace(',', " , ").split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Is token `i` a separator? A comma always is; "and" is, unless it sits inside a one-product phrase (when asked).
+fn is_separator(toks: &[String], i: usize, t: &str, keep_products: bool) -> bool {
+    if t == "," {
+        return true;
+    }
+    if t != "and" {
+        return false;
+    }
+    if !keep_products {
+        return true;
+    }
+    !ONE_PRODUCT.iter().any(|p| {
+        let w: Vec<&str> = p.split(' ').collect();
+        let at = w.iter().position(|x| *x == "and").unwrap_or(0);
+        i >= at && toks.len() >= i - at + w.len() && w.iter().enumerate().all(|(k, x)| toks[i - at + k] == *x)
+    })
+}
+
+fn split(text: &str, keep_products: bool) -> Vec<String> {
+    let toks = tokens(text);
     let mut parts: Vec<Vec<&str>> = vec![vec![]];
-    for w in &words {
-        if w == "," || w.eq_ignore_ascii_case("and") {
-            parts.push(vec![]);
-        } else {
-            if let Some(p) = parts.last_mut() {
-                p.push(w.as_str());
+    let mut i = 0;
+    while i < toks.len() {
+        let t = toks[i].as_str();
+        if is_separator(&toks, i, t, keep_products) {
+            // ", and" (the Oxford comma) is ONE separator.
+            if t == "," && toks.get(i + 1).is_some_and(|n| n == "and") && is_separator(&toks, i + 1, "and", keep_products) {
+                i += 1;
             }
+            parts.push(vec![]);
+        } else if let Some(p) = parts.last_mut() {
+            p.push(t);
         }
+        i += 1;
     }
     if parts.len() < 2 || parts.len() > 8 || parts.iter().any(|p| p.is_empty()) {
         return vec![key(text)];
     }
-    parts.iter().map(|p| p.join(" ").to_lowercase()).collect()
+    parts.iter().map(|p| p.join(" ")).collect()
 }
+
+/// Is `part` (one piece of a spoken list) something worth making a NEW catalog item of? Used only for parts the catalog
+/// does not know, so a mis-split never leaves a junk item behind. Up to three words of letters, none a filler word at an
+/// end ("the", "of", "with"), at least three letters, and not a run of words that are each already an item with nothing
+/// between them ("eggs milk": two items said without a separator, which only the person can sort out).
+/// `known_word` says whether a single word is an item the catalog knows.
+pub fn plausible_new_item(part: &str, known_word: &dyn Fn(&str) -> bool) -> bool {
+    const FILLER: &[&str] = &["and", "or", "the", "a", "an", "of", "with", "to", "for", "in", "on", "at", "some", "my", "more", "any", "then", "also", "plus"];
+    let words: Vec<&str> = part.split_whitespace().collect();
+    let (Some(first), Some(last)) = (words.first(), words.last()) else { return false };
+    if words.len() > 3 || FILLER.contains(first) || FILLER.contains(last) {
+        return false;
+    }
+    if !words.iter().all(|w| w.chars().all(|c| c.is_alphabetic() || c == '\'' || c == '-')) {
+        return false;
+    }
+    if part.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+        return false;
+    }
+    !(words.len() >= 2 && words.iter().all(|w| known_word(w)))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -230,5 +319,33 @@ mod split_tests {
         assert_eq!(split_spoken("eggs and"), ["eggs and"]);
         assert_eq!(split_spoken("and eggs"), ["and eggs"]);
         assert_eq!(split_spoken("a, b, c, d, e, f, g, h, i"), ["a, b, c, d, e, f, g, h, i"]);
+    }
+
+    #[test]
+    fn an_oxford_comma_is_one_separator_and_products_stay_whole_on_request() {
+        use super::{looks_like_list, plausible_new_item, split_spoken_whole_products as whole};
+        assert_eq!(split_spoken("eggs, and milk"), ["eggs", "milk"]);
+        assert_eq!(split_spoken("oat milk, eggs, and flour"), ["oat milk", "eggs", "flour"]);
+        // Broken lists stay one phrase (and `looks_like_list` says the caller must not make an item of it).
+        for broken in ["eggs and and milk", "and", "eggs and, milk", "eggs,, milk"] {
+            assert_eq!(split_spoken(broken).len(), 1, "{broken}");
+            assert!(looks_like_list(broken, true), "{broken}");
+        }
+        // "half and half" and friends are one product when asked; a plain split would make "half" and "half".
+        assert_eq!(split_spoken("half and half"), ["half", "half"]);
+        assert_eq!(whole("half and half"), ["half and half"]);
+        assert_eq!(whole("Mac and Cheese"), ["mac and cheese"]);
+        assert_eq!(whole("salt and vinegar chips"), ["salt and vinegar chips"]);
+        assert_eq!(whole("eggs and half and half"), ["eggs", "half and half"]);
+        assert_eq!(whole("half and half and eggs"), ["half and half", "eggs"]);
+        assert_eq!(whole("eggs and milk"), ["eggs", "milk"]);
+        assert!(!looks_like_list("half and half", true) && looks_like_list("half and half", false));
+        assert!(!looks_like_list("oat milk", true));
+        // A new item must look like one.
+        let known = |w: &str| ["eggs", "milk", "bread", "salt"].contains(&w);
+        assert!(plausible_new_item("kumquats", &known) && plausible_new_item("vinegar chips", &known) && plausible_new_item("oat milk", &known));
+        for junk in ["eggs milk", "the garden", "of milk", "to", "ab", "milk with", "", "a b c d", "eggs 2"] {
+            assert!(!plausible_new_item(junk, &known), "{junk:?}");
+        }
     }
 }

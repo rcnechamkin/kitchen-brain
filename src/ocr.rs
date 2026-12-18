@@ -12,6 +12,12 @@ use tokio::process::Command;
 
 /// Biggest picture accepted, in pixels (a 12 MB phone JPEG is about 12 MP).
 const MAX_PIXELS: u64 = 40_000_000;
+/// Longest side : shortest side. A receipt photo is 1:3 to about 1:8; a 100 x 400000 strip is an attack, not a receipt.
+const MAX_ASPECT: u64 = 12;
+/// Biggest working picture after scaling (pixels, and either side). Scaling a thin strip up to 1400 wide used to make
+/// gigabytes out of a few kilobytes (S2 review MED 1); the size is now checked from the header, before anything is allocated.
+const MAX_WORK_PIXELS: u64 = 30_000_000;
+const MAX_WORK_SIDE: u32 = 20_000;
 
 /// What kind of picture the bytes are, from their first bytes (never trust the Content-Type alone).
 pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
@@ -29,11 +35,40 @@ pub async fn available(bin: &str) -> bool {
     matches!(Command::new(bin).arg("--version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().await, Ok(s) if s.success())
 }
 
-fn decode(bytes: &[u8]) -> Result<GrayImage, String> {
+/// Width and height from the header only (nothing is decoded).
+fn dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
     let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| "not a picture")?;
     let (w, h) = reader.into_dimensions().map_err(|_| "not a picture")?;
     if u64::from(w) * u64::from(h) > MAX_PIXELS || w < 100 || h < 100 {
         return Err("picture size is not usable".into());
+    }
+    if u64::from(w.max(h)) > MAX_ASPECT * u64::from(w.min(h)) {
+        return Err("picture is too long and thin to be a receipt".into());
+    }
+    Ok((w, h))
+}
+
+/// The size the picture is scaled to so the text is big enough (or small enough): 1400 to 2600 wide.
+fn scaled_size(w: u32, h: u32) -> (u32, u32) {
+    let target = if w < 1400 {
+        1400.0 / w as f32
+    } else if w > 2600 {
+        2600.0 / w as f32
+    } else {
+        1.0
+    };
+    if (target - 1.0).abs() > 0.01 {
+        ((w as f32 * target) as u32, (h as f32 * target) as u32)
+    } else {
+        (w, h)
+    }
+}
+
+fn decode(bytes: &[u8]) -> Result<GrayImage, String> {
+    let (w, h) = dimensions(bytes)?;
+    let (sw, sh) = scaled_size(w, h);
+    if u64::from(sw) * u64::from(sh) > MAX_WORK_PIXELS || sw.max(sh) > MAX_WORK_SIDE {
+        return Err("picture would be too big to read".into());
     }
     let img = image::load_from_memory(bytes).map_err(|_| "not a picture")?;
     Ok(img.to_luma8())
@@ -169,15 +204,9 @@ pub fn preprocess_light(bytes: &[u8]) -> Result<Vec<u8>, String> {
 fn prepare(bytes: &[u8], binarise: bool) -> Result<Vec<u8>, String> {
     let mut g = decode(bytes)?;
     let (w, h) = g.dimensions();
-    let target = if w < 1400 {
-        1400.0 / w as f32
-    } else if w > 2600 {
-        2600.0 / w as f32
-    } else {
-        1.0
-    };
-    if (target - 1.0).abs() > 0.01 {
-        g = imageops::resize(&g, (w as f32 * target) as u32, (h as f32 * target) as u32, imageops::FilterType::CatmullRom);
+    let (sw, sh) = scaled_size(w, h);
+    if (sw, sh) != (w, h) {
+        g = imageops::resize(&g, sw, sh, imageops::FilterType::CatmullRom);
     }
     stretch(&mut g);
     let mut bin = if binarise { threshold(&g) } else { g.clone() };
@@ -188,6 +217,81 @@ fn prepare(bytes: &[u8], binarise: bool) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     DynamicImage::ImageLuma8(bin).write_to(&mut Cursor::new(&mut out), ImageFormat::Png).map_err(|_| "could not encode".to_string())?;
     Ok(out)
+}
+
+/// The picture without its metadata: no EXIF (a phone's GPS fix, the device, the time), XMP/IPTC, comments or PNG text.
+/// Nothing is decoded or re-encoded (no quality loss): JPEG segments APP1..APP13, APP15 and COM are dropped (JFIF
+/// APP0 and Adobe APP14 stay), PNG chunks eXIf, tEXt, zTXt, iTXt and tIME are dropped, and anything after the end of
+/// the picture goes. None when the bytes are not a well-formed JPEG/PNG. The orientation tag goes too, which changes
+/// nothing here: the reader ignored it (the phone's canvas re-encode already turned the picture upright).
+pub fn strip_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
+    match sniff(bytes)? {
+        "jpg" => strip_jpeg(bytes),
+        _ => strip_png(bytes),
+    }
+}
+
+fn strip_jpeg(b: &[u8]) -> Option<Vec<u8>> {
+    let mut out = vec![0xFF, 0xD8];
+    let mut i = 2;
+    loop {
+        // Markers start with 0xFF; any number of 0xFF fill bytes may precede the marker code.
+        if *b.get(i)? != 0xFF {
+            return None;
+        }
+        while *b.get(i + 1)? == 0xFF {
+            i += 1;
+        }
+        let m = b[i + 1];
+        match m {
+            0x00 => return None,
+            0x01 | 0xD0..=0xD8 => {
+                out.extend_from_slice(&b[i..i + 2]);
+                i += 2;
+            }
+            0xD9 => {
+                out.extend_from_slice(&[0xFF, 0xD9]);
+                return Some(out);
+            }
+            0xDA => {
+                // The scan: the entropy-coded data runs to the end, copied as it is.
+                out.extend_from_slice(&b[i..]);
+                return Some(out);
+            }
+            _ => {
+                let len = usize::from(u16::from_be_bytes([*b.get(i + 2)?, *b.get(i + 3)?]));
+                let end = i.checked_add(2)?.checked_add(len)?;
+                if len < 2 || end > b.len() {
+                    return None;
+                }
+                let drop = matches!(m, 0xE1..=0xED | 0xEF | 0xFE);
+                if !drop {
+                    out.extend_from_slice(&b[i..end]);
+                }
+                i = end;
+            }
+        }
+    }
+}
+
+fn strip_png(b: &[u8]) -> Option<Vec<u8>> {
+    let mut out = b[..8].to_vec();
+    let mut i = 8;
+    loop {
+        let len = usize::try_from(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?)).ok()?;
+        let kind = b.get(i + 4..i + 8)?;
+        let end = i.checked_add(12)?.checked_add(len)?;
+        if end > b.len() {
+            return None;
+        }
+        if !matches!(kind, b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt" | b"tIME") {
+            out.extend_from_slice(&b[i..end]);
+        }
+        if kind == b"IEND" {
+            return Some(out);
+        }
+        i = end;
+    }
 }
 
 /// Run tesseract on the picture's bytes (stdin to stdout) and return its text.
