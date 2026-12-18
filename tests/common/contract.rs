@@ -112,7 +112,9 @@ impl Contract {
                 "bool" => actual.is_boolean(),
                 "uuid" => actual.as_str().is_some_and(|v| v.len() == 36 && v.chars().all(|c| c == '-' || c.is_ascii_hexdigit())),
                 "datetime" => actual.as_str().is_some_and(|v| v.len() >= 20 && v.contains('T')),
-                "requestid" => actual.as_str().is_some_and(|v| (8..=100).contains(&v.len()) && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c))),
+                "requestid" => {
+                    actual.as_str().is_some_and(|v| (8..=100).contains(&v.len()) && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)))
+                }
                 other => panic!("contract: unknown shape word {other}"),
             }
         };

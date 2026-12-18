@@ -45,7 +45,11 @@ async fn send(app: &Router, req: &Value) -> (StatusCode, Value) {
 
 #[test]
 fn the_contract_file_is_pinned() {
-    assert_eq!(hash_of(TEXT), CONTRACT_HASH, "docs/contract/kern-kb.v1.json changed: update CONTRACT_HASH here and in Kern's kitchen_contract.rs, and copy the file to Kern");
+    assert_eq!(
+        hash_of(TEXT),
+        CONTRACT_HASH,
+        "docs/contract/kern-kb.v1.json changed: update CONTRACT_HASH here and in Kern's kitchen_contract.rs, and copy the file to Kern"
+    );
 }
 
 #[test]
@@ -112,8 +116,12 @@ async fn a_wrong_key_is_refused_everywhere(pool: PgPool) {
     for case in c.cases().iter().filter(|c| c["setup"] != true && c["request"]["key"] == false) {
         let mut req = case["request"].clone();
         req["key"] = json!(true);
-        let r = Request::builder().method(req["method"].as_str().unwrap()).uri(req["path"].as_str().unwrap())
-            .header("content-type", "application/json").header("x-api-key", "not-the-key").header("x-who", "Kern");
+        let r = Request::builder()
+            .method(req["method"].as_str().unwrap())
+            .uri(req["path"].as_str().unwrap())
+            .header("content-type", "application/json")
+            .header("x-api-key", "not-the-key")
+            .header("x-who", "Kern");
         let body = req.get("body").map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty);
         let res = app.clone().oneshot(r.body(body).unwrap()).await.unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{}", case["id"]);

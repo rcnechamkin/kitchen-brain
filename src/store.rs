@@ -822,8 +822,11 @@ async fn put_on_list(tx: &mut PgConnection, list_id: Uuid, item_id: Uuid, source
         }
         None => {
             let id: Uuid = sqlx::query_scalar(
+                // Two phones (or a phone and a voice) can add the same thing at the same instant: both see no line, both insert.
+                // The second waits for the first and then lands here, on the line that is now there, instead of failing on the unique key.
                 "INSERT INTO list_entries (list_id, item_id, added_by, quantity)
-                 SELECT $1, $2, $3, COALESCE($4, usual_quantity) FROM items WHERE id = $2 RETURNING id",
+                 SELECT $1, $2, $3, COALESCE($4, usual_quantity) FROM items WHERE id = $2
+                 ON CONFLICT (list_id, item_id) DO UPDATE SET quantity = COALESCE($4, list_entries.quantity) RETURNING id",
             )
             .bind(list_id)
             .bind(item_id)
@@ -877,7 +880,8 @@ async fn new_item(tx: &mut PgConnection, raw: &str, key: &str) -> AppResult<Uuid
     let aisle = guess_aisle(tx, raw).await?;
     Ok(sqlx::query_scalar(
         "INSERT INTO items (name, name_key, aisle_id)
-         VALUES ($1, $2, COALESCE($3, (SELECT id FROM aisles WHERE name = 'Other'))) RETURNING id",
+         VALUES ($1, $2, COALESCE($3, (SELECT id FROM aisles WHERE name = 'Other')))
+         ON CONFLICT (name_key) DO UPDATE SET name_key = EXCLUDED.name_key RETURNING id",
     )
     .bind(names::display(raw))
     .bind(key)
