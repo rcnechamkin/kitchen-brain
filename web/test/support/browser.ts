@@ -11,6 +11,7 @@ g.localStorage = {
 };
 g.document = { addEventListener: () => {}, visibilityState: "visible" };
 g.window = globalThis;
+g.matchMedia = () => ({ matches: false, addEventListener: () => {} }); // menu.ts and render.ts read it when loaded
 
 /** What is saved on the "phone" (localStorage), as the next app start would read it. */
 export const saved = (key: string): unknown => {

@@ -191,6 +191,30 @@ pub fn undone(found: Option<(&str, &str)>) -> String {
     }
 }
 
+/// "Undo that" after one or several lines went on: "took eggs and milk back off the Fred Meyer list."
+pub fn undone_many(all: &[(String, String)]) -> String {
+    match all {
+        [] => undone(None),
+        [(name, list)] => undone(Some((name, list))),
+        _ => {
+            let mut lists: Vec<&str> = vec![];
+            for (_, l) in all {
+                if !lists.contains(&l.as_str()) {
+                    lists.push(l);
+                }
+            }
+            let parts: Vec<String> = lists
+                .iter()
+                .map(|l| {
+                    let names: Vec<String> = all.iter().filter(|(_, x)| x == l).map(|(n, _)| n.to_lowercase()).collect();
+                    format!("{} off the {l} list", join(&names))
+                })
+                .collect();
+            format!("Okay, took {} back.", join(&parts))
+        }
+    }
+}
+
 /// "What can we make tonight?" From the ranked recipes (best first); no model.
 pub fn can_make(ranked: &[crate::recipes::RecipeView]) -> String {
     use crate::recipes::Need;

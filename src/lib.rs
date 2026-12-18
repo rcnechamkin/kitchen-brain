@@ -960,9 +960,10 @@ async fn tonight_clear(State(app): State<App>, Query(q): Query<DayQuery>) -> App
 /// last 10 minutes comes back off. No model, no name needed.
 async fn undo_last_add(State(app): State<App>, headers: HeaderMap) -> AppResult<Json<Value>> {
     let undone = store::undo_last_add(&app.db, &who(&headers)).await?;
-    let speech = voice::undone(undone.as_ref().map(|(n, l)| (n.as_str(), l.as_str())));
-    let undone = undone.map(|(name, list)| json!({ "name": name, "list": list }));
-    Ok(Json(json!({ "undone": undone, "speech": speech })))
+    let speech = voice::undone_many(&undone);
+    // "undone" stays the newest one (what callers already read); "all" has every line taken back.
+    let all: Vec<Value> = undone.iter().map(|(name, list)| json!({ "name": name, "list": list })).collect();
+    Ok(Json(json!({ "undone": all.first(), "all": all, "speech": speech })))
 }
 
 #[derive(Deserialize)]

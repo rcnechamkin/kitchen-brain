@@ -157,7 +157,9 @@ pub fn split_spoken(text: &str) -> Vec<String> {
         if w == "," || w.eq_ignore_ascii_case("and") {
             parts.push(vec![]);
         } else {
-            parts.last_mut().map(|p| p.push(w.as_str()));
+            if let Some(p) = parts.last_mut() {
+                p.push(w.as_str());
+            }
         }
     }
     if parts.len() < 2 || parts.len() > 8 || parts.iter().any(|p| p.is_empty()) {

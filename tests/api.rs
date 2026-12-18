@@ -1377,6 +1377,7 @@ async fn every_response_carries_the_csp(pool: PgPool) {
 async fn undo_last_add_takes_back_the_newest_line(pool: PgPool) {
     let app = app(pool);
     call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "milk" }))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await; // two separate requests, as spoken
     call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs", "list": "costco" }))).await;
     assert_eq!(item(&app, "Eggs").await["state"], "OUT");
 
@@ -1856,4 +1857,24 @@ async fn voice_add_splits_a_spoken_list(pool: PgPool) {
     // A catalog name with "and" in it is one thing (and half and half is in the catalog).
     let (_, r) = call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "half and half" }))).await;
     assert_eq!(r["item"]["name"], "Half and half");
+}
+
+/// "Undo that" after "add eggs and milk" takes both back (one thing said, one undo), not just the last one.
+#[sqlx::test]
+async fn undo_takes_back_everything_added_in_the_same_breath(pool: PgPool) {
+    let app = app(pool);
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "eggs and oat milk" }))).await;
+    let (_, undone) = call(&app, "POST", "/api/v1/voice/undo", None).await;
+    assert_eq!(undone["all"].as_array().unwrap().len(), 2, "{undone}");
+    assert!(undone["undone"]["name"].is_string());
+    let speech = undone["speech"].as_str().unwrap();
+    assert!(speech.starts_with("Okay, took ") && speech.contains("eggs") && speech.contains("oat milk") && speech.ends_with(" back."), "{speech}");
+    assert!(open_names(&app, "Fred Meyer").await.is_empty());
+    // And only that: an older add, over a second before, stays.
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "flour" }))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    call(&app, "POST", "/api/v1/voice/add", Some(json!({ "item": "tortillas" }))).await;
+    let (_, one) = call(&app, "POST", "/api/v1/voice/undo", None).await;
+    assert_eq!(one["all"].as_array().unwrap().len(), 1);
+    assert_eq!(open_names(&app, "Fred Meyer").await, vec!["Flour"]);
 }
