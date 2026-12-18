@@ -12,6 +12,7 @@
 //!      preference): the original's brand, then a brand the household picked before, then
 //!      the rest;
 //!   5. price today (a sale price counts), then Kroger's own search order.
+//!
 //! Never offered: the original itself, anything out of stock, and any product that contains
 //! (or may contain) what the household excludes (`diet.rs`).
 
@@ -106,7 +107,8 @@ pub fn rank(original: Option<&Product>, term: &str, brand: &Brand, household: &[
         original.map(|o| o.size.as_str()).or_else(|| cands.iter().min_by_key(|c| c.rank).map(|c| c.product.size.as_str())).and_then(reconcile::parse_size);
 
     let mut left_out = Vec::new();
-    let mut keep: Vec<((u8, u8, u8, u8, i64, usize, String), Suggestion)> = Vec::new();
+    type Key = (u8, u8, u8, u8, i64, usize, String);
+    let mut keep: Vec<(Key, Suggestion)> = Vec::new();
     for c in cands {
         let p = c.product;
         if original.is_some_and(|o| o.product_id == p.product_id) {

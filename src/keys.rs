@@ -5,9 +5,10 @@
 //! separated by `;` or newlines): `name=scope=key`
 //!   * `read`   only GET/HEAD and the read-only voice questions (list, check, running-low);
 //!   * `write`  everything the household key can do (a service such as Kern or Home
-//!              Assistant; the X-Who it sends is believed, Kern names the person);
+//!     Assistant; the X-Who it sends is believed, Kern names the person);
 //!   * `person` like `write`, but X-Who is forced to the key's name, so a phone cannot
-//!              claim to be someone else.
+//!     claim to be someone else.
+//!
 //! The household key (`BRAIN_API_KEY`) stays the master key and is still what the Kroger
 //! connect form asks for, so scoped keys need it set.
 

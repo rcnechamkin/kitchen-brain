@@ -115,6 +115,7 @@ pub struct Fetched {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // one per fetch, never stored in bulk
 pub enum Reply {
     Found(Fetched),
     /// The source answered and has nothing under this barcode.
@@ -515,7 +516,8 @@ pub struct Row {
 }
 
 pub async fn rows(db: &PgPool, gtin14: &str) -> sqlx::Result<Vec<Row>> {
-    let raw: Vec<(String, String, Option<String>, String, DateTime<Utc>, DateTime<Utc>, String)> =
+    type Raw = (String, String, Option<String>, String, DateTime<Utc>, DateTime<Utc>, String);
+    let raw: Vec<Raw> =
         sqlx::query_as("SELECT source, status, source_id, license, fetched_at, expires_at, facts::text FROM product_facts WHERE gtin14 = $1 ORDER BY source")
             .bind(gtin14)
             .fetch_all(db)

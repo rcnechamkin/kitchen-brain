@@ -7,6 +7,7 @@
 //!   * listing something and buying it within minutes is a purchase, not a run-out
 //!   * taking something off a list long after listing it means we don't need it after all
 //!   * ticking an item off takes it off the other store's list too
+//!
 //! Every real change of state is also written to `item_events`, which is
 //! what the buying-frequency and run-out numbers are computed from.
 
@@ -1344,6 +1345,7 @@ pub enum ReceiptBuy {
 ///     so the receipt adds nothing (no second BOUGHT, no change of state);
 ///   * a receipt older than the item's newest event goes into the history only: a run-out
 ///     said since means the stock state is already newer than the receipt.
+///
 /// The caller has matched the item with certainty; this never guesses.
 pub async fn bought_from_receipt(tx: &mut PgConnection, item_id: Uuid, at: DateTime<Utc>, list_id: Option<Uuid>) -> AppResult<ReceiptBuy> {
     require(&mut *tx, "items", item_id, "no such item").await?;

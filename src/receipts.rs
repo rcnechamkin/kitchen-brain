@@ -1151,7 +1151,8 @@ async fn post_receipt(State(app): State<App>, headers: HeaderMap, Json(body): Js
 }
 
 async fn list(State(app): State<App>) -> AppResult<Json<Value>> {
-    let rows: Vec<(Uuid, String, DateTime<Utc>, String, Option<i32>, i64, i64, i64, i64, i64)> = sqlx::query_as(
+    type Row = (Uuid, String, DateTime<Utc>, String, Option<i32>, i64, i64, i64, i64, i64);
+    let rows: Vec<Row> = sqlx::query_as(
         "SELECT r.id, r.retailer, r.purchased_at, r.format, r.total_cents, count(l.id),
                 count(*) FILTER (WHERE l.status = 'bought'), count(*) FILTER (WHERE l.status = 'covered'),
                 count(*) FILTER (WHERE l.status = 'pending'), count(*) FILTER (WHERE l.status = 'ignored')

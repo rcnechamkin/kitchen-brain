@@ -74,7 +74,7 @@ async fn kroger() -> (String, Shared) {
     let app = Router::new()
         .route("/v1/connect/oauth2/token", post(token))
         .route("/v1/products", get(kroger_products))
-        .route("/v1/locations/{id}", get(|| one_location()))
+        .route("/v1/locations/{id}", get(one_location))
         .with_state(out.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
