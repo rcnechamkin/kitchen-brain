@@ -16,8 +16,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked && cp target/release/kitchen-brain /kitchen-brain
 
 FROM debian:bookworm-slim
+# Photo receipts read locally: tesseract (English) is the only addition. Photos live in RECEIPT_IMAGE_DIR (mount a volume).
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/* && mkdir -p /var/lib/kitchen-brain/receipts
 COPY --from=build /kitchen-brain /usr/local/bin/kitchen-brain
 COPY --from=web /web/dist /srv/web
-ENV WEB_DIR=/srv/web PORT=8600
+ENV WEB_DIR=/srv/web PORT=8600 RECEIPT_IMAGE_DIR=/var/lib/kitchen-brain/receipts
 EXPOSE 8600
 CMD ["kitchen-brain"]

@@ -1104,10 +1104,15 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, 
         None => list_id,
     };
     if checked {
+        lock_item(&mut tx, item_id).await?;
         // Typed in at the store and put straight in the cart: we never ran out of it.
+        // A receipt already logged this very trip (its BOUGHT is the item's newest event, before any fresh run-out is dropped): the tick adds nothing.
+        let covered = receipt_has_it(&mut tx, item_id).await?;
         forget_fresh_out(&mut tx, item_id).await?;
         set_state(&mut tx, item_id, Stock::Stocked).await?;
-        record(&mut tx, item_id, "BOUGHT", Source::App, Some(list_id), who).await?;
+        if !covered {
+            record(&mut tx, item_id, "BOUGHT", Source::App, Some(list_id), who).await?;
+        }
         // Bought here, so it is no longer needed from the other store.
         sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND id <> $2 AND NOT checked").bind(item_id).bind(entry_id).execute(&mut *tx).await?;
         if !who.is_empty() {
@@ -1123,7 +1128,11 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, 
         }
     } else {
         // An un-check is an undo, not a new run-out: take the purchase back out of the log.
-        sqlx::query(&format!("DELETE FROM item_events WHERE kind = 'BOUGHT' AND id = {LATEST}")).bind(item_id).execute(&mut *tx).await?;
+        // (never a receipt's purchase: that one is taken back with the receipt)
+        sqlx::query(&format!("DELETE FROM item_events WHERE kind = 'BOUGHT' AND source <> 'receipt' AND id = {LATEST}"))
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
         // Back on the list with no run-out on record (it was bought on the spot): it is one now.
         if latest_kind(&mut tx, item_id).await?.as_deref() != Some("OUT") {
             record(&mut tx, item_id, "OUT", Source::App, Some(list_id), who).await?;
@@ -1312,8 +1321,10 @@ async fn restock_in(tx: &mut PgConnection, item_id: Uuid, how: Restock, source: 
     let kind = if how == Restock::Bought { "BOUGHT" } else { "HAVE" };
     require(&mut *tx, "items", item_id, "no such item").await?;
     sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
+    lock_item(&mut *tx, item_id).await?;
     let repeat: bool = sqlx::query_scalar(&format!(
-        "SELECT COALESCE((SELECT kind = $2 AND at > now() - interval '{UNDO_WINDOW}'
+        "SELECT COALESCE((SELECT (kind = $2 AND at > now() - interval '{UNDO_WINDOW}')
+                                 OR (kind = 'BOUGHT' AND $2 = 'BOUGHT' AND source = 'receipt' AND at > now() - interval '{RECEIPT_WINDOW}')
                           FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1), FALSE)"
     ))
     .bind(item_id)
@@ -1336,8 +1347,8 @@ pub const RECEIPT_WINDOW: &str = "1 day";
 /// What a receipt line did to the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiptBuy {
-    /// A BOUGHT event was written (its id).
-    Recorded(i64),
+    /// A BOUGHT event was written (its id), and the list line it ticked off, if the item was on a list.
+    Recorded(i64, Option<Uuid>),
     /// That purchase was already logged by a person (the id of that event): nothing changed.
     Covered(i64),
 }
@@ -1354,6 +1365,7 @@ pub enum ReceiptBuy {
 /// The caller has matched the item with certainty; this never guesses.
 pub async fn bought_from_receipt(tx: &mut PgConnection, item_id: Uuid, at: DateTime<Utc>, list_id: Option<Uuid>) -> AppResult<ReceiptBuy> {
     require(&mut *tx, "items", item_id, "no such item").await?;
+    lock_item(&mut *tx, item_id).await?;
     // A purchase is never in the future (a date-only receipt is read as noon): a later event would be hidden behind it.
     let at = at.min(Utc::now());
     let covered: Option<i64> = sqlx::query_scalar(&format!(
@@ -1381,11 +1393,94 @@ pub async fn bought_from_receipt(tx: &mut PgConnection, item_id: Uuid, at: DateT
         .bind(item_id)
         .execute(&mut *tx)
         .await?;
+    let mut ticked = None;
     if newest.is_none_or(|n| at >= n) {
-        sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
+        ticked = tick_for_receipt(&mut *tx, item_id, list_id).await?;
         set_state(&mut *tx, item_id, Stock::Stocked).await?;
     }
-    Ok(ReceiptBuy::Recorded(id))
+    Ok(ReceiptBuy::Recorded(id, ticked))
+}
+
+/// One purchase at a time per item: a receipt, a tick-off and a "Bought" that arrive together
+/// (the same trip from two sources, two phones) see each other instead of both writing.
+pub(crate) async fn lock_item(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 33))").bind(item_id.to_string()).execute(tx).await?;
+    Ok(())
+}
+
+/// The item's newest event is a purchase a receipt logged within `RECEIPT_WINDOW`: a tick-off or "Bought" now is that trip.
+async fn receipt_has_it(tx: &mut PgConnection, item_id: Uuid) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT COALESCE((SELECT kind = 'BOUGHT' AND source = 'receipt' AND at > now() - interval '{RECEIPT_WINDOW}'
+                          FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1), FALSE)"
+    ))
+    .bind(item_id)
+    .fetch_one(tx)
+    .await?)
+}
+
+/// A purchase from a receipt ticks the item's list line (the one on the receipt's store first) like a tick-off
+/// does, and drops its unticked twins on other lists. Returns the line it ticked.
+async fn tick_for_receipt(tx: &mut PgConnection, item_id: Uuid, list_id: Option<Uuid>) -> AppResult<Option<Uuid>> {
+    let entry: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM list_entries WHERE item_id = $1 AND NOT checked ORDER BY (list_id IS NOT DISTINCT FROM $2) DESC, added_at LIMIT 1")
+            .bind(item_id)
+            .bind(list_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(entry) = entry else { return Ok(None) };
+    sqlx::query("UPDATE list_entries SET checked = TRUE, checked_at = now() WHERE id = $1").bind(entry).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND id <> $2 AND NOT checked").bind(item_id).bind(entry).execute(&mut *tx).await?;
+    Ok(Some(entry))
+}
+
+/// Take back one purchase a receipt logged: the event goes, the list line it ticked is unticked and the
+/// item's state follows what is left in its history. A line someone else un-ticked or removed meanwhile is left alone.
+pub async fn undo_receipt_purchase(tx: &mut PgConnection, item_id: Uuid, event_id: i64, entry: Option<Uuid>) -> AppResult<()> {
+    lock_item(&mut *tx, item_id).await?;
+    let gone = sqlx::query("DELETE FROM item_events WHERE id = $1 AND source = 'receipt'").bind(event_id).execute(&mut *tx).await?.rows_affected();
+    if gone == 0 {
+        return Ok(());
+    }
+    if let Some(entry) = entry {
+        sqlx::query("UPDATE list_entries SET checked = FALSE, checked_at = NULL WHERE id = $1 AND checked").bind(entry).execute(&mut *tx).await?;
+    }
+    state_from_log(&mut *tx, item_id).await
+}
+
+/// An item for a name a person typed in the receipt review: the one that exists (exact name or plural), else a new one
+/// with a guessed aisle. Returns its id and whether it was made now.
+pub async fn item_for_receipt(tx: &mut PgConnection, raw: &str) -> AppResult<(Uuid, bool)> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.chars().count() > 120 || raw.chars().any(char::is_control) {
+        return Err(AppError::Invalid("item must be 1-120 characters"));
+    }
+    if let Some((id, _, _)) = find_item(&mut *tx, raw).await? {
+        return Ok((id, false));
+    }
+    Ok((new_item(&mut *tx, raw, &names::variants(raw)[0]).await?, true))
+}
+
+/// Catalog items for the receipt review's "choose an item": names, plurals and prefixes; no query = the most bought.
+pub async fn search_items(db: &PgPool, q: &str) -> AppResult<Vec<(Uuid, String)>> {
+    let key = names::key(q);
+    if key.is_empty() {
+        return Ok(sqlx::query_as(
+            "SELECT i.id, i.name FROM items i LEFT JOIN item_events e ON e.item_id = i.id AND e.kind = 'BOUGHT' GROUP BY i.id ORDER BY count(e.id) DESC, i.name LIMIT 20",
+        )
+        .fetch_all(db)
+        .await?);
+    }
+    let like = format!("%{}%", key.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    Ok(sqlx::query_as(
+        "SELECT id, name FROM items WHERE name_key LIKE $1 OR name_key = ANY($2)
+          ORDER BY (name_key = $3) DESC, (name_key LIKE $3 || '%') DESC, length(name_key), name LIMIT 20",
+    )
+    .bind(like)
+    .bind(names::variants(&key))
+    .bind(&key)
+    .fetch_all(db)
+    .await?)
 }
 
 /// First-time setup: every staple nobody has marked yet is assumed to be in the house.

@@ -73,6 +73,9 @@ pub struct Parsed {
     pub id: Option<String>,
     pub when: Option<When>,
     pub total_cents: Option<i64>,
+    pub subtotal_cents: Option<i64>,
+    /// Sum of the negative-priced lines (discounts, coupons) that were skipped.
+    pub discount_cents: i64,
     pub lines: Vec<Line>,
     /// Lines recognised as not items (tax, tender, savings, fees).
     pub skipped: usize,
@@ -281,7 +284,8 @@ const NOISE_START: [&str; 30] = [
     "circle",
 ];
 /// Phrases that make a line a fee wherever they appear.
-const NOISE_ANYWHERE: [&str; 4] = ["bag fee", "bag charge", "bottle deposit", "crv"];
+const NOISE_ANYWHERE: &[&str] =
+    &["bag fee", "bag charge", "bottle deposit", "crv", "redcard", "debit", "mastercard", "amex", "visa", "change due", "cash tend", "auth code"];
 
 fn words_of(s: &str) -> Vec<String> {
     s.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).filter(|w| !w.is_empty()).collect()
@@ -413,15 +417,145 @@ fn modifier(line: &str) -> Option<Modifier> {
     Some(Modifier::Weight { size: format!("{} {}", first, unit), price })
 }
 
+/// OCR often turns 0 into O, 1 into l or I, 5 into S in numbers, glues the tax flag to the price ("3.49F")
+/// or writes the decimal point as a comma. Only tokens shaped like a price, date or time are touched, and only
+/// when every character could be a digit: names are never rewritten.
+fn fix_token(tok: &str) -> String {
+    let shaped = tok.chars().any(|c| matches!(c, '.' | ',' | '/' | ':')) && tok.chars().filter(char::is_ascii_digit).count() >= 2;
+    if !shaped || !tok.chars().all(|c| c.is_ascii_digit() || "$-.,/:OoIl|SsBb*".contains(c)) {
+        return tok.to_string();
+    }
+    let mut t: String = tok
+        .chars()
+        .map(|c| match c {
+            'O' | 'o' => '0',
+            'I' | 'l' | '|' => '1',
+            'S' | 's' => '5',
+            'B' | 'b' => '8',
+            c => c,
+        })
+        .collect();
+    // 3,49 -> 3.49 (two digits after the last comma, no point anywhere)
+    if !t.contains('.') {
+        if let Some((a, b)) = t.rsplit_once(',') {
+            if b.len() == 2 && b.bytes().all(|x| x.is_ascii_digit()) && !a.is_empty() {
+                t = format!("{a}.{b}");
+            }
+        }
+    }
+    t
+}
+
+/// A line with its numeric-looking tokens repaired and a glued tax flag split off ("3.49F" -> "3.49 F").
+fn fix_line(line: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for tok in line.split_whitespace() {
+        let t = fix_token(tok);
+        let split = t.char_indices().last().filter(|(i, c)| *i > 3 && (c.is_ascii_alphabetic() || *c == '*') && price_token(&t[..*i]).is_some());
+        match split {
+            Some((i, _)) => {
+                out.push(t[..i].to_string());
+                out.push(t[i..].to_string());
+            }
+            None => out.push(t),
+        }
+    }
+    out.join(" ")
+}
+
+const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+fn month_of(tok: &str) -> Option<u32> {
+    let t = tok.trim_matches(|c: char| !c.is_ascii_alphabetic()).to_lowercase();
+    if t.len() < 3 || t.len() > 9 {
+        return None;
+    }
+    MONTHS.iter().position(|m| m.starts_with(&t)).map(|i| i as u32 + 1)
+}
+
+fn plausible_year(d: &NaiveDate) -> bool {
+    let this = Utc::now().date_naive();
+    *d >= NaiveDate::from_ymd_opt(2015, 1, 1).expect("date") && *d <= this + Duration::days(366)
+}
+
+/// Every date a line says: "12/14/2026", "2026-12-14", "Dec 14, 2026", "14 Dec 2026" (a year is required: never a guess).
+fn dates_in_line(toks: &[&str]) -> Vec<NaiveDate> {
+    let mut out = vec![];
+    let num = |t: &str| t.trim_matches(|c: char| !c.is_ascii_alphanumeric()).parse::<u32>().ok();
+    for (i, t) in toks.iter().enumerate() {
+        if let Some(d) = date_in(t).filter(plausible_year) {
+            out.push(d);
+        }
+        if let Some(m) = month_of(t) {
+            let (a, b) = (toks.get(i + 1).and_then(|x| num(x)), toks.get(i + 2).and_then(|x| num(x)));
+            if let (Some(day), Some(y)) = (a, b) {
+                let y = if y < 100 { y as i32 + 2000 } else { y as i32 };
+                if let Some(d) = NaiveDate::from_ymd_opt(y, m, day).filter(plausible_year) {
+                    out.push(d);
+                }
+            }
+            if i > 0 {
+                if let (Some(day), Some(y)) = (num(toks[i - 1]), toks.get(i + 1).and_then(|x| num(x))) {
+                    let y = if y < 100 { y as i32 + 2000 } else { y as i32 };
+                    if let Some(d) = NaiveDate::from_ymd_opt(y, m, day).filter(plausible_year) {
+                        out.push(d);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every plausible date the text prints (repaired like a line of a receipt).
+pub fn dates_of_text(text: &str) -> Vec<NaiveDate> {
+    text.lines()
+        .flat_map(|l| dates_in_line(&fix_line(l).split_whitespace().map(str::to_string).collect::<Vec<_>>().iter().map(String::as_str).collect::<Vec<_>>()))
+        .collect()
+}
+
+/// Every price token the text prints, in signed cents.
+pub fn price_tokens(text: &str) -> Vec<i64> {
+    text.lines().flat_map(|l| fix_line(l).split_whitespace().filter_map(price_token).collect::<Vec<_>>()).collect()
+}
+
+/// A date printed next to these words is not the purchase date (an offer, a return limit, an expiry).
+fn other_date_context(lower: &str) -> bool {
+    [
+        "exp",
+        "valid",
+        "thru",
+        "through",
+        "return by",
+        "returns",
+        "sell by",
+        "use by",
+        "best by",
+        "offer ends",
+        "ends ",
+        "good ",
+        "until",
+        "must be",
+        "redeem",
+        "by ",
+    ]
+    .iter()
+    .any(|w| lower.contains(w))
+}
+
 /// A receipt's text, line by line. Reads what is certain and leaves the rest; never guesses a
 /// date or an id (a missing one stays None and the caller asks for it).
 pub fn parse_text(text: &str) -> Parsed {
     let mut out = Parsed::default();
-    let mut date: Option<NaiveDate> = None;
-    let mut time: Option<NaiveTime> = None;
+    // Date and time candidates (line number, value, other-purpose context, line has a time). The purchase date is the
+    // first one not printed next to an expiry, offer or return limit, preferring a line that also has a time.
+    let mut dates: Vec<(usize, NaiveDate, bool, bool)> = vec![];
+    let mut times: Vec<(usize, NaiveTime, bool)> = vec![];
     // A name printed on a line of its own, waiting for the weight line under it.
     let mut name_only: Option<String> = None;
     for (n, line) in text.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate() {
+        let fixed = fix_line(line);
+        let line = fixed.as_str();
         let upper = line.to_uppercase();
         if n < 12 && out.retailer.is_none() {
             out.retailer = ["FRED MEYER", "KROGER", "COSTCO", "TARGET"].iter().find(|k| upper.contains(*k)).and_then(|k| retailer_key(k));
@@ -430,13 +564,19 @@ pub fn parse_text(text: &str) -> Parsed {
             out.id = costco_id(line).or_else(|| id_after(line));
         }
         let toks: Vec<&str> = line.split_whitespace().collect();
+        let other = other_date_context(&line.to_lowercase());
+        let on_line = dates_in_line(&toks);
+        let mut line_time = None;
         for (i, t) in toks.iter().enumerate() {
-            if date.is_none() {
-                date = date_in(t);
+            if line_time.is_none() && t.contains(':') {
+                line_time = time_in(t, toks.get(i + 1).copied());
             }
-            if time.is_none() && t.contains(':') {
-                time = time_in(t, toks.get(i + 1).copied());
-            }
+        }
+        for d in on_line {
+            dates.push((n, d, other, line_time.is_some()));
+        }
+        if let Some(t) = line_time {
+            times.push((n, t, other));
         }
         match modifier(line) {
             Some(Modifier::Quantity(q)) => {
@@ -472,6 +612,14 @@ pub fn parse_text(text: &str) -> Parsed {
             name_only = None;
             continue;
         }
+        if first.first().map(String::as_str) == Some("subtotal") || has_run(&first, "sub total", true) {
+            if let Some((p, _)) = price_and_rest(&toks) {
+                out.subtotal_cents = Some(p);
+            }
+            out.skipped += 1;
+            name_only = None;
+            continue;
+        }
         match item_line(line) {
             Some(Ok(l)) => {
                 out.lines.push(l);
@@ -479,6 +627,9 @@ pub fn parse_text(text: &str) -> Parsed {
             }
             Some(Err(())) => {
                 out.skipped += 1;
+                if let Some((p, _)) = price_and_rest(&toks).filter(|(p, _)| *p < 0) {
+                    out.discount_cents += -p;
+                }
                 name_only = None;
             }
             None => {
@@ -486,7 +637,9 @@ pub fn parse_text(text: &str) -> Parsed {
             }
         }
     }
-    out.when = date.map(|d| When::Local(d.and_time(time.unwrap_or_else(|| NaiveTime::from_hms_opt(12, 0, 0).expect("noon")))));
+    let chosen = dates.iter().find(|(_, _, other, has_time)| !other && *has_time).or_else(|| dates.iter().find(|(_, _, other, _)| !other));
+    let time = chosen.and_then(|(n, ..)| times.iter().find(|(tn, ..)| tn == n)).or_else(|| times.iter().find(|(_, _, other)| !other)).map(|t| t.1);
+    out.when = chosen.map(|(_, d, ..)| When::Local(d.and_time(time.unwrap_or_else(|| NaiveTime::from_hms_opt(12, 0, 0).expect("noon")))));
     out
 }
 
@@ -669,14 +822,17 @@ pub struct Ingest<'a> {
     pub tz: &'a str,
 }
 
-struct Prepared {
-    line: Line,
-    key: String,
-    code: Option<(products::Source, String, Normalized)>,
+pub(crate) struct Prepared {
+    pub(crate) line: Line,
+    pub(crate) key: String,
+    pub(crate) code: Option<(products::Source, String, Normalized)>,
 }
 
 impl Prepared {
-    fn gtin(&self) -> Option<String> {
+    pub(crate) fn new(retailer: &str, line: Line) -> Prepared {
+        Prepared { key: name_key(&line.name), code: code_of(retailer, &line), line }
+    }
+    pub(crate) fn gtin(&self) -> Option<String> {
         self.code.as_ref().and_then(|(_, _, n)| n.as_ref().ok().cloned())
     }
     fn code_key(&self) -> Option<String> {
@@ -684,7 +840,7 @@ impl Prepared {
     }
 }
 
-type ItemRow = (Uuid, String, String);
+pub(crate) type ItemRow = (Uuid, String, String);
 
 /// The list a retailer's purchases are put down to (events carry it), if the household has one.
 async fn list_for(tx: &mut PgConnection, retailer: &str) -> AppResult<Option<Uuid>> {
@@ -696,7 +852,7 @@ async fn list_for(tx: &mut PgConnection, retailer: &str) -> AppResult<Option<Uui
 }
 
 /// One BOUGHT for an item per receipt, however many lines say so.
-async fn buy(tx: &mut PgConnection, receipt_id: Uuid, at: DateTime<Utc>, list: Option<Uuid>, item: Uuid) -> AppResult<(&'static str, i64)> {
+async fn buy(tx: &mut PgConnection, receipt_id: Uuid, at: DateTime<Utc>, list: Option<Uuid>, item: Uuid) -> AppResult<(&'static str, i64, Option<Uuid>)> {
     let same: Option<i64> = sqlx::query_scalar(
         "SELECT event_id FROM receipt_lines WHERE receipt_id = $1 AND item_id = $2 AND status IN ('bought', 'covered') AND event_id IS NOT NULL LIMIT 1",
     )
@@ -705,11 +861,11 @@ async fn buy(tx: &mut PgConnection, receipt_id: Uuid, at: DateTime<Utc>, list: O
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(ev) = same {
-        return Ok(("covered", ev));
+        return Ok(("covered", ev, None));
     }
     Ok(match store::bought_from_receipt(tx, item, at, list).await? {
-        ReceiptBuy::Recorded(id) => ("bought", id),
-        ReceiptBuy::Covered(id) => ("covered", id),
+        ReceiptBuy::Recorded(id, entry) => ("bought", id, entry),
+        ReceiptBuy::Covered(id) => ("covered", id, None),
     })
 }
 
@@ -727,7 +883,7 @@ async fn alias(tx: &mut PgConnection, retailer: &str, p: &Prepared) -> AppResult
     Ok(["gtin", "code", "name"].iter().find_map(|k| rows.iter().find(|(kind, _)| kind == k).map(|(_, item)| *item)))
 }
 
-async fn decide(tx: &mut PgConnection, retailer: &str, p: &Prepared, items: &[ItemRow]) -> AppResult<Decision> {
+pub(crate) async fn decide(tx: &mut PgConnection, retailer: &str, p: &Prepared, items: &[ItemRow]) -> AppResult<Decision> {
     match alias(tx, retailer, p).await? {
         Some(None) => return Ok(Decision::Ignore),
         Some(Some(item)) => return Ok(Decision::Item(item, "alias")),
@@ -741,7 +897,7 @@ async fn decide(tx: &mut PgConnection, retailer: &str, p: &Prepared, items: &[It
     Ok(combine(&by_gtin, by_name, suggest(&p.key, items)))
 }
 
-async fn all_items(tx: &mut PgConnection) -> AppResult<Vec<ItemRow>> {
+pub(crate) async fn all_items(tx: &mut PgConnection) -> AppResult<Vec<ItemRow>> {
     Ok(sqlx::query_as("SELECT id, name, name_key FROM items").fetch_all(tx).await?)
 }
 
@@ -782,7 +938,7 @@ pub async fn ingest(db: &PgPool, req: Ingest<'_>) -> AppResult<Value> {
         if p.lines.len() > MAX_LINES {
             return Err(AppError::Invalid("too many lines in one receipt"));
         }
-        reports.push(ingest_one(db, &retailer, format, when, p, req.who, req.tz).await?);
+        reports.push(ingest_one(db, &retailer, format, when, p, req.who, req.tz, &[]).await?);
     }
     let sum = |k: &str| reports.iter().map(|r| r["counts"][k].as_i64().unwrap_or(0)).sum::<i64>();
     let counts = json!({ "lines": sum("lines"), "bought": sum("bought"), "covered": sum("covered"), "pending": sum("pending"), "ignored": sum("ignored") });
@@ -790,8 +946,87 @@ pub async fn ingest(db: &PgPool, req: Ingest<'_>) -> AppResult<Value> {
     Ok(json!({ "duplicate": duplicate, "counts": counts, "receipts": reports }))
 }
 
-async fn ingest_one(db: &PgPool, retailer: &str, format: &str, when: When, p: Parsed, who: &str, tz: &str) -> AppResult<Value> {
+/// What a person decided for a line before the receipt was written (the photo review's confirm).
+#[derive(Clone, Debug)]
+pub struct Forced {
+    pub pick: Pick,
+    pub remember: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum Pick {
+    Item(Uuid),
+    /// An item for this name: the existing one, else a new one.
+    New(String),
+    Ignore,
+}
+
+/// Receipts are written one at a time: the id/no-id duplicate check, the "same trip from another source" window and
+/// the per-item purchase check then never race each other (a household makes a few receipts a week).
+async fn receipt_turn(tx: &mut PgConnection) -> AppResult<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(7331001)").execute(tx).await?;
+    Ok(())
+}
+
+/// A person's "remember this" for a printed line: its GTIN, code and printed name now mean `item` (None: not an item).
+async fn remember_line(
+    tx: &mut PgConnection,
+    retailer: &str,
+    key: &str,
+    gtin: Option<String>,
+    code_key: Option<String>,
+    item: Option<Uuid>,
+    who: &str,
+) -> AppResult<()> {
+    for (kind, k) in [("gtin", gtin), ("code", code_key), ("name", (!key.is_empty()).then(|| format!("{retailer}:{key}")))] {
+        let Some(k) = k else { continue };
+        sqlx::query(
+            "INSERT INTO receipt_aliases (kind, key, item_id, confirmed_by) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (kind, key) DO UPDATE SET item_id = EXCLUDED.item_id, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = now()",
+        )
+        .bind(kind)
+        .bind(k)
+        .bind(item)
+        .bind(who)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// What a line cost, per item, store and day (price history). The same price on the same day is one row.
+async fn note_price(tx: &mut PgConnection, receipt: Uuid, retailer: &str, day: &str, item: Uuid, gtin: Option<&str>, line: &Line) -> AppResult<()> {
+    let Some(cents) = line.price_cents.filter(|c| *c > 0 && *c <= 10_000_000) else { return Ok(()) };
+    sqlx::query(
+        "INSERT INTO price_observations (item_id, gtin14, retailer, day, cents, quantity, size, receipt_id)
+         VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8) ON CONFLICT (item_id, retailer, day, cents) DO NOTHING",
+    )
+    .bind(item)
+    .bind(gtin)
+    .bind(retailer)
+    .bind(day)
+    .bind(cents as i32)
+    .bind(line.quantity.clamp(1, 999))
+    .bind(&line.size)
+    .bind(receipt)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn ingest_one(
+    db: &PgPool,
+    retailer: &str,
+    format: &str,
+    when: When,
+    p: Parsed,
+    who: &str,
+    tz: &str,
+    forced: &[Option<Forced>],
+) -> AppResult<Value> {
     let mut tx = db.begin().await?;
+    receipt_turn(&mut tx).await?;
     let (at, day): (DateTime<Utc>, String) = match &when {
         When::Utc(t) => (*t, t.format("%Y-%m-%d").to_string()),
         When::Local(n) => (sqlx::query_scalar("SELECT ($1::timestamp AT TIME ZONE $2)").bind(*n).bind(tz).fetch_one(&mut *tx).await?, n.date().to_string()),
@@ -829,8 +1064,8 @@ async fn ingest_one(db: &PgPool, retailer: &str, format: &str, when: When, p: Pa
         return report(&mut tx, known, true, 0).await;
     }
     let id: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO receipts (retailer, receipt_key, content_hash, format, purchased_at, total_cents, ingested_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (retailer, receipt_key) DO NOTHING RETURNING id",
+        "INSERT INTO receipts (retailer, receipt_key, content_hash, format, purchased_at, total_cents, ingested_by, day)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date) ON CONFLICT (retailer, receipt_key) DO NOTHING RETURNING id",
     )
     .bind(retailer)
     .bind(&key)
@@ -839,6 +1074,7 @@ async fn ingest_one(db: &PgPool, retailer: &str, format: &str, when: When, p: Pa
     .bind(at)
     .bind(p.total_cents.and_then(|c| i32::try_from(c).ok()))
     .bind(who)
+    .bind(&day)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(id) = id else {
@@ -851,23 +1087,36 @@ async fn ingest_one(db: &PgPool, retailer: &str, format: &str, when: When, p: Pa
     let items = all_items(&mut tx).await?;
     let list = list_for(&mut tx, retailer).await?;
     for (n, x) in prepared.iter().enumerate() {
-        let decision = decide(&mut tx, retailer, x, &items).await?;
-        let (status, item, how, event, candidates): (&str, Option<Uuid>, Option<&str>, Option<i64>, Vec<Uuid>) = match decision {
-            Decision::Item(item, how) => {
-                let (status, ev) = buy(&mut tx, id, at, list, item).await?;
-                (status, Some(item), Some(how), Some(ev), vec![])
-            }
-            Decision::Ignore => ("ignored", None, Some("alias"), None, vec![]),
-            Decision::Ask(c) => ("pending", None, None, None, c),
+        let force = forced.get(n).and_then(Option::as_ref);
+        let decision = match force.map(|f| &f.pick) {
+            Some(Pick::Item(i)) => Decision::Item(*i, "person"),
+            Some(Pick::New(name)) => Decision::Item(store::item_for_receipt(&mut tx, name).await?.0, "person"),
+            Some(Pick::Ignore) => Decision::Ignore,
+            None => decide(&mut tx, retailer, x, &items).await?,
         };
+        #[allow(clippy::type_complexity)]
+        let (status, item, how, event, candidates, entry): (&str, Option<Uuid>, Option<&str>, Option<i64>, Vec<Uuid>, Option<Uuid>) = match decision {
+            Decision::Item(item, how) => {
+                let (status, ev, entry) = buy(&mut tx, id, at, list, item).await?;
+                (status, Some(item), Some(how), Some(ev), vec![], entry)
+            }
+            Decision::Ignore => ("ignored", None, Some(if force.is_some() { "person" } else { "alias" }), None, vec![], None),
+            Decision::Ask(c) => ("pending", None, None, None, c, None),
+        };
+        if let Some(item) = item {
+            note_price(&mut tx, id, retailer, &day, item, x.gtin().as_deref(), &x.line).await?;
+        }
+        if force.is_some_and(|f| f.remember) {
+            remember_line(&mut tx, retailer, &x.key, x.gtin(), x.code_key(), item, who).await?;
+        }
         let (source, raw_code) = match &x.code {
             Some((s, raw, _)) => (Some(s.as_str()), Some(raw.as_str())),
             None => (None, None),
         };
         sqlx::query(
             "INSERT INTO receipt_lines (receipt_id, line_no, raw, name, key, quantity, size, price_cents, raw_code, code_source, gtin14,
-                                        item_id, match_how, status, candidates, event_id, resolved_at, resolved_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, CASE WHEN $14 = 'pending' THEN NULL ELSE now() END, $17)",
+                                        item_id, match_how, status, candidates, event_id, resolved_at, resolved_by, entry_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, CASE WHEN $14 = 'pending' THEN NULL ELSE now() END, $17, $18)",
         )
         .bind(id)
         .bind(n as i32 + 1)
@@ -886,6 +1135,7 @@ async fn ingest_one(db: &PgPool, retailer: &str, format: &str, when: When, p: Pa
         .bind(&candidates)
         .bind(event)
         .bind(if status == "pending" { "" } else { who })
+        .bind(entry)
         .execute(&mut *tx)
         .await?;
     }
@@ -1005,6 +1255,10 @@ struct Waiting {
     code_source: Option<String>,
     gtin14: Option<String>,
     status: String,
+    price_cents: Option<i32>,
+    quantity: i32,
+    size: String,
+    name: String,
 }
 
 impl Waiting {
@@ -1024,8 +1278,9 @@ pub enum Answer {
 /// waiting line with the same ones is settled the same way.
 pub async fn answer(db: &PgPool, line_id: Uuid, answer: Answer, remember: bool, who: &str) -> AppResult<Value> {
     let mut tx = db.begin().await?;
+    receipt_turn(&mut tx).await?;
     let line: Waiting = sqlx::query_as(
-        "SELECT l.id, l.receipt_id, r.retailer, r.purchased_at, l.key, l.raw_code, l.code_source, l.gtin14, l.status
+        "SELECT l.id, l.receipt_id, r.retailer, r.purchased_at, l.key, l.raw_code, l.code_source, l.gtin14, l.status, l.price_cents, l.quantity, l.size, l.name
            FROM receipt_lines l JOIN receipts r ON r.id = l.receipt_id WHERE l.id = $1 FOR UPDATE OF l",
     )
     .bind(line_id)
@@ -1048,23 +1303,9 @@ pub async fn answer(db: &PgPool, line_id: Uuid, answer: Answer, remember: bool, 
     settle(&mut tx, &line, item, "person", who).await?;
     let mut also = 0;
     if remember {
-        for (kind, key) in
-            [("gtin", line.gtin14.clone()), ("code", line.code_key()), ("name", (!line.key.is_empty()).then(|| format!("{}:{}", line.retailer, line.key)))]
-        {
-            let Some(key) = key else { continue };
-            sqlx::query(
-                "INSERT INTO receipt_aliases (kind, key, item_id, confirmed_by) VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (kind, key) DO UPDATE SET item_id = EXCLUDED.item_id, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = now()",
-            )
-            .bind(kind)
-            .bind(key)
-            .bind(item)
-            .bind(who)
-            .execute(&mut *tx)
-            .await?;
-        }
+        remember_line(&mut tx, &line.retailer, &line.key, line.gtin14.clone(), line.code_key(), item, who).await?;
         let others: Vec<Waiting> = sqlx::query_as(
-            "SELECT l.id, l.receipt_id, r.retailer, r.purchased_at, l.key, l.raw_code, l.code_source, l.gtin14, l.status
+            "SELECT l.id, l.receipt_id, r.retailer, r.purchased_at, l.key, l.raw_code, l.code_source, l.gtin14, l.status, l.price_cents, l.quantity, l.size, l.name
                FROM receipt_lines l JOIN receipts r ON r.id = l.receipt_id
               WHERE l.status = 'pending' AND l.id <> $1
                 AND (($2::text IS NOT NULL AND l.gtin14 = $2)
@@ -1091,16 +1332,30 @@ pub async fn answer(db: &PgPool, line_id: Uuid, answer: Answer, remember: bool, 
 
 /// Settle one waiting line: a purchase for `item`, or ignored when there is none.
 async fn settle(tx: &mut PgConnection, line: &Waiting, item: Option<Uuid>, how: &str, who: &str) -> AppResult<()> {
-    let (status, event) = match item {
+    let (status, event, entry) = match item {
         Some(item) => {
             let list = list_for(&mut *tx, &line.retailer).await?;
-            let (s, ev) = buy(&mut *tx, line.receipt_id, line.purchased_at, list, item).await?;
-            (s, Some(ev))
+            let (s, ev, entry) = buy(&mut *tx, line.receipt_id, line.purchased_at, list, item).await?;
+            let day: String = sqlx::query_scalar("SELECT to_char(COALESCE(day, purchased_at::date), 'YYYY-MM-DD') FROM receipts WHERE id = $1")
+                .bind(line.receipt_id)
+                .fetch_one(&mut *tx)
+                .await?;
+            let priced = Line {
+                raw: String::new(),
+                name: line.name.clone(),
+                quantity: line.quantity,
+                size: line.size.clone(),
+                price_cents: line.price_cents.map(i64::from),
+                code: None,
+                kroger_upc: false,
+            };
+            note_price(&mut *tx, line.receipt_id, &line.retailer, &day, item, line.gtin14.as_deref(), &priced).await?;
+            (s, Some(ev), entry)
         }
-        None => ("ignored", None),
+        None => ("ignored", None, None),
     };
     sqlx::query(
-        "UPDATE receipt_lines SET status = $2, item_id = $3, match_how = $4, event_id = $5, candidates = '{}', resolved_at = now(), resolved_by = $6 WHERE id = $1",
+        "UPDATE receipt_lines SET status = $2, item_id = $3, match_how = $4, event_id = $5, candidates = '{}', resolved_at = now(), resolved_by = $6, entry_id = $7 WHERE id = $1",
     )
     .bind(line.id)
     .bind(status)
@@ -1108,6 +1363,7 @@ async fn settle(tx: &mut PgConnection, line: &Waiting, item: Option<Uuid>, how: 
     .bind(how)
     .bind(event)
     .bind(who)
+    .bind(entry)
     .execute(tx)
     .await?;
     Ok(())
@@ -1117,8 +1373,64 @@ async fn settle(tx: &mut PgConnection, line: &Waiting, item: Option<Uuid>, how: 
 // Routes.
 // ---------------------------------------------------------------------------
 
+/// Take a receipt back: its purchases leave the history, its ticked list lines are unticked, its prices go and the
+/// receipt is deleted (a photo scan it came from is `ready` again). A purchase another receipt of the same trip was
+/// covered by stays (that receipt still says it happened).
+pub async fn undo(db: &PgPool, receipt_id: Uuid) -> AppResult<Value> {
+    let mut tx = db.begin().await?;
+    receipt_turn(&mut tx).await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM receipts WHERE id = $1)").bind(receipt_id).fetch_one(&mut *tx).await?;
+    if !exists {
+        return Err(AppError::NotFound("no such receipt"));
+    }
+    let rows: Vec<(Uuid, i64, Option<Uuid>)> =
+        sqlx::query_as("SELECT item_id, event_id, entry_id FROM receipt_lines WHERE receipt_id = $1 AND status = 'bought' AND item_id IS NOT NULL AND event_id IS NOT NULL ORDER BY line_no")
+            .bind(receipt_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let (mut taken, mut kept) = (0, 0);
+    for (item, event, entry) in rows {
+        let other: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM receipt_lines WHERE event_id = $1 AND receipt_id <> $2)")
+            .bind(event)
+            .bind(receipt_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if other {
+            kept += 1;
+            continue;
+        }
+        store::undo_receipt_purchase(&mut tx, item, event, entry).await?;
+        taken += 1;
+    }
+    sqlx::query("UPDATE receipt_scans SET state = 'ready', receipt_id = NULL, updated_at = now() WHERE receipt_id = $1")
+        .bind(receipt_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM receipts WHERE id = $1").bind(receipt_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(json!({ "undone": true, "counts": { "bought": taken, "kept": kept } }))
+}
+
+async fn undo_route(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    Ok(Json(undo(&app.db, id).await?))
+}
+
+/// What an item cost on the receipts (newest first).
+async fn item_prices(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    let rows: Vec<(String, chrono::NaiveDate, i32, i32, String)> =
+        sqlx::query_as("SELECT retailer, day, cents, quantity, size FROM price_observations WHERE item_id = $1 ORDER BY day DESC, id DESC LIMIT 100")
+            .bind(id)
+            .fetch_all(&app.db)
+            .await?;
+    Ok(Json(
+        json!({ "prices": rows.into_iter().map(|(r, d, c, q, s)| json!({ "retailer": r, "day": d.to_string(), "cents": c, "quantity": q, "size": s })).collect::<Vec<_>>() }),
+    ))
+}
+
 pub(crate) fn routes() -> Router<App> {
     Router::new()
+        .route("/api/v1/receipts/{id}/undo", post(undo_route))
+        .route("/api/v1/items/{id}/prices", get(item_prices))
         .route("/api/v1/receipts", get(list).post(post_receipt))
         .route("/api/v1/receipts/review", get(review_queue))
         .route("/api/v1/receipts/lines/{id}/confirm", post(confirm))

@@ -2,14 +2,17 @@ pub mod diet;
 pub mod enrich;
 pub mod error;
 mod idem;
+pub mod jobs;
 pub mod keys;
 pub mod kroger;
 pub mod names;
+pub mod ocr;
 pub mod products;
 pub mod receipts;
 pub mod recipes;
 pub mod reconcile;
 pub mod replenish;
+pub mod scan;
 pub mod store;
 pub mod substitutes;
 pub mod voice;
@@ -65,6 +68,8 @@ pub(crate) struct App {
     pub(crate) keys: Arc<keys::KeyRing>,
     /// Takes turns for requests that carry an `X-Request-Id` (see `idem`).
     pub(crate) idem_turn: Arc<tokio::sync::Mutex<()>>,
+    /// Photo receipts: where photos live, tesseract, the optional job runner.
+    pub(crate) scan: Arc<scan::ScanCfg>,
 }
 
 /// The inline style in index.html (paints the background before style.css loads).
@@ -168,12 +173,17 @@ pub fn router(db: PgPool, cfg: Config) -> Router {
 }
 
 /// `router` plus scoped keys (`keys.rs`). With an empty ring it is the same router.
-pub fn router_with_keys(db: PgPool, mut cfg: Config, keys: keys::KeyRing) -> Router {
+pub fn router_with_keys(db: PgPool, cfg: Config, keys: keys::KeyRing) -> Router {
+    router_full(db, cfg, keys, Arc::new(scan::ScanCfg::from_env()))
+}
+
+/// Everything configurable, including the photo pipeline (tests pass their own).
+pub fn router_full(db: PgPool, mut cfg: Config, keys: keys::KeyRing, scan: Arc<scan::ScanCfg>) -> Router {
     let web = ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true);
     cfg.kern_origin = cfg.kern_origin.as_deref().and_then(valid_origin);
     let csp = HeaderValue::from_str(&content_security_policy(cfg.kern_origin.as_deref())).expect("csp is ascii");
     let kroger = cfg.kroger.clone().map(|s| Arc::new(kroger::Kroger::new(s)));
-    let app = App { db, cfg: Arc::new(cfg), csp, kroger, keys: Arc::new(keys), idem_turn: Arc::default() };
+    let app = App { db, cfg: Arc::new(cfg), csp, kroger, keys: Arc::new(keys), idem_turn: Arc::default(), scan };
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/lists", get(lists).post(create_list))
@@ -225,6 +235,7 @@ pub fn router_with_keys(db: PgPool, mut cfg: Config, keys: keys::KeyRing) -> Rou
         .merge(substitutes::routes())
         .merge(diet::routes())
         .merge(receipts::routes())
+        .merge(scan::routes())
         .merge(replenish::routes())
         .fallback_service(web)
         .layer(middleware::from_fn_with_state(app.clone(), idem::replay))

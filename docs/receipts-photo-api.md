@@ -1,0 +1,105 @@
+# Photo receipts: API contract (WS3, sprint 2)
+
+Status: this file is the contract the server (`src/scan.rs`, `src/receipts.rs`) and the phone app
+(`web/src/scan*.ts`) are built against. The server may add fields; the phone ignores unknown ones.
+All routes need the API key like every `/api/` route. Money is integer cents. Dates are the household's
+local day (`KB_TZ`) as `YYYY-MM-DD`.
+
+## Capability
+
+`GET /api/v1/receipts/capture` -> `{ "enabled": true|false, "reason": null | "no tesseract" | "no image folder", "maxBytes": 12582912 }`
+The phone shows "Scan a receipt" only when `enabled` (it also hides it when the call fails offline, but keeps any
+photo already queued on the phone).
+
+## Upload (idempotent: the id is made on the phone when the photo is taken)
+
+`PUT /api/v1/receipts/scans/{uuid}`   body = the image bytes, `Content-Type: image/jpeg | image/png | image/webp`
+-> `202 { "id", "state": "queued" }`   (the same id again: `200` and the current view; nothing is read twice)
+Errors: `413` too big, `415` not a picture the server can read, `503 {detail}` capture is off.
+The phone downscales to at most 2000 px on the long side and re-encodes JPEG (quality about 0.85) before upload.
+
+## Progress and result
+
+`GET /api/v1/receipts/scans/{id}` -> View, `GET /api/v1/receipts/scans` -> `{ "scans": [View] }` (open ones, newest first).
+
+```
+View = {
+  "id": uuid,
+  "state": "queued" | "reading" | "extracting" | "ready" | "failed" | "confirmed" | "discarded",
+  "step": "Waiting" | "Reading the photo" | "Sorting the lines" | "Ready to check" | "Couldn't read it",   // words for the phone
+  "createdAt": iso, "error": null | "short sentence for a person",
+  "receiptId": null | uuid,           // set once confirmed
+  "proposal": null | Proposal         // present when state is ready (or confirmed)
+}
+Proposal = {
+  "retailer": "fred_meyer" | "costco" | "target" | other snake_case | null,
+  "purchasedAt": "2026-12-14" | null,           // null = could not be read: the person must give it
+  "time": "17:42" | null,
+  "totalCents": int | null, "subtotalCents": int | null,
+  "sumCents": int,                              // sum of the line prices read
+  "checks": { "store": "ok" | "missing", "date": "ok" | "missing" | "odd", "arithmetic": "ok" | "off" | "unknown" },
+  "model": "off" | "used" | "failed" | "skipped",   // the optional local model step (see below)
+  "sameTrip": null | { "receiptId": uuid, "retailer": str, "purchasedAt": iso, "lines": int },   // looks like one already logged
+  "lines": [ Line ]
+}
+Line = {
+  "n": 1,                                       // 1-based, stable; the confirm call refers to it
+  "raw": "OATLY OAT MILK 64OZ 5.99 F",         // as read from the photo
+  "name": "OATLY OAT MILK", "quantity": 1, "size": "64OZ",
+  "priceCents": 599 | null, "code": "0019064664101" | null,
+  "item": null | { "id": uuid, "name": "Oat milk", "how": "name" | "gtin" | "alias" },   // the proposed match
+  "certain": true | false,                      // true only for the rules in docs/receipts.md section 3 (a person still confirms)
+  "candidates": [ { "id": uuid, "name": str } ],  // suggestions when not certain
+  "flags": [ "price" | "name" | "arithmetic" | "model" ],   // what to look at; "price": price unreadable or sum off, "model": the name came from the model
+  "onList": null | { "list": "Fred Meyer" },    // the matched item is on a shopping list now (confirming ticks it)
+  "ignored": false                              // a person said earlier this printed name is not an item (alias)
+}
+```
+
+## Choose an item
+
+`GET /api/v1/receipts/items?q=oat` -> `{ "items": [ { "id", "name" } ] }` (up to 20, names/plurals/prefixes; empty q = most used).
+
+## Confirm (this is the only call that changes stock)
+
+`POST /api/v1/receipts/scans/{id}/confirm`
+```
+{ "retailer": "fred_meyer", "purchasedAt": "2026-12-14", "time": "17:42" | null, "totalCents": int | null,
+  "lines": [
+    { "n": 1, "action": "item", "itemId": uuid, "name"?: str, "quantity"?: int, "priceCents"?: int | null, "remember"?: bool },
+    { "n": 2, "action": "ignore", "remember"?: bool },
+    { "n": 3, "action": "new", "itemName": "Oat milk", "name"?, "quantity"?, "priceCents"? }
+  ] }
+```
+Every line of the proposal must be answered or left out (left out = ignored, nothing remembered).
+-> `200 { "receiptId", "duplicate": false, "counts": { "bought", "covered", "ignored", "created" }, "ticked": ["Milk"], "stocked": ["Milk","Eggs"],
+        "lines": [ { "n", "status": "bought" | "covered" | "ignored", "item": { id, name } | null } ] }`
+`covered` = a purchase of that item was already logged within a day (a tick-off, a Pantry "Bought", or the same trip
+read from another source): no second purchase. Confirming a scan twice returns the first answer (`duplicate: true`).
+Errors: `422 {detail}` (no store or date, a date in the future, unknown item), `404`, `409` already discarded.
+
+## Undo
+
+`POST /api/v1/receipts/{receiptId}/undo` -> `{ "undone": true, "counts": { "bought": n } }`
+Takes back what that receipt did: its purchases leave the history, items go back to their earlier state, list lines it
+ticked are unticked, prices it recorded are dropped, the receipt is deleted and its scan is back to `ready` so it can be
+checked again (the photo is gone by then; the text and the reading stay). Allowed for any receipt.
+
+`POST /api/v1/receipts/scans/{id}/discard` -> `{ "discarded": true }` (the photo and the reading are deleted at once).
+
+## Prices
+
+`GET /api/v1/items/{id}/prices` -> `{ "prices": [ { "retailer", "day", "cents", "quantity", "size" } ] }` newest first (integer cents; the line total as printed,
+`quantity` as read). Written only when a receipt is confirmed or ingested with a certain match; never invented.
+
+## The optional model step (server side only, the phone never sees it)
+
+If `KERN_JOBS_URL` is set the server may send the OCR text to the local job runner (`receipt_extract`, see RULES2) and
+use its answer only after validating every field. `proposal.model` says what happened. Without the runner everything above
+works the same.
+
+## Retention (decided)
+
+The photo is stored only on the Kitchen Brain volume (`RECEIPT_IMAGE_DIR`, files 0600). It is deleted when the scan is
+confirmed or discarded; an unconfirmed scan's photo and reading are deleted after 7 days (failed: 1 day). The OCR text
+and the line results are kept with the receipt. No photo ever leaves the house.

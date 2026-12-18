@@ -1,0 +1,299 @@
+//! The optional local job runner (`kern-jobs`, RULES2 "Shared contracts"): Kitchen Brain sends a receipt's OCR text,
+//! waits a little, and uses the answer only after checking every field against the OCR text itself. The runner is
+//! never required: absent, slow, suspended, failed or wrong, the deterministic reading stands.
+//!
+//! The model is never the matcher and never the judge of a date or a price: its lines are accepted only when they can be
+//! found in the OCR text (the words, and the price as a printed price token), the arithmetic holds and the date is one
+//! the paper prints. A name the model repairs is a suggestion with a "model" flag, never a certain match.
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use chrono::{Duration as Span, NaiveDate, Utc};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::receipts::{dates_of_text, name_key, retailer_key};
+
+#[derive(Clone)]
+pub struct Jobs {
+    base: String,
+    token: String,
+    http: reqwest::Client,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum JobError {
+    /// Could not reach it, or it refused (no token, 5xx).
+    Unavailable,
+    /// Not finished in the time we may wait (or suspended): cancelled.
+    TooSlow,
+    Failed(String),
+}
+
+impl Jobs {
+    /// `KERN_JOBS_URL` (e.g. http://127.0.0.1:8710) and `KERN_JOBS_TOKEN_FILE`. Either missing = off.
+    pub fn from_env() -> Option<Jobs> {
+        let base = std::env::var("KERN_JOBS_URL").ok()?.trim().trim_end_matches('/').to_string();
+        let file = std::env::var("KERN_JOBS_TOKEN_FILE").ok()?;
+        let token = std::fs::read_to_string(file).ok()?.trim().to_string();
+        Jobs::new(&base, &token)
+    }
+
+    pub fn new(base: &str, token: &str) -> Option<Jobs> {
+        if base.is_empty() || token.is_empty() || !(base.starts_with("http://") || base.starts_with("https://")) {
+            return None;
+        }
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(8)).build().ok()?;
+        Some(Jobs { base: base.trim_end_matches('/').to_string(), token: token.to_string(), http })
+    }
+
+    async fn get(&self, path: &str) -> Result<Value, JobError> {
+        let r = self.http.get(format!("{}{path}", self.base)).bearer_auth(&self.token).send().await.map_err(|_| JobError::Unavailable)?;
+        if !r.status().is_success() {
+            return Err(JobError::Unavailable);
+        }
+        let b = r.bytes().await.map_err(|_| JobError::Unavailable)?;
+        serde_json::from_slice(&b).map_err(|_| JobError::Failed("unreadable answer".into()))
+    }
+
+    /// Send the OCR text and wait up to `wait` for the result (polling once a second). The job is cancelled when it takes longer.
+    pub async fn receipt_extract(&self, text: &str, request_id: Uuid, wait: Duration) -> Result<Value, JobError> {
+        let body = json!({ "kind": "receipt_extract", "requestId": request_id, "input": { "text": text }, "deadlineSecs": wait.as_secs().max(30) });
+        let r = self
+            .http
+            .post(format!("{}/v1/jobs", self.base))
+            .bearer_auth(&self.token)
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|_| JobError::Unavailable)?;
+        if !r.status().is_success() {
+            return Err(JobError::Unavailable);
+        }
+        let made: Value =
+            serde_json::from_slice(&r.bytes().await.map_err(|_| JobError::Unavailable)?).map_err(|_| JobError::Failed("unreadable answer".into()))?;
+        let id = made["id"]
+            .as_str()
+            .filter(|i| i.len() <= 64 && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            .ok_or(JobError::Failed("no job id".into()))?
+            .to_string();
+        let started = std::time::Instant::now();
+        loop {
+            let v = match self.get(&format!("/v1/jobs/{id}")).await {
+                Ok(v) => v,
+                Err(e) => {
+                    self.cancel(&id).await;
+                    return Err(e);
+                }
+            };
+            match v["state"].as_str() {
+                Some("done") => return if v["result"].is_object() { Ok(v["result"].clone()) } else { Err(JobError::Failed("no result".into())) },
+                Some("failed") | Some("cancelled") => return Err(JobError::Failed(v["error"].as_str().unwrap_or("failed").chars().take(120).collect())),
+                Some("suspended") => {
+                    self.cancel(&id).await;
+                    return Err(JobError::TooSlow);
+                }
+                _ => {}
+            }
+            if started.elapsed() >= wait {
+                self.cancel(&id).await;
+                return Err(JobError::TooSlow);
+            }
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+        }
+    }
+
+    async fn cancel(&self, id: &str) {
+        let _ = self.http.delete(format!("{}/v1/jobs/{id}", self.base)).bearer_auth(&self.token).send().await;
+    }
+}
+
+/// One line the model gave, after every check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MLine {
+    pub text: String,
+    pub name: String,
+    pub quantity: Option<i32>,
+    pub total_cents: Option<i64>,
+    /// The quantity times the unit price did not equal the total.
+    pub arithmetic_off: bool,
+}
+
+/// What survived validation.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Checked {
+    pub retailer: Option<String>,
+    pub date: Option<NaiveDate>,
+    pub subtotal_cents: Option<i64>,
+    pub total_cents: Option<i64>,
+    pub lines: Vec<MLine>,
+    /// Why things were dropped (for the evidence and the logs, never shown to the household).
+    pub dropped: Vec<String>,
+}
+
+fn dollars_to_cents(v: &Value) -> Result<Option<i64>, ()> {
+    match v {
+        Value::Null => Ok(None),
+        Value::Number(n) => {
+            let f = n.as_f64().ok_or(())?;
+            let c = f * 100.0;
+            if !f.is_finite() || f <= 0.0 || f > 5000.0 || (c - c.round()).abs() > 0.01 {
+                return Err(());
+            }
+            Ok(Some(c.round() as i64))
+        }
+        _ => Err(()),
+    }
+}
+
+/// Every price printed in the OCR text (cents), as the parser reads price tokens.
+pub fn printed_prices(ocr: &str) -> HashSet<i64> {
+    crate::receipts::price_tokens(ocr).into_iter().map(i64::abs).collect()
+}
+
+fn words(s: &str) -> HashSet<String> {
+    name_key(s).split(' ').filter(|w| w.len() >= 2).map(str::to_string).collect()
+}
+
+/// Share of the model's words that some OCR line also has (best line).
+fn trace(text: &str, ocr_lines: &[HashSet<String>]) -> f64 {
+    let w = words(text);
+    if w.is_empty() {
+        return 0.0;
+    }
+    ocr_lines.iter().map(|l| w.iter().filter(|x| l.contains(*x)).count() as f64 / w.len() as f64).fold(0.0, f64::max)
+}
+
+/// Validate the runner's `receipt_extract` result against the OCR text. Never trusts a field: schema, plausibility,
+/// arithmetic and "is it really printed there" for names, prices, store and date.
+pub fn validate(result: &Value, ocr: &str) -> Checked {
+    let mut out = Checked::default();
+    let Some(obj) = result.as_object() else {
+        out.dropped.push("not an object".into());
+        return out;
+    };
+    let upper = ocr.to_uppercase();
+    if let Some(m) = obj.get("merchant").and_then(Value::as_str) {
+        let m = m.trim();
+        let found = m.split_whitespace().filter(|w| w.len() >= 4).any(|w| upper.contains(&w.to_uppercase()));
+        match retailer_key(m) {
+            Some(k) if m.len() <= 60 && found => out.retailer = Some(k),
+            _ => out.dropped.push(format!("merchant {m:?} not on the paper")),
+        }
+    }
+    if let Some(d) = obj.get("purchasedAt").and_then(Value::as_str) {
+        match NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+            Ok(day)
+                if day <= Utc::now().date_naive() + Span::days(1) && day >= Utc::now().date_naive() - Span::days(800) && dates_of_text(ocr).contains(&day) =>
+            {
+                out.date = Some(day)
+            }
+            _ => out.dropped.push(format!("date {d:?} not printed")),
+        }
+    }
+    let prices = printed_prices(ocr);
+    for (key, slot) in [("subtotal", &mut out.subtotal_cents), ("total", &mut out.total_cents)] {
+        match dollars_to_cents(obj.get(key).unwrap_or(&Value::Null)) {
+            Ok(Some(c)) if prices.contains(&c) => *slot = Some(c),
+            Ok(Some(_)) | Err(()) => out.dropped.push(format!("{key} not printed")),
+            Ok(None) => {}
+        }
+    }
+    let ocr_lines: Vec<HashSet<String>> = ocr.lines().map(words).filter(|w| !w.is_empty()).collect();
+    let Some(lines) = obj.get("lines").and_then(Value::as_array) else {
+        out.dropped.push("no lines".into());
+        return out;
+    };
+    for l in lines.iter().take(crate::receipts::MAX_LINES) {
+        let text = l["text"].as_str().unwrap_or("").trim();
+        let name = l["name"].as_str().unwrap_or("").trim();
+        if name.is_empty() || name.chars().count() > 120 || text.chars().count() > 200 || name.chars().any(char::is_control) || name_key(name).is_empty() {
+            out.dropped.push("line without a usable name".into());
+            continue;
+        }
+        let qty = match &l["qty"] {
+            Value::Null => None,
+            Value::Number(n) => match n.as_f64() {
+                Some(q) if q.fract() == 0.0 && (1.0..=99.0).contains(&q) => Some(q as i32),
+                _ => {
+                    out.dropped.push(format!("{name}: odd quantity"));
+                    continue;
+                }
+            },
+            _ => {
+                out.dropped.push(format!("{name}: odd quantity"));
+                continue;
+            }
+        };
+        let (unit, total) = match (dollars_to_cents(&l["unitPrice"]), dollars_to_cents(&l["total"])) {
+            (Ok(u), Ok(t)) => (u, t),
+            _ => {
+                out.dropped.push(format!("{name}: price not usable (negative, odd or huge)"));
+                continue;
+            }
+        };
+        if trace(if text.is_empty() { name } else { text }, &ocr_lines) < 0.6 && trace(name, &ocr_lines) < 0.6 {
+            out.dropped.push(format!("{name}: not found in the text"));
+            continue;
+        }
+        let total = match total {
+            Some(t) if !prices.contains(&t) => {
+                out.dropped.push(format!("{name}: price {t} not printed"));
+                continue;
+            }
+            t => t,
+        };
+        let arithmetic_off = matches!((qty, unit, total), (Some(q), Some(u), Some(t)) if (i64::from(q) * u - t).abs() > 1);
+        out.lines.push(MLine { text: text.to_string(), name: name.to_string(), quantity: qty, total_cents: total, arithmetic_off });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OCR: &str = "FRED MEYER\n12/14/2026 5:42 PM\nBANANAS 0.96 F\nOATLY OAT MILK 64OZ 4.99 F\nSUBTOTAL 5.95\nTOTAL 5.95\n";
+
+    #[test]
+    fn a_faithful_answer_passes() {
+        let r = json!({ "merchant": "Fred Meyer", "purchasedAt": "2026-12-14", "subtotal": 5.95, "total": 5.95,
+            "lines": [ { "text": "BANANAS 0.96 F", "name": "BANANAS", "qty": 1, "unitPrice": 0.96, "total": 0.96 },
+                       { "text": "OATLY OAT MILK 64OZ 4.99 F", "name": "OATLY OAT MILK", "qty": null, "unitPrice": null, "total": 4.99 } ] });
+        let c = validate(&r, OCR);
+        assert_eq!(c.retailer.as_deref(), Some("fred_meyer"));
+        assert_eq!(c.date, NaiveDate::from_ymd_opt(2026, 12, 14));
+        assert_eq!((c.subtotal_cents, c.total_cents), (Some(595), Some(595)));
+        assert_eq!(c.lines.len(), 2);
+        assert!(c.dropped.is_empty(), "{:?}", c.dropped);
+    }
+
+    #[test]
+    fn invented_things_are_dropped() {
+        let r = json!({ "merchant": "Safeway", "purchasedAt": "2026-12-15", "total": 99.0,
+            "lines": [ { "text": "CAVIAR", "name": "CAVIAR", "qty": 1, "unitPrice": 1.0, "total": 1.0 },
+                       { "text": "BANANAS", "name": "BANANAS", "qty": 1, "unitPrice": 7.77, "total": 7.77 },
+                       { "text": "BANANAS", "name": "BANANAS", "qty": 2, "unitPrice": 0.48, "total": -0.96 } ] });
+        let c = validate(&r, OCR);
+        assert_eq!(c.retailer, None, "a store that is not on the paper");
+        assert_eq!(c.date, None, "a date that is not on the paper");
+        assert_eq!(c.total_cents, None, "a total that is not printed");
+        assert!(c.lines.is_empty(), "not in the text, a price nobody printed, a negative price: {:?}", c.lines);
+        assert_eq!(c.dropped.len(), 6);
+    }
+
+    #[test]
+    fn arithmetic_and_junk_shapes_are_flagged_or_dropped() {
+        let r = json!({ "lines": [ { "text": "BANANAS 0.96", "name": "BANANAS", "qty": 3, "unitPrice": 0.96, "total": 0.96 },
+                                   { "text": "x", "name": "", "total": 1.0 },
+                                   { "text": "BANANAS", "name": "BANANAS", "qty": 2.5, "total": 0.96 },
+                                   { "text": "BANANAS", "name": "BANANAS", "qty": "2", "total": 0.96 } ] });
+        let c = validate(&r, OCR);
+        assert_eq!(c.lines.len(), 1);
+        assert!(c.lines[0].arithmetic_off);
+        assert!(validate(&json!("nope"), OCR).lines.is_empty());
+        assert!(validate(&json!({ "lines": "x" }), OCR).lines.is_empty());
+    }
+}

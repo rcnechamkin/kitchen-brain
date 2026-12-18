@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync", "process", "io-util"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "migrate", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -14,6 +14,8 @@ chrono = { version = "0.4", features = ["serde"] }
 tower-http = { version = "0.6", features = ["fs"] }
 # Recipe URL import (one public page) and the Kroger API (rustls, no system TLS).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# Photo receipts: decode the phone's JPEG/PNG for local preprocessing before tesseract (no other formats, no system libs).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
