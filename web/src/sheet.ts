@@ -9,6 +9,7 @@ import { api } from "./api";
 import { kern, pairingForm, unpair } from "./kern";
 import { krogerOn, krogerSummary, openKrogerAccount, openKrogerList, openKrogerStore, productField } from "./kroger";
 import { openReceipts, receiptsWaiting } from "./receipts";
+import { scanSection } from "./scan";
 import { button, el } from "./dom";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
 import { DEFAULTS, isTemp, state } from "./state";
@@ -597,7 +598,7 @@ export function openKitchen(): void {
 
   // Receipt lines nobody has matched yet (the server says; nothing shows when none wait).
   const receipts = el("div");
-  body.push(receipts);
+  body.push(scanSection(openKitchen), receipts);
 
   body.push(button("wide", openSettings, "Settings"));
   open("Kitchen", ...body);
