@@ -95,9 +95,16 @@ impl KeyRing {
     }
 }
 
-/// May a `read` key make this request? GET/HEAD, plus the voice questions that
+/// GETs a `read` key may NOT make: the export is the whole database (every list, item and the full event history,
+/// with who did what), far more than "look at the lists". It needs a household, `write` or `person` key.
+const READ_KEY_NEVER: &[&str] = &["/api/v1/export"];
+
+/// May a `read` key make this request? GET/HEAD (except the export), plus the voice questions that
 /// are POSTs only because they carry a body.
 pub fn is_read_request(method: &Method, path: &str) -> bool {
+    if READ_KEY_NEVER.contains(&path) {
+        return false;
+    }
     matches!(*method, Method::GET | Method::HEAD)
         || (*method == Method::POST && matches!(path, "/api/v1/voice/list" | "/api/v1/voice/check" | "/api/v1/voice/running-low"))
 }

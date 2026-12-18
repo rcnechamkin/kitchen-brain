@@ -20,7 +20,41 @@ use serde_json::json;
 use crate::error::AppError;
 use crate::{store, App};
 
-const LIMIT: usize = 1024 * 1024;
+/// Same limit as the rest of the API (`lib::BODY_LIMIT`): a body that is fine without the header is fine with it.
+const LIMIT: usize = crate::BODY_LIMIT;
+
+/// One lock per request id, made on first use and dropped when nobody holds or waits for it. A slow handler that
+/// carries an id (the Kroger cart, a recipe import) therefore holds up only a repeat of the SAME id, never another
+/// phone's write (sprint 1 review L5; before, one process-wide lock).
+#[derive(Default)]
+pub struct KeyedLocks {
+    map: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl KeyedLocks {
+    pub async fn lock(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let m = self.map.lock().expect("idem locks").entry(key.to_string()).or_default().clone();
+        m.lock_owned().await
+    }
+
+    /// Forgets a key's lock when no other request is waiting for it (call after dropping the guard).
+    pub fn tidy(&self, key: &str) {
+        let mut map = self.map.lock().expect("idem locks");
+        if map.get(key).is_some_and(|m| std::sync::Arc::strong_count(m) == 1) {
+            map.remove(key);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.map.lock().expect("idem locks").len()
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
 
 fn valid(id: &str) -> bool {
     (8..=100).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c))
@@ -41,16 +75,19 @@ pub(crate) async fn replay(State(app): State<App>, req: Request, next: Next) -> 
     let Ok(bytes) = axum::body::to_bytes(body, LIMIT).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({ "detail": "request too large" }))).into_response();
     };
-    // One at a time: a second request with the same id waits for the first to finish, then replays it. These are
-    // quick local writes, so one lock is enough. The claim itself is a short transaction (nothing held meanwhile).
-    let turn = app.idem_turn.clone().lock_owned().await;
+    // One at a time PER ID: a second request with the same id waits for the first to finish, then replays it.
+    // Other ids are not held up, however slow this handler is. The claim itself is a short transaction.
+    let locks = app.idem_turn.clone();
+    let turn = locks.lock(&key).await;
     // Claim, the handler and the stored answer run as ONE task that a dropped connection cannot cancel (the
     // caller only awaits its handle). Otherwise a phone that hangs up after the handler committed but before the
     // answer was stored would leave a claim with no answer, and the retry would run the committed write again.
     // A hard crash of the process inside that window is still possible; the retry then takes the claim over.
     let task = tokio::spawn(async move {
-        let _turn = turn;
-        apply(app, key, parts, bytes, next).await
+        let out = apply(app, key.clone(), parts, bytes, next).await;
+        drop(turn);
+        locks.tidy(&key);
+        out
     });
     task.await.unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({ "detail": "the change did not finish" }))).into_response())
 }
@@ -85,4 +122,33 @@ async fn apply(app: App, key: String, parts: axum::http::request::Parts, bytes: 
         eprintln!("idem: could not keep the answer: {e:?}");
     }
     Response::from_parts(rparts, Body::from(rbytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KeyedLocks;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn one_id_waits_another_does_not_and_unused_locks_are_dropped() {
+        let locks = Arc::new(KeyedLocks::default());
+        let a = locks.lock("a").await;
+        // A different id is not held up by `a`.
+        tokio::time::timeout(Duration::from_millis(200), locks.lock("b")).await.expect("b must not wait for a");
+        locks.tidy("b");
+        assert_eq!(locks.len(), 1, "b's lock is gone as soon as nobody holds it");
+        // The same id is.
+        let l2 = locks.clone();
+        let waiter = tokio::spawn(async move { l2.lock("a").await });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(!waiter.is_finished(), "the same id waits for the first");
+        drop(a);
+        let second = tokio::time::timeout(Duration::from_millis(500), waiter).await.expect("released").unwrap();
+        locks.tidy("a");
+        assert_eq!(locks.len(), 1, "the waiter still holds a's lock: kept");
+        drop(second);
+        locks.tidy("a");
+        assert!(locks.is_empty(), "nothing held, nothing kept");
+    }
 }

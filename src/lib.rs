@@ -53,6 +53,9 @@ pub struct Config {
     pub tz: String,
 }
 
+/// Largest request body, with or without `X-Request-Id` (axum's own default, written down so `idem` can't drift from it).
+pub const BODY_LIMIT: usize = 2 * 1024 * 1024;
+
 /// Where the household is, unless `KB_TZ` says otherwise.
 pub const DEFAULT_TZ: &str = "America/Los_Angeles";
 
@@ -63,8 +66,8 @@ pub(crate) struct App {
     csp: HeaderValue,
     pub(crate) kroger: Option<Arc<kroger::Kroger>>,
     pub(crate) keys: Arc<keys::KeyRing>,
-    /// Takes turns for requests that carry an `X-Request-Id` (see `idem`).
-    pub(crate) idem_turn: Arc<tokio::sync::Mutex<()>>,
+    /// Takes turns per `X-Request-Id`: the same id waits for the first, different ids never wait for each other (see `idem`).
+    pub(crate) idem_turn: Arc<idem::KeyedLocks>,
 }
 
 /// The inline style in index.html (paints the background before style.css loads).
@@ -227,6 +230,7 @@ pub fn router_with_keys(db: PgPool, mut cfg: Config, keys: keys::KeyRing) -> Rou
         .merge(receipts::routes())
         .merge(replenish::routes())
         .fallback_service(web)
+        .layer(axum::extract::DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(app.clone(), idem::replay))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -952,5 +956,6 @@ async fn voice_tonight(State(app): State<App>) -> AppResult<Json<Value>> {
 
 /// Where the Kern tab should send chat (the CSP allows only this origin).
 async fn kern_config(State(app): State<App>) -> Json<Value> {
-    Json(json!({ "origin": app.cfg.kern_origin }))
+    // `tz`: the household's time zone (KB_TZ), so the phone words a receipt's day the way the server read it.
+    Json(json!({ "origin": app.cfg.kern_origin, "tz": app.cfg.tz }))
 }

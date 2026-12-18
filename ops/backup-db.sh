@@ -46,7 +46,16 @@ dump() {
 }
 
 base="$out/kitchen-brain-$(date +%Y%m%d-%H%M%S).sql.gz"
-dump | gzip > "$base.part"
+# The dump goes to a file first, not straight into gzip: in `dump | gzip` a pg_dump that dies half way is hidden
+# by gzip's exit status (POSIX sh has no pipefail), and a truncated dump that still contains the items table would
+# pass the check below and be kept (and copied off-box) as a good backup. Its exit status is checked on its own.
+rm -f "$base.sql.part" "$base.part"
+if ! dump > "$base.sql.part"; then
+  rm -f "$base.sql.part"; echo "pg_dump failed: no backup written" >&2; exit 1
+fi
+# A complete pg_dump ends with this line; a truncated one does not.
+tail -n 5 "$base.sql.part" | grep -q "PostgreSQL database dump complete" || { rm -f "$base.sql.part"; echo "dump is incomplete (no end marker): no backup written" >&2; exit 1; }
+gzip < "$base.sql.part" > "$base.part" && rm -f "$base.sql.part"
 # A dump without the items table is not a backup.
 gunzip -c "$base.part" | grep -q "CREATE TABLE public.items" || { rm -f "$base.part"; echo "backup looks empty: $base.part" >&2; exit 1; }
 

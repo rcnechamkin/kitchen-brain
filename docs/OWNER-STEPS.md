@@ -11,7 +11,10 @@ LUKS volume), 30 days, with an `ssh avrana` copy that only works if the G9 has a
    webhook path). Deleted root-disk files are not wiped from the SSD; the move protects new dumps.
 3. Optional encryption: `sudo apt install age`, put your PUBLIC age recipient (`age1...`, one per line) in
    `/srv/kern/backups/kitchen-brain/.age-recipients`. New dumps become `.sql.gz.age`; the host cannot read them.
-   Keep the private key off the G9. Restore: `age -d -i KEYFILE FILE | gunzip | docker compose ... psql`.
+   Keep the private key off the G9. Restore (tested, with checks before it touches anything):
+   `sh ops/restore-db.sh --file FILE --identity KEYFILE --container kitchen-brain-db-1 --user brain --db kitchen_brain`
+   into an empty database (`--force` to load into a non-empty one). A dump that `pg_dump` cut short is no longer kept
+   as good: the script exits non-zero and writes nothing. Full runbook: the Kern repo's `docs/runbooks/backup-and-restore.md`.
 4. The cron line stays as it is. Check tomorrow: `ls -l /srv/kern/backups/kitchen-brain` (mode `-rw-------`)
    and `~/kitchen/backups/backup.log` has no WARNING line.
 5. Off-box copy: every night the dump is copied to `avrana:backups/kitchen-brain/` as before (set
@@ -32,6 +35,12 @@ dashboard=read=<random>    # anything that only looks
 cody-phone=person=<random> # a phone: X-Who is forced to "cody-phone"
 ```
 
+The compose file now passes `BRAIN_SCOPED_KEYS_FILE` through (it did not before, so the file was ignored). A read key
+cannot download `/api/v1/export` (the whole household); use the household key or a `write` key for that. Request bodies are
+capped at 2 MiB everywhere. The Kern repo's `ops/rotate/rotate-kb-keys.sh` does all of this for you (`lock-the-door --yes`,
+`person NAME --qr`, `kern`): see that repo's `ops/rotate/README.md`. **Every phone and Home Assistant needs its key before
+the door is locked.**
+
 Undo: unset the variable; behaviour returns to the single household key (or open while the key is off).
 
 **Kern's key must be scope `write`.** Kern names the person it acts for in `X-Who`. A `person` key would
@@ -51,4 +60,9 @@ Details: `docs/products.md`.
 
 ## Receipt time zone
 
-Receipts with a local time use `KB_TZ` (default `America/Los_Angeles`). Set it if the house is elsewhere.
+Receipts with a local time use `KB_TZ` (default `America/Los_Angeles`). Set it if the house is elsewhere. The phone app now
+shows receipt days in that same zone (it reads it from `/api/v1/kern`), not the phone's own.
+
+## Deploying this release
+
+Staged commands with checks and rollback: the Kern repo's `docs/deploy/2026-12-19.md`.

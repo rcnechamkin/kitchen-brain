@@ -860,7 +860,7 @@ pub async fn add(
     let variants = names::variants(raw);
     let mut tx = db.begin().await?;
     let found = if matches!(source, Source::Voice) { find_heard(&mut tx, raw).await? } else { find_item(&mut tx, raw).await? };
-    let known = found.is_some();
+    let mut known = found.is_some();
     let usual: Option<ListSummary> = match (named, &found) {
         (None, Some((_, _, Some(usual_id)))) => sqlx::query_as("SELECT id, name FROM lists WHERE id = $1").bind(usual_id).fetch_optional(&mut *tx).await?,
         _ => None,
@@ -868,7 +868,12 @@ pub async fn add(
     let list = named.or(usual.as_ref()).unwrap_or(fallback);
     let item_id = match found {
         Some((id, _, _)) => id,
-        None => new_item(&mut tx, raw, &variants[0]).await?,
+        None => {
+            let (id, made) = new_item(&mut tx, raw, &variants[0]).await?;
+            // Two requests for the same new name at once: the loser lands on the winner's item, which is not new to it.
+            known |= !made;
+            id
+        }
     };
     let (result, entry_id) = put_on_list(&mut tx, list.id, item_id, source, who, quantity).await?;
     let item: Entry = sqlx::query_as(&format!("{} WHERE e.id = $1", entry_sql("e.list_id"))).bind(entry_id).fetch_one(&mut *tx).await?;
@@ -876,12 +881,14 @@ pub async fn add(
     Ok(Added { result, list: list.name.clone(), item, known })
 }
 
-async fn new_item(tx: &mut PgConnection, raw: &str, key: &str) -> AppResult<Uuid> {
+/// The item for a new name, and whether THIS call made it (`false`: a simultaneous request made it first and this
+/// one found it; xmax is 0 only on a fresh insert).
+async fn new_item(tx: &mut PgConnection, raw: &str, key: &str) -> AppResult<(Uuid, bool)> {
     let aisle = guess_aisle(tx, raw).await?;
-    Ok(sqlx::query_scalar(
+    Ok(sqlx::query_as(
         "INSERT INTO items (name, name_key, aisle_id)
          VALUES ($1, $2, COALESCE($3, (SELECT id FROM aisles WHERE name = 'Other')))
-         ON CONFLICT (name_key) DO UPDATE SET name_key = EXCLUDED.name_key RETURNING id",
+         ON CONFLICT (name_key) DO UPDATE SET name_key = EXCLUDED.name_key RETURNING id, (xmax = 0) AS made",
     )
     .bind(names::display(raw))
     .bind(key)
@@ -896,7 +903,7 @@ pub async fn keep(db: &PgPool, raw: &str) -> AppResult<Staple> {
     let mut tx = db.begin().await?;
     let item_id = match find_item(&mut tx, raw).await? {
         Some((id, _, _)) => id,
-        None => new_item(&mut tx, raw, &names::variants(raw)[0]).await?,
+        None => new_item(&mut tx, raw, &names::variants(raw)[0]).await?.0,
     };
     sqlx::query("UPDATE items SET is_staple = true WHERE id = $1").bind(item_id).execute(&mut *tx).await?;
     let staple = sqlx::query_as(&format!("{STAPLE} WHERE i.id = $1")).bind(item_id).fetch_one(&mut *tx).await?;
@@ -1903,8 +1910,10 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
         // question first, even with create: "dishwashr pods" must not become a twin
         // of Dishwasher Pods.
         (Found::Unknown, Some(raw)) if c.create && c.action == Action::Out => {
-            created = true;
-            Some(new_item(&mut tx, raw, &names::variants(raw)[0]).await?)
+            let (id, made) = new_item(&mut tx, raw, &names::variants(raw)[0]).await?;
+            // The loser of a simultaneous create did not create it: it reports the winner's item, not "created".
+            created = made;
+            Some(id)
         }
         (Found::Ask(near), _) => {
             let reply = json!({ "requestId": c.request_id, "replayed": false, "outcome": "ask", "action": c.action,
