@@ -16,7 +16,8 @@
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
+use axum::http::HeaderMap;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -419,7 +420,30 @@ pub async fn totals(db: &PgPool) -> sqlx::Result<(i64, i64, i64, i64)> {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn routes() -> Router<App> {
-    Router::new().route("/api/v1/products/{code}", get(product)).route("/api/v1/items/{id}/products", get(item_products))
+    Router::new()
+        .route("/api/v1/products/{code}", get(product))
+        .route("/api/v1/products/{code}/ids", put(confirm_id))
+        .route("/api/v1/products/{code}/prices", post(note_price))
+        .route("/api/v1/items/{id}/products", get(item_products))
+}
+
+/// What the `products` row says (one source's brand, name and size), as a claim to reconcile.
+pub struct ProductFacts {
+    pub provenance: String,
+    pub brand: String,
+    pub name: String,
+    pub size: String,
+}
+
+impl ProductFacts {
+    /// The source name the reconciliation knows it by.
+    pub fn source(&self) -> &str {
+        if self.provenance.starts_with("kroger") {
+            "kroger"
+        } else {
+            &self.provenance
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -475,12 +499,142 @@ async fn product(State(app): State<App>, Path(code): Path<String>, Query(q): Que
     .bind(&gtin)
     .fetch_all(&app.db)
     .await?;
+    // Only the cache: no request ever waits on Open Food Facts or FoodData Central.
+    let mine = ProductFacts { provenance: row.provenance.clone(), brand: row.brand.clone(), name: row.name.clone(), size: row.size.clone() };
+    let enrichment = crate::enrich::view(&mine, &crate::enrich::rows(&app.db, &gtin).await?);
     Ok(Json(json!({
         "gtin14": row.gtin14, "brand": row.brand, "name": row.name, "size": row.size, "provenance": row.provenance,
         "createdAt": row.created_at, "updatedAt": row.updated_at,
         "ids": ids.into_iter().map(|(s, r, f, at)| json!({ "source": s, "rawId": r, "firstSeenAt": f, "seenAt": at })).collect::<Vec<_>>(),
         "items": items.into_iter().map(|(id, name, how, at)| json!({ "id": id, "name": name, "how": how, "linkedAt": at })).collect::<Vec<_>>(),
+        "enrichment": enrichment,
+        "prices": prices_of(&app.db, &gtin).await?,
     })))
+}
+
+/// The newest price noted by hand for each store.
+async fn prices_of(db: &PgPool, gtin: &str) -> AppResult<Vec<Value>> {
+    let rows: Vec<(String, i32, String, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT DISTINCT ON (lower(store)) store, cents, package, noted_by, noted_at FROM product_prices
+          WHERE gtin14 = $1 ORDER BY lower(store), noted_at DESC, id DESC",
+    )
+    .bind(gtin)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(store, cents, package, by, at)| json!({ "store": store, "cents": cents, "package": package, "notedBy": by, "notedAt": at, "source": "manual" }))
+        .collect())
+}
+
+/// A product's GTIN-14 from the path's code, refusing the way GET does.
+fn gtin_of(code: &str) -> AppResult<String> {
+    gtin14(code.trim()).map_err(|why| match why {
+        NoGtin::Restricted => AppError::NotFound("that's a store-only code, not a product's GTIN"),
+        _ => AppError::Invalid("code must be a GTIN-8, -12, -13 or -14 with its check digit"),
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfirmBody {
+    source: String,
+    raw_id: String,
+}
+
+/// A person says "this Costco item number / Target TCIN / DPCI is this product". There is no
+/// way to learn that from the retailer, so nothing guesses it. Only Costco, Target and
+/// receipt codes can be confirmed (Kroger's ids are read, not asked). Confirming again does
+/// nothing; an id already matched to a different product is a conflict, never replaced.
+async fn confirm_id(State(app): State<App>, Path(code): Path<String>, Json(body): Json<ConfirmBody>) -> AppResult<Json<Value>> {
+    let gtin = gtin_of(&code)?;
+    let source = Source::parse(&body.source).ok_or(AppError::Invalid("unknown source"))?;
+    if !matches!(source, Source::CostcoItem | Source::TargetTcin | Source::TargetDpci | Source::ReceiptCode) {
+        return Err(AppError::Invalid("only costco_item, target_tcin, target_dpci or receipt_code can be confirmed by hand"));
+    }
+    let raw = body.raw_id.trim();
+    if !matches!(normalize(source, raw), Err(NoGtin::Unconfirmed | NoGtin::StoreId)) || raw.is_empty() || raw.len() > 64 {
+        return Err(AppError::Invalid("that isn't a well-formed id for that source"));
+    }
+    let mut tx = app.db.begin().await?;
+    let created = sqlx::query("INSERT INTO products (gtin14, provenance) VALUES ($1, $2) ON CONFLICT (gtin14) DO NOTHING")
+        .bind(&gtin)
+        .bind(source.as_str())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        > 0;
+    let known: Option<Option<String>> =
+        sqlx::query_scalar("SELECT gtin14 FROM product_ids WHERE source = $1 AND raw_id = $2 FOR UPDATE").bind(source.as_str()).bind(raw).fetch_optional(&mut *tx).await?;
+    match known.flatten() {
+        Some(g) if g != gtin => return Err(AppError::Conflict("that id is already matched to another product")),
+        Some(_) => {}
+        None => {
+            // Only a row with no GTIN yet takes one; a race with another confirmation loses here.
+            let wrote = sqlx::query(
+                "INSERT INTO product_ids AS p (source, raw_id, gtin14, no_gtin) VALUES ($1, $2, $3, NULL)
+                 ON CONFLICT (source, raw_id) DO UPDATE SET gtin14 = excluded.gtin14, no_gtin = NULL, seen_at = now()
+                 WHERE p.gtin14 IS NULL",
+            )
+            .bind(source.as_str())
+            .bind(raw)
+            .bind(&gtin)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            if wrote == 0 {
+                return Err(AppError::Conflict("that id is already matched to another product"));
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(json!({ "gtin14": gtin, "source": source.as_str(), "rawId": raw, "confirmed": true, "productCreated": created })))
+}
+
+#[derive(Deserialize)]
+struct PriceBody {
+    store: String,
+    cents: i64,
+    #[serde(default)]
+    package: String,
+}
+
+/// A price somebody read off a shelf or a receipt (Costco and Target have no API Kitchen Brain
+/// may use). Integer cents; the same price for the same store and package noted again within
+/// ten minutes is the same note (a retried tap), not a second one.
+async fn note_price(State(app): State<App>, headers: HeaderMap, Path(code): Path<String>, Json(body): Json<PriceBody>) -> AppResult<Json<Value>> {
+    let gtin = gtin_of(&code)?;
+    let store = body.store.split_whitespace().collect::<Vec<_>>().join(" ");
+    if store.is_empty() || store.chars().count() > 40 || store.chars().any(char::is_control) {
+        return Err(AppError::Invalid("store is 1-40 characters"));
+    }
+    let package = body.package.trim();
+    if package.chars().count() > 40 || package.chars().any(char::is_control) {
+        return Err(AppError::Invalid("package is at most 40 characters"));
+    }
+    if !(1..=10_000_000).contains(&body.cents) {
+        return Err(AppError::Invalid("cents is a whole number from 1 to 10000000"));
+    }
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM products WHERE gtin14 = $1)").bind(&gtin).fetch_one(&app.db).await?;
+    if !exists {
+        return Err(AppError::NotFound("no such product"));
+    }
+    let added = sqlx::query(
+        "INSERT INTO product_prices (gtin14, store, cents, package, noted_by)
+         SELECT $1::text, $2::text, $3::int, $4::text, $5::text WHERE NOT EXISTS (
+             SELECT 1 FROM product_prices WHERE gtin14 = $1::text AND lower(store) = lower($2::text) AND cents = $3::int AND package = $4::text
+                AND noted_at > now() - interval '10 minutes')",
+    )
+    .bind(&gtin)
+    .bind(&store)
+    .bind(body.cents as i32)
+    .bind(package)
+    .bind(crate::who(&headers))
+    .execute(&app.db)
+    .await?
+    .rows_affected()
+        > 0;
+    Ok(Json(json!({ "gtin14": gtin, "noted": added, "prices": prices_of(&app.db, &gtin).await? })))
 }
 
 /// The products an item means.

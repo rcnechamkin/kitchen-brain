@@ -1,9 +1,13 @@
+pub mod diet;
+pub mod enrich;
 pub mod error;
 pub mod kroger;
 pub mod names;
 pub mod products;
+pub mod reconcile;
 pub mod recipes;
 pub mod store;
+pub mod substitutes;
 pub mod voice;
 
 use std::path::PathBuf;
@@ -196,6 +200,8 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
         .route("/api/v1/kern", get(kern_config))
         .merge(kroger::routes())
         .merge(products::routes())
+        .merge(substitutes::routes())
+        .merge(diet::routes())
         .fallback_service(web)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)

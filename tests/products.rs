@@ -280,3 +280,88 @@ async fn the_product_routes_check_what_they_are_given(pool: PgPool) {
     let keyed = router(pool, Config { api_key: Some("k".into()), ..config(None) });
     assert_eq!(call(&keyed, "GET", &format!("/api/v1/items/{milk}/products"), None).await.0, StatusCode::UNAUTHORIZED);
 }
+
+// ---------------------------------------------------------------------------
+// Costco and Target: no official API Kitchen Brain may use, nothing scraped. A person says
+// which product an id is, and notes a price off a shelf or a receipt.
+// ---------------------------------------------------------------------------
+
+#[sqlx::test]
+async fn a_person_confirms_which_product_a_costco_or_target_id_is(pool: PgPool) {
+    let app = router(pool.clone(), config(None));
+    let milk = "00011110415509";
+    products::register(&pool, &[Facts { gtin14: milk.into(), brand: "Fred Meyer".into(), name: "Milk".into(), size: "1 gal".into(), provenance: "kroger" }], &[]).await.unwrap();
+    let path = format!("/api/v1/products/{milk}/ids");
+
+    let (status, ok) = call(&app, "PUT", &path, Some(json!({ "source": "costco_item", "rawId": " 1234567 " }))).await;
+    assert_eq!((status, ok["confirmed"].clone(), ok["productCreated"].clone(), ok["rawId"].clone()), (StatusCode::OK, json!(true), json!(false), json!("1234567")), "{ok}");
+    let (status, found) = call(&app, "GET", "/api/v1/products/1234567?source=costco_item", None).await;
+    assert_eq!((status, found["gtin14"].clone()), (StatusCode::OK, json!(milk)));
+    assert!(found["ids"].as_array().unwrap().iter().any(|i| i["source"] == "costco_item" && i["rawId"] == "1234567"));
+    // Target's two ids.
+    for (source, raw) in [("target_tcin", "12345678"), ("target_dpci", "123-45-6789")] {
+        assert_eq!(call(&app, "PUT", &path, Some(json!({ "source": source, "rawId": raw }))).await.0, StatusCode::OK, "{source}");
+    }
+
+    // Again: nothing changes. Snapshot with timestamps proves it for the row.
+    let before = snapshot(&pool).await;
+    let (status, _) = call(&app, "PUT", &path, Some(json!({ "source": "costco_item", "rawId": "1234567" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(snapshot(&pool).await, before);
+
+    // The same id for a different product is refused and the first match stays.
+    let other = "00190646641016";
+    let (status, _) = call(&app, "PUT", &format!("/api/v1/products/{other}/ids"), Some(json!({ "source": "costco_item", "rawId": "1234567" }))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let still: Option<String> = sqlx::query_scalar("SELECT gtin14 FROM product_ids WHERE source = 'costco_item' AND raw_id = '1234567'").fetch_one(&pool).await.unwrap();
+    assert_eq!(still.as_deref(), Some(milk));
+    let none: i64 = sqlx::query_scalar("SELECT count(*) FROM products WHERE gtin14 = $1").bind(other).fetch_one(&pool).await.unwrap();
+    assert_eq!(none, 0, "a refused match leaves no product behind");
+
+    // A product nobody has seen yet is created bare, with who said so.
+    let (_, made) = call(&app, "PUT", &format!("/api/v1/products/{other}/ids"), Some(json!({ "source": "costco_item", "rawId": "7654321" }))).await;
+    assert_eq!(made["productCreated"], true);
+    let prov: String = sqlx::query_scalar("SELECT provenance FROM products WHERE gtin14 = $1").bind(other).fetch_one(&pool).await.unwrap();
+    assert_eq!(prov, "costco_item");
+
+    // What can't be confirmed: Kroger's ids, unknown sources, malformed ids, store-only codes.
+    for body in [
+        json!({ "source": "kroger_upc13", "rawId": "0001111041550" }),
+        json!({ "source": "nope", "rawId": "1" }),
+        json!({ "source": "costco_item", "rawId": "12ab" }),
+        json!({ "source": "costco_item", "rawId": "" }),
+        json!({ "source": "target_dpci", "rawId": "12-345-6789" }),
+    ] {
+        assert_eq!(call(&app, "PUT", &path, Some(body)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert_eq!(call(&app, "PUT", "/api/v1/products/12345/ids", Some(json!({ "source": "costco_item", "rawId": "1" }))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test]
+async fn prices_noted_by_hand_are_integer_cents_newest_per_store(pool: PgPool) {
+    let app = router(pool.clone(), config(None));
+    let milk = "00011110415509";
+    products::register(&pool, &[Facts { gtin14: milk.into(), brand: "".into(), name: "Milk".into(), size: "1 gal".into(), provenance: "kroger" }], &[]).await.unwrap();
+    let path = format!("/api/v1/products/{milk}/prices");
+
+    let (status, first) = call(&app, "POST", &path, Some(json!({ "store": "Costco", "cents": 549, "package": "2 gal" }))).await;
+    assert_eq!((status, first["noted"].clone()), (StatusCode::OK, json!(true)), "{first}");
+    // A retried tap is the same note.
+    let (_, again) = call(&app, "POST", &path, Some(json!({ "store": "costco", "cents": 549, "package": "2 gal" }))).await;
+    assert_eq!(again["noted"], false);
+    // A new price at the same store replaces it as the current one; the old one stays as history.
+    call(&app, "POST", &path, Some(json!({ "store": "Costco", "cents": 579, "package": "2 gal" }))).await;
+    call(&app, "POST", &path, Some(json!({ "store": "Target", "cents": 389 }))).await;
+    let (_, p) = call(&app, "GET", &format!("/api/v1/products/{milk}"), None).await;
+    let shown: Vec<(String, i64, String)> = p["prices"].as_array().unwrap().iter().map(|x| (x["store"].as_str().unwrap().into(), x["cents"].as_i64().unwrap(), x["source"].as_str().unwrap().into())).collect();
+    assert_eq!(shown, vec![("Costco".to_string(), 579, "manual".to_string()), ("Target".into(), 389, "manual".into())]);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM product_prices").fetch_one(&pool).await.unwrap();
+    assert_eq!(rows, 3);
+
+    for bad in [json!({ "store": "Costco", "cents": 0 }), json!({ "store": "Costco", "cents": -5 }), json!({ "store": "Costco", "cents": 10_000_001 }), json!({ "store": "  ", "cents": 100 }), json!({ "store": "Costco", "cents": 100, "package": "x".repeat(41) })] {
+        assert_eq!(call(&app, "POST", &path, Some(bad)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    // A price in dollars (a fraction) is not cents.
+    assert!(call(&app, "POST", &path, Some(json!({ "store": "Costco", "cents": 5.49 }))).await.0.is_client_error());
+    assert_eq!(call(&app, "POST", "/api/v1/products/00190646641016/prices", Some(json!({ "store": "Costco", "cents": 100 }))).await.0, StatusCode::NOT_FOUND);
+}

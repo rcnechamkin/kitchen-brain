@@ -1,0 +1,89 @@
+{
+ "totalHits": 1,
+ "foods": [
+  {
+   "fdcId": 2775968,
+   "description": "Swanson Chicken Broth, 32 oz Carton",
+   "dataType": "Branded",
+   "gtinUpc": "00051000121141",
+   "publishedDate": "2026-09-24",
+   "brandOwner": "CAMPBELL SOUP COMPANY",
+   "brandName": "SWANSON",
+   "ingredients": "INGREDIENTS: CHICKEN STOCK, SALT, NATURAL FLAVORING, MIREPOIX (CARROTS, CELERY, ONIONS), CHICKEN FAT, YEAST EXTRACT.",
+   "marketCountry": "US",
+   "foodCategory": "Herbs/Spices/Extracts",
+   "modifiedDate": "2026-08-25",
+   "dataSource": "GDSN",
+   "packageWeight": "32.0 ONZ",
+   "servingSizeUnit": "MLT",
+   "servingSize": 240.0,
+   "householdServingFullText": "1 CUP (240mL)",
+   "gpcClassCode": 50171500,
+   "shortDescription": "SWN NG CHICKEN BRO",
+   "preparationStateCode": "UNPREPARED",
+   "foodNutrients": [
+    {
+     "nutrientId": 1003,
+     "nutrientName": "Protein",
+     "nutrientNumber": "203",
+     "unitName": "G",
+     "value": 0.42
+    },
+    {
+     "nutrientId": 1004,
+     "nutrientName": "Total lipid (fat)",
+     "nutrientNumber": "204",
+     "unitName": "G",
+     "value": 0.0
+    },
+    {
+     "nutrientId": 1005,
+     "nutrientName": "Carbohydrate, by difference",
+     "nutrientNumber": "205",
+     "unitName": "G",
+     "value": 0.42
+    },
+    {
+     "nutrientId": 1008,
+     "nutrientName": "Energy",
+     "nutrientNumber": "208",
+     "unitName": "KCAL",
+     "value": 4.0
+    },
+    {
+     "nutrientId": 2000,
+     "nutrientName": "Total Sugars",
+     "nutrientNumber": "269",
+     "unitName": "G",
+     "value": 0.42
+    },
+    {
+     "nutrientId": 1079,
+     "nutrientName": "Fiber, total dietary",
+     "nutrientNumber": "291",
+     "unitName": "G",
+     "value": 0.0
+    },
+    {
+     "nutrientId": 1093,
+     "nutrientName": "Sodium, Na",
+     "nutrientNumber": "307",
+     "unitName": "MG",
+     "value": 358
+    },
+    {
+     "nutrientId": 1258,
+     "nutrientName": "Fatty acids, total saturated",
+     "nutrientNumber": "606",
+     "unitName": "G",
+     "value": 0.0
+    }
+   ],
+   "finalFoodInputFoods": [],
+   "foodMeasures": [],
+   "foodAttributes": [],
+   "foodAttributeTypes": [],
+   "foodVersionIds": []
+  }
+ ]
+}
