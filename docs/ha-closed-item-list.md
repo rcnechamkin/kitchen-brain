@@ -1,5 +1,20 @@
 # HA voice: close the `shop_item` slot (proposal, NOT applied, owner decision)
 
+> **STATUS: NOT RECOMMENDED as built (independent review + a second measurement, Sprint 3 WS2).** Do not merge or apply
+> this branch. Closing `shop_item` stops kitchen templates taking small talk, but it also stops them matching any
+> item that is not exactly in the list, and those phrases then match Home Assistant's own built-in shopping list
+> (`HassShoppingListAddItem`): a silent write to the WRONG list. MEASURED offline with hassil on the branch's
+> sentences vs `rc/2026-12-19` (14 "add ... to the list" phrases, G9 throwaway container, no HA touched):
+> "add kumquats to the list", "add eggs and milk to the list", "add 2% milk to the list", "add two dozen eggs to the
+> list", "add sriracha to the shopping list", "add almond milk to the list", "add the good butter to the list" and
+> "add bread and butter to the shopping list" all go to the built-in shopping list on the branch (KitchenAddItem on
+> rc); only exact catalog names (Milk, Eggs, Oat Milk, Paper Towels) still reach Kitchen Brain. Also: the list file is
+> static (the sync script prints a reminder, it does not reload HA), its `awk` range copies from `shop_item:` to
+> end of file (correct only while `shop_item` is the last list), and the speech recognizer already limits what is
+> heard to catalog words. Prerequisite if ever revisited: remove HA's built-in `shopping_list` intents (option 2
+> below) AND have the sync call `conversation.reload` AND parse the YAML properly. The router work in Kern
+> (ADR-0027) handles the small-talk case on the Kern side instead and does not depend on this branch.
+
 Sprint 3 WS2. Branch `sprint/s3-ws2-ha-grammar`. Nothing here touches the live Home Assistant.
 
 ## The problem
