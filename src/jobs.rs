@@ -162,7 +162,7 @@ impl Jobs {
             .ok_or(JobError::Failed("no job id".into()))?
             .to_string();
         let started = std::time::Instant::now();
-        let mut held: Option<String> = None;
+        let mut held: Option<String>;
         loop {
             let v = match self.get(&format!("/v1/jobs/{id}")).await {
                 Ok(v) => v,

@@ -555,7 +555,9 @@ async fn fake_runner(mode: Mode) -> (String, Arc<Mutex<Vec<String>>>) {
             Mode::Answer(v) => json!({ "id": "job-1", "state": "done", "result": v, "error": null }),
             Mode::Hang => json!({ "id": "job-1", "state": "running", "result": null, "error": null }),
             Mode::Fail => json!({ "id": "job-1", "state": "failed", "result": null, "error": "model crashed" }),
-            Mode::Queued(why) => json!({ "id": "job-1", "state": "queued", "result": null, "error": null, "errorCode": null, "waiting": why, "waitingDetail": "test" }),
+            Mode::Queued(why) => {
+                json!({ "id": "job-1", "state": "queued", "result": null, "error": null, "errorCode": null, "waiting": why, "waitingDetail": "test" })
+            }
             Mode::Frozen => json!({ "id": "job-1", "state": "suspended", "result": null, "error": null }),
             Mode::FailedWith(code) => json!({ "id": "job-1", "state": "failed", "result": null, "error": "it went wrong", "errorCode": code }),
             Mode::Refuse422(_) | Mode::Busy503 => json!({}),
@@ -650,7 +652,7 @@ async fn a_missing_slow_failing_or_unauthorised_runner_changes_nothing(pool: PgP
 const NO_DATE: &str =
     "FRED MEYER\nTC# 9911\n\nBANANAS               0.96 F\nEGGS 12 CT            3.29 F\nBUTTER                8.58 F\nTOTAL                 12.83\n";
 
-fn count(log: &Arc<Mutex<Vec<String>>>, what: &str) -> usize {
+fn calls(log: &Arc<Mutex<Vec<String>>>, what: &str) -> usize {
     log.lock().unwrap().iter().filter(|l| l.starts_with(what)).count()
 }
 
@@ -658,7 +660,8 @@ fn count(log: &Arc<Mutex<Vec<String>>>, what: &str) -> usize {
 /// never claims the model helped, and the person sees the same deterministic reading (and no error) as with no runner.
 #[sqlx::test]
 async fn no_approved_model_is_asked_once_and_the_deterministic_reading_stands(pool: PgPool) {
-    let body = json!({ "error": "no model is assigned to receipt_extract: use the deterministic path", "code": "no_approved_model", "kind": "receipt_extract" });
+    let body =
+        json!({ "error": "no model is assigned to receipt_extract: use the deterministic path", "code": "no_approved_model", "kind": "receipt_extract" });
     let (url, log) = fake_runner(Mode::Refuse422(body)).await;
     let r = rig(NO_DATE, Jobs::new(&url, "test-token"), Policy::Auto);
     let started = std::time::Instant::now();
@@ -667,7 +670,7 @@ async fn no_approved_model_is_asked_once_and_the_deterministic_reading_stands(po
     assert_eq!(v["proposal"]["model"], "failed", "the model did not help, and the record says so");
     assert_eq!(v["proposal"]["lines"].as_array().unwrap().len(), 3, "the deterministic lines stand");
     assert!(v["error"].is_null(), "the person is not shown an error for a runner with nothing approved: {v}");
-    assert_eq!((count(&log, "POST"), count(&log, "GET"), count(&log, "DELETE")), (1, 0, 0), "asked once, nothing to poll or cancel: {:?}", log.lock().unwrap());
+    assert_eq!((calls(&log, "POST"), calls(&log, "GET"), calls(&log, "DELETE")), (1, 0, 0), "asked once, nothing to poll or cancel: {:?}", log.lock().unwrap());
     assert!(started.elapsed() < Duration::from_secs(2), "no waiting for a job that cannot exist");
 }
 
@@ -678,13 +681,13 @@ async fn the_client_types_refusals_and_never_retries_them() {
     let id = Uuid::new_v4();
     let (url, log) = fake_runner(Mode::Refuse422(json!({ "code": "no_approved_model", "kind": "receipt_extract" }))).await;
     assert_eq!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, wait).await, Err(JobError::NoApprovedModel));
-    assert_eq!(count(&log, "POST"), 1);
+    assert_eq!(calls(&log, "POST"), 1);
     // A 422 for any other reason is a failure, not "no model".
     let (url, _) = fake_runner(Mode::Refuse422(json!({ "error": "nope" }))).await;
     assert!(matches!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, wait).await, Err(JobError::Failed(_))));
     let (url, log) = fake_runner(Mode::Busy503).await;
     assert_eq!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, wait).await, Err(JobError::Busy));
-    assert_eq!((count(&log, "POST"), count(&log, "GET")), (1, 0));
+    assert_eq!((calls(&log, "POST"), calls(&log, "GET")), (1, 0));
     let (url, _) = fake_runner(Mode::Hang).await;
     assert_eq!(Jobs::new(&url, "wrong-token").unwrap().receipt_extract("x", id, wait).await, Err(JobError::Unavailable));
 }
@@ -704,7 +707,7 @@ async fn a_held_or_frozen_job_ends_at_our_wait_as_held_and_is_cancelled() {
         let got = Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, Duration::from_secs(2)).await;
         assert_eq!(got, Err(JobError::Held(want)));
         assert!(started.elapsed() >= Duration::from_secs(2) && started.elapsed() < Duration::from_secs(6), "bounded by our own wait: {:?}", started.elapsed());
-        assert_eq!((count(&log, "POST"), count(&log, "DELETE")), (1, 1), "one ask, one cancel: {:?}", log.lock().unwrap());
+        assert_eq!((calls(&log, "POST"), calls(&log, "DELETE")), (1, 1), "one ask, one cancel: {:?}", log.lock().unwrap());
     }
     // Plain queue wait is just slow, not a hold.
     let (url, _) = fake_runner(Mode::Queued("queue")).await;
@@ -721,11 +724,11 @@ async fn a_queued_job_that_can_never_run_stops_the_wait_at_once() {
         let started = std::time::Instant::now();
         assert_eq!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, Duration::from_secs(30)).await, Err(want));
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert_eq!((count(&log, "GET"), count(&log, "DELETE")), (1, if finished { 0 } else { 1 }), "{:?}", log.lock().unwrap());
+        assert_eq!((calls(&log, "GET"), calls(&log, "DELETE")), (1, if finished { 0 } else { 1 }), "{:?}", log.lock().unwrap());
     }
     let (url, log) = fake_runner(Mode::Queued("model_unhealthy")).await;
     assert!(matches!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, Duration::from_secs(30)).await, Err(JobError::Failed(_))));
-    assert_eq!(count(&log, "DELETE"), 1);
+    assert_eq!(calls(&log, "DELETE"), 1);
     // Any other failure code ends the wait with a failure that carries kern-jobs' code (log only).
     let (url, _) = fake_runner(Mode::FailedWith("deadline_exceeded")).await;
     match Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, Duration::from_secs(30)).await {
