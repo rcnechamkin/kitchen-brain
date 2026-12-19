@@ -1,4 +1,4 @@
-# Copy to <HA config>/custom_sentences/en/kitchen.yaml
+# Copy to <HA config>/custom_sentences/en/kitchen.yaml (and kitchen_items.yaml next to it)
 # With no store named (or "shopping"/"grocery"), an item goes to its usual store,
 # else the main store. Store names are free text: Kitchen Brain matches them to
 # its stores, so a store added in the app works by voice with no change here
@@ -116,8 +116,9 @@ intents:
           - "(send|add|put) [the|my] (fred meyer|fred meyers|fred mayer|kroger) list (to|in|into) [my] [(kroger|fred meyer|fred meyers|fred mayer)] cart"
           - "(send|add|put) [the|my] list (to|in|into) my (kroger|fred meyer|fred meyers|fred mayer) cart"
 lists:
-  shop_item:
-    wildcard: true
+  # shop_item is a CLOSED list (the household's catalog), not a wildcard: see kitchen_items.yaml, which
+  # ha/kitchen-items-sync.sh regenerates from Kitchen Brain. A wildcard here matched ordinary talk
+  # ("we got a new puppy", "do we have any plans tonight") and never let Kern see it.
   shop_list:
     wildcard: true
   purpose:

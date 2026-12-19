@@ -171,7 +171,8 @@ class Unchanged(unittest.TestCase):
 
 @unittest.skipUnless(HAVE, "needs hassil, pyyaml, home-assistant-intents")
 class WildcardDefect(unittest.TestCase):
-    """Sprint 1 left a defect: {shop_item} is a wildcard, so ordinary talk that STARTS with a short template
+    """(Closed-list branch: shop_item is now the catalog, so this class mostly pins what STILL matches; the talk below
+    no longer matches at all, see ClosedItemList.) Sprint 1 left a defect: {shop_item} was a wildcard, so ordinary talk that STARTS with a short template
     ("out of curiosity ...", "we need to talk") matches and used to add an item named "curiosity". HA cannot
     refuse a wildcard, so the short, list-less add templates carry strict: "yes" and Kitchen Brain adds only an item
     it already knows (tests/api.rs strict_voice_add_never_creates_an_item). The explicit forms stay unrestricted."""
@@ -183,9 +184,7 @@ class WildcardDefect(unittest.TestCase):
         ("out of oat milk", "KitchenAddItem", "oat milk", "yes"),
         ("we're out of oat milk", "KitchenAddItem", "oat milk", "yes"),
         ("we need eggs", "KitchenAddItem", "eggs", "yes"),
-        ("i ran out of eggs and milk", "KitchenAddItem", "eggs and milk", "yes"),
         ("add oat milk to the list", "KitchenAddItem", "oat milk", None),
-        ("add eggs and milk to the costco list", "KitchenAddItem", "eggs and milk", None),
         ("put oat milk on the list", "KitchenAddItem", "oat milk", None),
         ("is the oat milk on the list", "KitchenCheckItem", "oat milk", None),
         ("are eggs on the list", "KitchenCheckItem", "eggs", None),
@@ -219,6 +218,39 @@ class WildcardDefect(unittest.TestCase):
                 for s in block["sentences"]:
                     if " list" not in s:
                         self.assertEqual((block.get("slots") or {}).get("strict"), "yes", s)
+
+
+@unittest.skipUnless(HAVE, "needs hassil, pyyaml, home-assistant-intents")
+class ClosedItemList(unittest.TestCase):
+    """Sprint 3 WS2 (proposal, owner decision pending: docs/ha-closed-item-list.md). {shop_item} is the household's
+    catalog, not a wildcard. Statements that merely contain a kitchen template no longer match, so Kern sees them."""
+
+    NOT_KITCHEN_ANY_MORE = ["we got a new puppy", "we have guests tonight", "i need a vacation", "we're out of time", "i'm low on energy",
+                            "do we have any plans tonight", "got any ideas for dinner", "are we out of ideas", "do we have any plans this weekend",
+                            "do we have a dentist appointment tomorrow", "do we have time to cook before six", "do we have dune",
+                            "add call the dentist to my to-do list"]
+
+    def test_statements_and_other_domains_are_no_longer_hijacked(self):
+        for text in self.NOT_KITCHEN_ANY_MORE:
+            with self.subTest(text=text):
+                intent = match(text)[0]
+                self.assertFalse(intent and intent.startswith("Kitchen"), f"{text!r} matched {intent}")
+
+    def test_known_items_still_match_every_kitchen_intent(self):
+        for text, intent in [("add oat milk to the list", "KitchenAddItem"), ("we're out of eggs", "KitchenAddItem"), ("do we have any rice left", "KitchenCheckItem"),
+                             ("we're running low on coffee", "KitchenLowItem"), ("take eggs off the list", "KitchenRemoveItem"),
+                             ("add chicken thighs to the costco list for this weekend", "KitchenAddItem"), ("i just bought milk", "KitchenBoughtItem")]:
+            with self.subTest(text=text):
+                self.assertEqual(match(text)[0], intent)
+
+    def test_known_side_effect_multi_item_phrases_leave_the_kitchen(self):
+        """DOCUMENTED RISK, not a wish. With a wildcard "eggs and milk" was ONE slot and Kitchen Brain split it. With a closed
+        list it is not an item, so: "add eggs and milk to the list" falls to Home Assistant's BUILT-IN shopping-list intent
+        (an item named "eggs and milk" on HA's own list, not Kitchen Brain's), and the other phrasings go to Kern. The owner
+        decides (docs/ha-closed-item-list.md); until then the live wildcard stays."""
+        self.assertEqual(match("add eggs and milk to the list")[0], "HassShoppingListAddItem")
+        self.assertIsNone(match("add eggs and milk to the costco list")[0])
+        self.assertIsNone(match("i ran out of eggs and milk")[0])
 
 
 if __name__ == "__main__":
