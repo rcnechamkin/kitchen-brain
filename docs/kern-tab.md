@@ -127,7 +127,7 @@ on `main` returns today. Fields the tab uses:
 - Fields Kern Sprint 3 added and this tab ignores on purpose: `offer` (a "use the API instead" offer after a personal
   provider failed; the provider is off unless Kern is configured for it), `route`/`stage` timings, and `personalProvider`
   in `GET/PUT /api/v1/me/settings` (only shown to a member who has a personal provider; `cloudOptIn` is unchanged and
-  still accepted alone). Checked against Kern `sprint/s3-integration` e2f9278 and `sprint/s3b-core` (docs/s3b conv-kb report).
+  still accepted alone). Checked against Kern `sprint/s3-integration` e2f9278 and `sprint/s3b-core` (2026-12-19 convergence, reports/conv-kb.md in the sprint folder).
 
 ### Errors
 
