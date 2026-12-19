@@ -315,7 +315,7 @@ consumption, scans barcodes or types quantities.
   confirmed receipt.
   Env: `RECEIPT_IMAGE_DIR` (unset = capture off), `TESSERACT_BIN`, `RECEIPT_OCR_PSM` (6), `RECEIPT_OCR_SECS` (120),
   `RECEIPT_PREPROCESS=off|light|full` (light), `RECEIPT_MODEL=off|auto|always` (auto), `RECEIPT_MODEL_WAIT_SECS` (90), `KERN_JOBS_URL`,
-  `KERN_JOBS_TOKEN_FILE`. The eval harness is `tests/receipt_eval.rs` with `tools/receipt-eval/`.
+  `KERN_JOBS_TOKEN_FILE` (the token is shared with Kern core until kern-jobs has per-client tokens: `docs/jobs-credential.md`). The eval harness is `tests/receipt_eval.rs` with `tools/receipt-eval/`.
 - Buying rhythm (`GET /api/v1/replenish`): usual gap in days, confidence, and "due" (the existing rule). Tonight's
   ranking has one more key after missing, check and low: fewer Have lines whose item is overdue by its own
   rhythm (`replenish::shaky`). With no history the order is exactly as before.

@@ -121,8 +121,13 @@ on `main` returns today. Fields the tab uses:
 
 - `confirmation` is assumed. It is null or absent when nothing is held.
 - `tools`, `memoryItems`, `personaVersion` and `timingsMs` are ignored.
-- `degraded` containing `kitchen` shows "Couldn't reach the kitchen list". Any
-  other degradation shows "Answered without the model".
+- `degraded` is shown by `web/src/kern-note.ts`: `kitchen` / `kitchen-key` say "Couldn't reach the kitchen list", `media`
+  (Avrana, Kern Sprint 3) "Couldn't reach Avrana", `home` "Couldn't reach the house"; `inference`, `spend-cap`,
+  `personal-provider` and any tag this app does not know say "Answered without the model" (never a wrong specific claim).
+- Fields Kern Sprint 3 added and this tab ignores on purpose: `offer` (a "use the API instead" offer after a personal
+  provider failed; the provider is off unless Kern is configured for it), `route`/`stage` timings, and `personalProvider`
+  in `GET/PUT /api/v1/me/settings` (only shown to a member who has a personal provider; `cloudOptIn` is unchanged and
+  still accepted alone). Checked against Kern `sprint/s3-integration` e2f9278 and `sprint/s3b-core` (docs/s3b conv-kb report).
 
 ### Errors
 

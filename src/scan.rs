@@ -254,8 +254,13 @@ pub async fn read_with_model(cfg: &ScanCfg, text: &str, request_id: Uuid, policy
             (Reading { parsed, notes, model: "used", model_arith_off: arith }, Some(ms))
         }
         Err(e) => {
-            if let JobError::Failed(why) = &e {
-                eprintln!("receipts: the job runner failed: {why}");
+            // Content-free reason for the log; the household sees the deterministic reading either way (model = "failed").
+            match &e {
+                JobError::Failed(why) => eprintln!("receipts: the job runner failed: {why}"),
+                JobError::NoApprovedModel => eprintln!("receipts: the job runner has no approved model for receipts; deterministic reading kept"),
+                JobError::Held(why) => eprintln!("receipts: the job runner kept the job on hold ({why}) past our wait; cancelled, deterministic reading kept"),
+                JobError::Busy => eprintln!("receipts: the job runner queue is full; deterministic reading kept"),
+                JobError::TooSlow | JobError::Unavailable => {}
             }
             let n = parsed.lines.len();
             (Reading { parsed, notes: vec![Note::default(); n], model: "failed", model_arith_off: vec![false; n] }, Some(ms))

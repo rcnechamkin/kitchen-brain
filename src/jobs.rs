@@ -24,15 +24,83 @@ pub struct Jobs {
 
 #[derive(Debug, PartialEq)]
 pub enum JobError {
-    /// Could not reach it, or it refused (no token, 5xx).
+    /// Could not reach it, or it refused us (no token, wrong token, 5xx, a job that vanished).
     Unavailable,
-    /// Not finished in the time we may wait (suspended time counts): cancelled.
+    /// kern-jobs said its queue is full (503). We do not queue behind it: the deterministic reading stands.
+    Busy,
+    /// 422 `no_approved_model` (or a job that ended that way): no local model is approved for receipts, so there is
+    /// nothing to wait for and nothing to retry. Asked once per scan, never again for it.
+    NoApprovedModel,
+    /// Not finished in the time we may wait while the job was paused or held back (voice, quiet period, window, memory,
+    /// backoff...): cancelled. The payload is kern-jobs' own reason (`voice`, `window`, ...).
+    Held(String),
+    /// Not finished in the time we may wait (the model was running, just too long): cancelled.
     TooSlow,
+    /// The job ended without an answer, or kern-jobs said something outside its contract. The text is for the log only.
     Failed(String),
+}
+
+/// What one look at a job (`GET /v1/jobs/{id}`) means for us. Pure, so the contract test can feed it every state, wait
+/// reason and error code that kern-jobs documents (tests/jobs_contract.rs).
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    /// Finished with a result object.
+    Done(Value),
+    /// Not finished yet. `Some(reason)` when kern-jobs is holding it on purpose (suspended for a voice turn, or queued
+    /// with a `waiting` reason): that time counts against our own wait, it is never a reason to ask again.
+    Pending(Option<String>),
+    /// Finished without a usable answer, or can never run: stop now (and cancel what is still open).
+    Stop(JobError),
+}
+
+/// Queued-job `waiting` reasons after which the job will not run by itself, however long we wait: its model is not
+/// approved (the registry changed after it queued) or its file failed verification.
+const HOPELESS: [&str; 2] = ["no_approved_model", "model_unhealthy"];
+
+pub fn classify(v: &Value) -> Step {
+    match v["state"].as_str() {
+        Some("done") => {
+            if v["result"].is_object() {
+                Step::Done(v["result"].clone())
+            } else {
+                Step::Stop(JobError::Failed("no result".into()))
+            }
+        }
+        Some("failed") | Some("cancelled") => match v["errorCode"].as_str() {
+            Some("no_approved_model") => Step::Stop(JobError::NoApprovedModel),
+            code => {
+                let why: String = v["error"].as_str().unwrap_or("failed").chars().take(120).collect();
+                Step::Stop(JobError::Failed(match code {
+                    Some(c) => format!("{c}: {why}"),
+                    None => why,
+                }))
+            }
+        },
+        // "suspended" means the runner paused the model because someone is talking to the house: the job carries on
+        // when the voice turn ends, so it is still pending (only our own wait limit gives up).
+        Some("suspended") => Step::Pending(Some("voice".into())),
+        Some("queued") => match v["waiting"].as_str() {
+            Some("no_approved_model") => Step::Stop(JobError::NoApprovedModel),
+            Some(r) if HOPELESS.contains(&r) => Step::Stop(JobError::Failed(format!("waiting: {r}"))),
+            None | Some("queue") => Step::Pending(None),
+            Some(r) => Step::Pending(Some(r.chars().take(32).collect())),
+        },
+        Some("running") => Step::Pending(None),
+        _ => Step::Stop(JobError::Failed("unexpected job state".into())),
+    }
+}
+
+/// The body of `POST /v1/jobs`: exactly these four keys. Never `owner` (only Kern core sets it) and never `priority`
+/// or `limits`: KB is the runner's plain caller (docs/s3b/scheduler.md: "Kitchen Brain's jobs have no owner").
+pub fn request_body(text: &str, request_id: Uuid, wait: Duration) -> Value {
+    json!({ "kind": "receipt_extract", "requestId": request_id, "input": { "text": text },
+            "deadlineSecs": wait.as_secs().max(Jobs::MIN_DEADLINE_SECS) })
 }
 
 impl Jobs {
     /// `KERN_JOBS_URL` (e.g. http://127.0.0.1:8710) and `KERN_JOBS_TOKEN_FILE`. Either missing = off.
+    /// The token file should be KB's own: kern-jobs trusts one bearer today, so KB and Kern core share it until
+    /// kern-jobs learns per-client tokens (docs/jobs-credential.md); pointing this at another file needs no code.
     pub fn from_env() -> Option<Jobs> {
         let base = std::env::var("KERN_JOBS_URL").ok()?.trim().trim_end_matches('/').to_string();
         let file = std::env::var("KERN_JOBS_TOKEN_FILE").ok()?;
@@ -60,20 +128,31 @@ impl Jobs {
     /// kern-jobs refuses a deadline under a minute, so we never ask for less (our own wait may still be shorter).
     pub const MIN_DEADLINE_SECS: u64 = 60;
 
-    /// Send the OCR text and wait up to `wait` for the result (polling once a second). The job is cancelled when it takes longer.
+    /// Send the OCR text and wait up to `wait` for the result (polling once a second). The job is cancelled when it takes
+    /// longer. One POST per call and no retry of any kind: a refusal, a pause or a failure ends the call with a typed
+    /// error and the caller keeps the deterministic reading. Nothing here can claim a result the runner did not give.
     pub async fn receipt_extract(&self, text: &str, request_id: Uuid, wait: Duration) -> Result<Value, JobError> {
-        let body = json!({ "kind": "receipt_extract", "requestId": request_id, "input": { "text": text }, "deadlineSecs": wait.as_secs().max(Self::MIN_DEADLINE_SECS) });
         let r = self
             .http
             .post(format!("{}/v1/jobs", self.base))
             .bearer_auth(&self.token)
             .header("content-type", "application/json")
-            .body(body.to_string())
+            .body(request_body(text, request_id, wait).to_string())
             .send()
             .await
             .map_err(|_| JobError::Unavailable)?;
-        if !r.status().is_success() {
-            return Err(JobError::Unavailable);
+        let status = r.status();
+        if !status.is_success() {
+            // 422 {"code": "no_approved_model"}: the typed "use your deterministic path" answer (s3b-jobs registry).
+            if status.as_u16() == 422 {
+                let body: Value = r.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+                return Err(if body["code"] == "no_approved_model" { JobError::NoApprovedModel } else { JobError::Failed("refused (HTTP 422)".into()) });
+            }
+            return Err(match status.as_u16() {
+                503 => JobError::Busy,
+                400 | 409 | 413 => JobError::Failed(format!("kern-jobs refused the job (HTTP {})", status.as_u16())),
+                _ => JobError::Unavailable,
+            });
         }
         let made: Value =
             serde_json::from_slice(&r.bytes().await.map_err(|_| JobError::Unavailable)?).map_err(|_| JobError::Failed("unreadable answer".into()))?;
@@ -83,6 +162,7 @@ impl Jobs {
             .ok_or(JobError::Failed("no job id".into()))?
             .to_string();
         let started = std::time::Instant::now();
+        let mut held: Option<String> = None;
         loop {
             let v = match self.get(&format!("/v1/jobs/{id}")).await {
                 Ok(v) => v,
@@ -91,16 +171,23 @@ impl Jobs {
                     return Err(e);
                 }
             };
-            match v["state"].as_str() {
-                Some("done") => return if v["result"].is_object() { Ok(v["result"].clone()) } else { Err(JobError::Failed("no result".into())) },
-                Some("failed") | Some("cancelled") => return Err(JobError::Failed(v["error"].as_str().unwrap_or("failed").chars().take(120).collect())),
-                // "suspended" means the runner paused the model because someone is talking to the house: the job
-                // carries on when the voice turn ends, so it is still pending (only our own wait limit gives up).
-                _ => {}
+            match classify(&v) {
+                Step::Done(result) => return Ok(result),
+                Step::Stop(e) => {
+                    // A finished job ignores a cancel; one that is still queued but can never run is removed.
+                    if !matches!(v["state"].as_str(), Some("done" | "failed" | "cancelled")) {
+                        self.cancel(&id).await;
+                    }
+                    return Err(e);
+                }
+                Step::Pending(why) => held = why,
             }
             if started.elapsed() >= wait {
                 self.cancel(&id).await;
-                return Err(JobError::TooSlow);
+                return Err(match held {
+                    Some(why) => JobError::Held(why),
+                    None => JobError::TooSlow,
+                });
             }
             tokio::time::sleep(Duration::from_millis(1000)).await;
         }

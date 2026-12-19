@@ -15,7 +15,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration as Span, Utc};
 use http_body_util::BodyExt;
-use kitchen_brain::jobs::Jobs;
+use kitchen_brain::jobs::{JobError, Jobs};
 use kitchen_brain::keys::KeyRing;
 use kitchen_brain::scan::{Policy, ScanCfg};
 use kitchen_brain::{router_full, Config};
@@ -510,6 +510,16 @@ enum Mode {
     Fail,
     /// Paused for a voice turn on the first look, then finished.
     SuspendThen(Value),
+    /// `POST /v1/jobs` is refused with 422 and this body (kern-jobs: no approved model for the kind).
+    Refuse422(Value),
+    /// `POST /v1/jobs` is refused with 503 (queue full).
+    Busy503,
+    /// Accepted, then held queued for this `waiting` reason for ever (voice, window, memory, no_approved_model...).
+    Queued(&'static str),
+    /// Accepted, then frozen for a voice turn for ever.
+    Frozen,
+    /// Accepted, then failed with this `errorCode`.
+    FailedWith(&'static str),
 }
 
 #[derive(Clone)]
@@ -526,6 +536,11 @@ async fn fake_runner(mode: Mode) -> (String, Arc<Mutex<Vec<String>>>) {
             return (StatusCode::UNAUTHORIZED, Json(json!({})));
         }
         s.log.lock().unwrap().push(format!("POST {} {} deadline={}", b["kind"], b["input"]["text"].as_str().map(str::len).unwrap_or(0), b["deadlineSecs"]));
+        match &s.mode {
+            Mode::Refuse422(body) => return (StatusCode::UNPROCESSABLE_ENTITY, Json(body.clone())),
+            Mode::Busy503 => return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "queue is full" }))),
+            _ => {}
+        }
         (StatusCode::ACCEPTED, Json(json!({ "id": "job-1", "state": "queued" })))
     }
     async fn status(State(s): State<Fake>, AxPath(_id): AxPath<String>) -> Json<Value> {
@@ -540,6 +555,10 @@ async fn fake_runner(mode: Mode) -> (String, Arc<Mutex<Vec<String>>>) {
             Mode::Answer(v) => json!({ "id": "job-1", "state": "done", "result": v, "error": null }),
             Mode::Hang => json!({ "id": "job-1", "state": "running", "result": null, "error": null }),
             Mode::Fail => json!({ "id": "job-1", "state": "failed", "result": null, "error": "model crashed" }),
+            Mode::Queued(why) => json!({ "id": "job-1", "state": "queued", "result": null, "error": null, "errorCode": null, "waiting": why, "waitingDetail": "test" }),
+            Mode::Frozen => json!({ "id": "job-1", "state": "suspended", "result": null, "error": null }),
+            Mode::FailedWith(code) => json!({ "id": "job-1", "state": "failed", "result": null, "error": "it went wrong", "errorCode": code }),
+            Mode::Refuse422(_) | Mode::Busy503 => json!({}),
         })
     }
     async fn cancel(State(s): State<Fake>, AxPath(_id): AxPath<String>) -> StatusCode {
@@ -626,6 +645,93 @@ async fn a_missing_slow_failing_or_unauthorised_runner_changes_nothing(pool: PgP
         assert!(started.elapsed() < Duration::from_secs(10));
     }
     assert!(hang_log.lock().unwrap().iter().any(|l| l == "DELETE"), "a job that is too slow is cancelled");
+}
+
+const NO_DATE: &str =
+    "FRED MEYER\nTC# 9911\n\nBANANAS               0.96 F\nEGGS 12 CT            3.29 F\nBUTTER                8.58 F\nTOTAL                 12.83\n";
+
+fn count(log: &Arc<Mutex<Vec<String>>>, what: &str) -> usize {
+    log.lock().unwrap().iter().filter(|l| l.starts_with(what)).count()
+}
+
+/// kern-jobs (s3b) answers 422 `no_approved_model` when no local model is approved for receipts. KB asks once, never polls,
+/// never claims the model helped, and the person sees the same deterministic reading (and no error) as with no runner.
+#[sqlx::test]
+async fn no_approved_model_is_asked_once_and_the_deterministic_reading_stands(pool: PgPool) {
+    let body = json!({ "error": "no model is assigned to receipt_extract: use the deterministic path", "code": "no_approved_model", "kind": "receipt_extract" });
+    let (url, log) = fake_runner(Mode::Refuse422(body)).await;
+    let r = rig(NO_DATE, Jobs::new(&url, "test-token"), Policy::Auto);
+    let started = std::time::Instant::now();
+    let v = scan(&r.app(pool.clone()), Uuid::new_v4()).await;
+    assert_eq!(v["state"], "ready", "{v}");
+    assert_eq!(v["proposal"]["model"], "failed", "the model did not help, and the record says so");
+    assert_eq!(v["proposal"]["lines"].as_array().unwrap().len(), 3, "the deterministic lines stand");
+    assert!(v["error"].is_null(), "the person is not shown an error for a runner with nothing approved: {v}");
+    assert_eq!((count(&log, "POST"), count(&log, "GET"), count(&log, "DELETE")), (1, 0, 0), "asked once, nothing to poll or cancel: {:?}", log.lock().unwrap());
+    assert!(started.elapsed() < Duration::from_secs(2), "no waiting for a job that cannot exist");
+}
+
+/// The same answer straight from the client: typed, never an Ok, and the same for a queue that is full.
+#[tokio::test]
+async fn the_client_types_refusals_and_never_retries_them() {
+    let wait = Duration::from_secs(5);
+    let id = Uuid::new_v4();
+    let (url, log) = fake_runner(Mode::Refuse422(json!({ "code": "no_approved_model", "kind": "receipt_extract" }))).await;
+    assert_eq!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, wait).await, Err(JobError::NoApprovedModel));
+    assert_eq!(count(&log, "POST"), 1);
+    // A 422 for any other reason is a failure, not "no model".
+    let (url, _) = fake_runner(Mode::Refuse422(json!({ "error": "nope" }))).await;
+    assert!(matches!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, wait).await, Err(JobError::Failed(_))));
+    let (url, log) = fake_runner(Mode::Busy503).await;
+    assert_eq!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, wait).await, Err(JobError::Busy));
+    assert_eq!((count(&log, "POST"), count(&log, "GET")), (1, 0));
+    let (url, _) = fake_runner(Mode::Hang).await;
+    assert_eq!(Jobs::new(&url, "wrong-token").unwrap().receipt_extract("x", id, wait).await, Err(JobError::Unavailable));
+}
+
+/// A job kern-jobs keeps on hold (voice turn, quiet period, window, memory...) or freezes is waited for within OUR limit,
+/// then cancelled and reported as held. It is never "used", and nothing asks again.
+#[tokio::test]
+async fn a_held_or_frozen_job_ends_at_our_wait_as_held_and_is_cancelled() {
+    let id = Uuid::new_v4();
+    for mode in [Mode::Queued("voice"), Mode::Queued("window"), Mode::Queued("memory"), Mode::Frozen] {
+        let want = match &mode {
+            Mode::Queued(w) => w.to_string(),
+            _ => "voice".to_string(),
+        };
+        let (url, log) = fake_runner(mode).await;
+        let started = std::time::Instant::now();
+        let got = Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, Duration::from_secs(2)).await;
+        assert_eq!(got, Err(JobError::Held(want)));
+        assert!(started.elapsed() >= Duration::from_secs(2) && started.elapsed() < Duration::from_secs(6), "bounded by our own wait: {:?}", started.elapsed());
+        assert_eq!((count(&log, "POST"), count(&log, "DELETE")), (1, 1), "one ask, one cancel: {:?}", log.lock().unwrap());
+    }
+    // Plain queue wait is just slow, not a hold.
+    let (url, _) = fake_runner(Mode::Queued("queue")).await;
+    assert_eq!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, Duration::from_secs(1)).await, Err(JobError::TooSlow));
+}
+
+/// A queued job that can never run (the registry changed after it queued) stops the wait at once and is cancelled.
+#[tokio::test]
+async fn a_queued_job_that_can_never_run_stops_the_wait_at_once() {
+    let id = Uuid::new_v4();
+    for (mode, want) in [(Mode::Queued("no_approved_model"), JobError::NoApprovedModel), (Mode::FailedWith("no_approved_model"), JobError::NoApprovedModel)] {
+        let finished = matches!(mode, Mode::FailedWith(_));
+        let (url, log) = fake_runner(mode).await;
+        let started = std::time::Instant::now();
+        assert_eq!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, Duration::from_secs(30)).await, Err(want));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!((count(&log, "GET"), count(&log, "DELETE")), (1, if finished { 0 } else { 1 }), "{:?}", log.lock().unwrap());
+    }
+    let (url, log) = fake_runner(Mode::Queued("model_unhealthy")).await;
+    assert!(matches!(Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, Duration::from_secs(30)).await, Err(JobError::Failed(_))));
+    assert_eq!(count(&log, "DELETE"), 1);
+    // Any other failure code ends the wait with a failure that carries kern-jobs' code (log only).
+    let (url, _) = fake_runner(Mode::FailedWith("deadline_exceeded")).await;
+    match Jobs::new(&url, "test-token").unwrap().receipt_extract("x", id, Duration::from_secs(30)).await {
+        Err(JobError::Failed(why)) => assert!(why.starts_with("deadline_exceeded"), "{why}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[sqlx::test]

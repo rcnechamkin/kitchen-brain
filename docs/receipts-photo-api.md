@@ -100,8 +100,17 @@ last one takes the purchase back too (no BOUGHT event, the line unticked, the st
 ## The optional model step (server side only, the phone never sees it)
 
 If `KERN_JOBS_URL` is set the server may send the OCR text to the local job runner (`receipt_extract`, see RULES2) and
-use its answer only after validating every field. `proposal.model` says what happened. Without the runner everything above
-works the same.
+use its answer only after validating every field. `proposal.model` says what happened (`used`, `skipped`, `off`, or
+`failed` for every way the runner did not help). Without the runner everything above works the same, and so it does
+whenever the runner cannot help. The client asks once per scan and never retries; the reason goes to the server log only:
+
+- 422 `no_approved_model` (no local model approved for receipts): nothing to wait for, `model = failed`, deterministic reading.
+- 503 queue full, 401 wrong token, unreachable, 5xx: same.
+- The job paused for a voice turn (`suspended`) or held by the runner (`waiting`: voice, window, backoff, memory,
+  model_verifying, draining) is waited for only within `RECEIPT_MODEL_WAIT_SECS`, then cancelled; the reason is logged as a hold.
+- A queued job whose wait reason is `no_approved_model` or `model_unhealthy` stops the wait at once and is cancelled.
+- Only `done` with a result object is an answer, and even that is checked line by line. The wire contract is pinned by
+  `tests/jobs_contract.rs` against kern-jobs' own `job_view.json` (vendored, `tests/contract/kern-jobs/SOURCE.md`).
 
 ## Retention (decided)
 

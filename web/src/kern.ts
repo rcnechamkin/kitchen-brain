@@ -11,6 +11,7 @@ import { api } from "./api";
 import { setHouseholdZone } from "./receipt-lines";
 import { button, el } from "./dom";
 import { plain, render as markdown } from "./markdown";
+import { degradedNote } from "./kern-note";
 import { moreButton } from "./menu";
 import { empty, lead } from "./render";
 import { SseParser } from "./sse";
@@ -362,7 +363,8 @@ function message(msg: Msg): HTMLElement {
   const parts: Node[] = [head, said];
   if (msg.doing) parts.push(el("p", { className: "count late" }, msg.doing));
   else if (msg.status === "waiting") parts.push(el("p", { className: "count late" }, "Thinking"));
-  if (msg.degraded?.length) parts.push(el("p", { className: "count" }, msg.degraded.includes("kitchen") ? "Couldn't reach the kitchen list" : "Answered without the model"));
+  const note = degradedNote(msg.degraded);
+  if (note) parts.push(el("p", { className: "count" }, note));
   if (msg.confirm) parts.push(confirmation(msg));
   const node = el("div", { className: `msg ${msg.who}` + (msg.status === "error" ? " error" : "") }, ...parts);
   drawn.set(msg.id, node);
