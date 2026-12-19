@@ -50,8 +50,8 @@ Use `kern=write=<random>` as above (or the household key). Tests: `tests/keys.rs
 
 ## Product facts from the internet are OFF (opt in if you want them)
 
-Kitchen Brain no longer looks products up online unless you set `ENRICHMENT=on` in its environment (the
-compose `.env`). With it on, a background loop sends one product barcode at a time (GTIN only, no names, no
+Kitchen Brain no longer looks products up online unless you set `ENRICHMENT=on` in its environment (the container only sees variables listed under `environment:` in `docker-compose.dev.yml`: add `ENRICHMENT: ${ENRICHMENT:-}` there first, then the
+compose `.env` line works). With it on, a background loop sends one product barcode at a time (GTIN only, no names, no
 quantities, no household info) to `world.openfoodfacts.org`, and to `api.nal.usda.gov` only if you also set
 `FDC_API_KEY`. Headers: `User-Agent: KitchenBrain/<version> (self-hosted household pantry; barcode lookups
 only)` plus the standard `Accept`/`Host`; the FDC key goes in `X-Api-Key`. Those sites can see the server's IP
@@ -60,7 +60,7 @@ Details: `docs/products.md`.
 
 ## Receipt time zone
 
-Receipts with a local time use `KB_TZ` (default `America/Los_Angeles`). Set it if the house is elsewhere. The phone app now
+Receipts with a local time use `KB_TZ` (default `America/Los_Angeles`; the compose file passes it only after you add `KB_TZ: ${KB_TZ:-}` under `environment:`, see the deploy doc, Stage 1). Set it if the house is elsewhere. The phone app now
 shows receipt days in that same zone (it reads it from `/api/v1/kern`), not the phone's own.
 
 ## Deploying this release
