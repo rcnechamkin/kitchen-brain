@@ -91,7 +91,7 @@ fn every_state_the_contract_lists_has_a_meaning_and_only_done_with_a_result_succ
 fn every_wait_reason_the_contract_lists_is_pending_or_a_clear_stop() {
     let f = fixture();
     for why in strings(&f["values"]["waiting"]) {
-        let step = classify(&view("queued", Some(&why), None, None));
+        let step = classify(&view("queued", Some(why.as_str()), None, None));
         match why.as_str() {
             // The registry no longer approves a model for receipts (or its file failed verification): this job will
             // never run, so we stop now instead of waiting out the clock.
@@ -112,7 +112,7 @@ fn every_error_code_the_contract_lists_ends_the_wait_without_a_result() {
     let f = fixture();
     for code in strings(&f["values"]["errorCode"]) {
         for state in ["failed", "cancelled"] {
-            let step = classify(&view(state, None, Some(&code), None));
+            let step = classify(&view(state, None, Some(code.as_str()), None));
             if code == "no_approved_model" {
                 assert_eq!(step, Step::Stop(JobError::NoApprovedModel));
             } else {
