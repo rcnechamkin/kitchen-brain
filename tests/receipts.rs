@@ -48,8 +48,10 @@ async fn post(app: &Router, body: Value) -> Value {
 }
 
 /// The fixture's date moved to `days_ago` days back (so it is never in the future).
+/// The receipt is rung up at 5:42 PM Pacific, so its date is the household's day (8 h behind UTC), not the UTC one:
+/// with a UTC date it lands a day later every evening after 4 PM Pacific.
 fn fred(days_ago: i64) -> String {
-    FRED.replace("12/14/2026", &(Utc::now() - Duration::days(days_ago)).format("%m/%d/%Y").to_string())
+    FRED.replace("12/14/2026", &(Utc::now() - Duration::hours(8) - Duration::days(days_ago)).format("%m/%d/%Y").to_string())
 }
 
 async fn item(pool: &PgPool, key: &str) -> Uuid {

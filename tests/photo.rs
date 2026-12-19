@@ -121,8 +121,14 @@ async fn scan(app: &Router, id: Uuid) -> Value {
     panic!("scan never finished");
 }
 
+/// The household's calendar day `days_ago` days back (Pacific; 8 h behind UTC, never later than the real local day).
+/// The fixture receipt is rung up at 5:42 PM local, so a UTC date would put it in the future every evening after 4 PM.
+fn household_day(days_ago: i64) -> DateTime<Utc> {
+    Utc::now() - Span::hours(8) - Span::days(days_ago)
+}
+
 fn fred(days_ago: i64) -> String {
-    FRED.replace("12/14/2026", &(Utc::now() - Span::days(days_ago)).format("%m/%d/%Y").to_string())
+    FRED.replace("12/14/2026", &household_day(days_ago).format("%m/%d/%Y").to_string())
 }
 
 async fn item(pool: &PgPool, key: &str) -> Uuid {
@@ -373,7 +379,7 @@ async fn ingest(app: &Router, r: &Rig, src: Source, days_ago: i64) {
         }
         Source::Json => {
             // Same trip as Kroger exports it: its own id, another description for the same things.
-            let day = (Utc::now() - Span::days(days_ago)).format("%Y-%m-%dT17:42:00-08:00").to_string();
+            let day = household_day(days_ago).format("%Y-%m-%dT17:42:00-08:00").to_string();
             let j = json!({ "receiptId": "FM-OTHER-1", "transactionTime": day, "location": { "chain": "FRED MEYER" }, "items": [
                 { "description": "BANANAS", "quantity": 1, "extendedPrice": 0.96 }, { "description": "EGGS", "quantity": 1, "extendedPrice": 3.29 },
                 { "description": "BUTTER", "quantity": 2, "extendedPrice": 8.58 }, { "description": "CHEDDAR CHEESE", "quantity": 1, "extendedPrice": 4.49 } ] });
@@ -502,6 +508,8 @@ enum Mode {
     Answer(Value),
     Hang,
     Fail,
+    /// Paused for a voice turn on the first look, then finished.
+    SuspendThen(Value),
 }
 
 #[derive(Clone)]
@@ -517,11 +525,18 @@ async fn fake_runner(mode: Mode) -> (String, Arc<Mutex<Vec<String>>>) {
         if headers.get("authorization").and_then(|h| h.to_str().ok()) != Some("Bearer test-token") {
             return (StatusCode::UNAUTHORIZED, Json(json!({})));
         }
-        s.log.lock().unwrap().push(format!("POST {} {}", b["kind"], b["input"]["text"].as_str().map(str::len).unwrap_or(0)));
+        s.log.lock().unwrap().push(format!("POST {} {} deadline={}", b["kind"], b["input"]["text"].as_str().map(str::len).unwrap_or(0), b["deadlineSecs"]));
         (StatusCode::ACCEPTED, Json(json!({ "id": "job-1", "state": "queued" })))
     }
     async fn status(State(s): State<Fake>, AxPath(_id): AxPath<String>) -> Json<Value> {
+        let looks = {
+            let mut log = s.log.lock().unwrap();
+            log.push("GET".into());
+            log.iter().filter(|l| *l == "GET").count()
+        };
         Json(match &s.mode {
+            Mode::SuspendThen(_) if looks == 1 => json!({ "id": "job-1", "state": "suspended", "result": null, "error": null }),
+            Mode::SuspendThen(v) => json!({ "id": "job-1", "state": "done", "result": v, "error": null }),
             Mode::Answer(v) => json!({ "id": "job-1", "state": "done", "result": v, "error": null }),
             Mode::Hang => json!({ "id": "job-1", "state": "running", "result": null, "error": null }),
             Mode::Fail => json!({ "id": "job-1", "state": "failed", "result": null, "error": "model crashed" }),
@@ -569,6 +584,23 @@ async fn the_model_fills_gaps_but_every_field_is_checked_and_it_never_makes_a_ce
     assert!(!p["lines"].as_array().unwrap().iter().any(|l| l["name"] == "CAVIAR"), "an invented line is dropped: {p}");
     let eggs = pline(&v, "EGGS");
     assert_eq!(eggs["priceCents"], 329);
+}
+
+/// A voice turn pauses the model mid-receipt: the job is still pending, not cancelled, and its answer is used.
+/// kern-jobs refuses deadlines under 60 s, so the deadline asked for is never below that (e2e s2 observations 1-2).
+#[sqlx::test]
+async fn a_job_paused_for_voice_is_waited_for_not_cancelled(pool: PgPool) {
+    let day = (Utc::now() - Span::days(2)).format("%Y-%m-%d").to_string();
+    let (url, log) = fake_runner(Mode::SuspendThen(model_answer(&day))).await;
+    let r = rig(GARBLED, Jobs::new(&url, "test-token"), Policy::Auto);
+    let v = scan(&r.app(pool), Uuid::new_v4()).await;
+    assert_eq!(v["state"], "ready", "{v}");
+    assert_eq!(v["proposal"]["model"], "used", "{v}");
+    let log = log.lock().unwrap();
+    assert!(!log.iter().any(|l| l == "DELETE"), "a paused job is not cancelled: {log:?}");
+    let posted = log.iter().find(|l| l.starts_with("POST")).unwrap();
+    let deadline: u64 = posted.rsplit("deadline=").next().unwrap().parse().unwrap();
+    assert!(deadline >= 60, "kern-jobs refuses deadlines under a minute: {posted}");
 }
 
 #[sqlx::test]

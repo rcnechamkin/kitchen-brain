@@ -26,7 +26,7 @@ pub struct Jobs {
 pub enum JobError {
     /// Could not reach it, or it refused (no token, 5xx).
     Unavailable,
-    /// Not finished in the time we may wait (or suspended): cancelled.
+    /// Not finished in the time we may wait (suspended time counts): cancelled.
     TooSlow,
     Failed(String),
 }
@@ -57,9 +57,12 @@ impl Jobs {
         serde_json::from_slice(&b).map_err(|_| JobError::Failed("unreadable answer".into()))
     }
 
+    /// kern-jobs refuses a deadline under a minute, so we never ask for less (our own wait may still be shorter).
+    pub const MIN_DEADLINE_SECS: u64 = 60;
+
     /// Send the OCR text and wait up to `wait` for the result (polling once a second). The job is cancelled when it takes longer.
     pub async fn receipt_extract(&self, text: &str, request_id: Uuid, wait: Duration) -> Result<Value, JobError> {
-        let body = json!({ "kind": "receipt_extract", "requestId": request_id, "input": { "text": text }, "deadlineSecs": wait.as_secs().max(30) });
+        let body = json!({ "kind": "receipt_extract", "requestId": request_id, "input": { "text": text }, "deadlineSecs": wait.as_secs().max(Self::MIN_DEADLINE_SECS) });
         let r = self
             .http
             .post(format!("{}/v1/jobs", self.base))
@@ -91,10 +94,8 @@ impl Jobs {
             match v["state"].as_str() {
                 Some("done") => return if v["result"].is_object() { Ok(v["result"].clone()) } else { Err(JobError::Failed("no result".into())) },
                 Some("failed") | Some("cancelled") => return Err(JobError::Failed(v["error"].as_str().unwrap_or("failed").chars().take(120).collect())),
-                Some("suspended") => {
-                    self.cancel(&id).await;
-                    return Err(JobError::TooSlow);
-                }
+                // "suspended" means the runner paused the model because someone is talking to the house: the job
+                // carries on when the voice turn ends, so it is still pending (only our own wait limit gives up).
                 _ => {}
             }
             if started.elapsed() >= wait {
