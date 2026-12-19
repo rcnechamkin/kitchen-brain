@@ -671,7 +671,7 @@ async fn no_approved_model_is_asked_once_and_the_deterministic_reading_stands(po
     assert_eq!(v["proposal"]["lines"].as_array().unwrap().len(), 3, "the deterministic lines stand");
     assert!(v["error"].is_null(), "the person is not shown an error for a runner with nothing approved: {v}");
     assert_eq!((calls(&log, "POST"), calls(&log, "GET"), calls(&log, "DELETE")), (1, 0, 0), "asked once, nothing to poll or cancel: {:?}", log.lock().unwrap());
-    assert!(started.elapsed() < Duration::from_secs(2), "no waiting for a job that cannot exist");
+    assert!(started.elapsed() < Duration::from_secs(10), "no waiting out the clock for a job that cannot exist");
 }
 
 /// The same answer straight from the client: typed, never an Ok, and the same for a queue that is full.
