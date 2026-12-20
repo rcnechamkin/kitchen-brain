@@ -99,12 +99,18 @@ pub fn request_body(text: &str, request_id: Uuid, wait: Duration) -> Value {
 
 impl Jobs {
     /// `KERN_JOBS_URL` (e.g. http://127.0.0.1:8710) and `KERN_JOBS_TOKEN_FILE`. Either missing = off.
-    /// The token file should be KB's own: kern-jobs trusts one bearer today, so KB and Kern core share it until
-    /// kern-jobs learns per-client tokens (docs/jobs-credential.md); pointing this at another file needs no code.
+    /// The token file is KB's own: kern-jobs knows its callers by name (`KERN_JOBS_TOKENS_FILE`, client `kb`) and a job is
+    /// visible only to the client that created it, so this file must hold the `kb` token and never Kern core's
+    /// (docs/jobs-credential.md). A wrong or shared token cannot be detected here; kern-jobs answers 401 and receipts take
+    /// their deterministic path.
     pub fn from_env() -> Option<Jobs> {
-        let base = std::env::var("KERN_JOBS_URL").ok()?.trim().trim_end_matches('/').to_string();
-        let file = std::env::var("KERN_JOBS_TOKEN_FILE").ok()?;
-        let token = std::fs::read_to_string(file).ok()?.trim().to_string();
+        Jobs::from_vars(std::env::var("KERN_JOBS_URL").ok(), std::env::var("KERN_JOBS_TOKEN_FILE").ok())
+    }
+
+    /// `from_env` with the two variables passed in (tests cannot share the process environment).
+    pub fn from_vars(url: Option<String>, token_file: Option<String>) -> Option<Jobs> {
+        let base = url?.trim().trim_end_matches('/').to_string();
+        let token = std::fs::read_to_string(token_file?).ok()?.trim().to_string();
         Jobs::new(&base, &token)
     }
 
@@ -383,5 +389,48 @@ mod tests {
         assert!(c.lines[0].arithmetic_off);
         assert!(validate(&json!("nope"), OCR).lines.is_empty());
         assert!(validate(&json!({ "lines": "x" }), OCR).lines.is_empty());
+    }
+
+    /// A one-shot fake kern-jobs: answers the first request with 401 and hands back the raw request head.
+    fn fake_kern_jobs() -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = c.read(&mut buf).unwrap();
+            let _ = c.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+            String::from_utf8_lossy(&buf[..n]).to_string()
+        });
+        (url, h)
+    }
+
+    #[tokio::test]
+    async fn kb_sends_the_token_from_its_own_file_and_nothing_else() {
+        // generated for this test only: two clients' tokens, as kern-jobs' tokens.conf would name them
+        let dir = std::env::temp_dir().join(format!("kb-jobs-token-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (kb_file, core_file) = (dir.join("token_kb"), dir.join("token_core"));
+        std::fs::write(&kb_file, "kb-only-test-token-0123456789\n").unwrap();
+        std::fs::write(&core_file, "core-only-test-token-9876543210\n").unwrap();
+        let (url, server) = fake_kern_jobs();
+        let kb = Jobs::from_vars(Some(url), Some(kb_file.to_string_lossy().to_string())).expect("KB's own file configures the client");
+        assert_eq!(kb.token, "kb-only-test-token-0123456789", "trimmed, exactly the file it was pointed at");
+        let r = kb.receipt_extract("TOTAL 1.00", Uuid::new_v4(), Duration::from_secs(5)).await;
+        assert!(r.is_err(), "a 401 is never a result");
+        let head = server.join().unwrap().to_lowercase();
+        assert!(head.contains("authorization: bearer kb-only-test-token-0123456789"), "{head}");
+        assert!(!head.contains("core-only-test-token"), "Kern core's token is never read or sent by KB");
+        // off, never half-configured: no URL, no file, an unreadable file, an empty file
+        let f = Some(kb_file.to_string_lossy().to_string());
+        assert!(Jobs::from_vars(None, f.clone()).is_none());
+        assert!(Jobs::from_vars(Some("http://127.0.0.1:1".into()), None).is_none());
+        assert!(Jobs::from_vars(Some("http://127.0.0.1:1".into()), Some(dir.join("missing").to_string_lossy().to_string())).is_none());
+        std::fs::write(dir.join("empty"), "  \n").unwrap();
+        assert!(Jobs::from_vars(Some("http://127.0.0.1:1".into()), Some(dir.join("empty").to_string_lossy().to_string())).is_none());
+        // pointing the variable at a different file changes the token with no code change (rotation / provisioning)
+        let other = Jobs::from_vars(Some("http://127.0.0.1:1".into()), Some(core_file.to_string_lossy().to_string())).unwrap();
+        assert_ne!(other.token, kb.token);
     }
 }

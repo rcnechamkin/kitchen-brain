@@ -1,28 +1,40 @@
-# kern-jobs credential: KB and Kern share one token today (release note)
+# kern-jobs credential: Kitchen Brain has its own token
 
-**Status (2026-12-19):** Kitchen Brain (`src/jobs.rs`, receipts) and kern-core (`tasks.rs`, member tasks) both call the one
-kern-jobs service with the **same bearer token** (`KERN_JOBS_TOKEN_FILE` on each side). kern-jobs
-(`sprint/s3b-jobs` 1b5c282, `src/config.rs`) reads exactly one token and has no notion of "which client": it trusts its single
-caller, and per-member privacy is enforced by Kern core (it sets `owner` and filters). So:
+**Status (2026-12-19):** kern-jobs (Kern branch `sprint/conv-fix-jobs`) knows its callers by name. Its `KERN_JOBS_TOKENS_FILE` lists one
+token file per client, for example `core:/run/secrets/kern_jobs_token_core` and `kb:/run/secrets/kern_jobs_token_kb`. Kitchen Brain is the
+client **`kb`**; Kern core is `core`. This replaces the single shared token (the old note here, and the security review's M4).
 
-* kern-jobs cannot tell KB from Kern core, and a process holding the token could create jobs with any `owner` and read
-  any job (`GET /v1/jobs`, `GET /v1/jobs/{id}` return results).
-* The token is a household-internal secret on one box: kern-jobs listens on loopback or the Docker bridge gateway only
-  (`KERN_JOBS_ADDR` is refused otherwise). The exposure is a compromised KB or Kern container, not the network.
+What the name gives KB:
 
-**Decision: not split in this release.** A split needs kern-jobs to accept more than one token and to attach a client
-identity to each, which is a Kern-side change (`services/kern-jobs/src/{config,api}.rs`); KB cannot do it alone and the
-Sprint 3B rules keep kern-jobs closed to us. KB is ready for it, with no code change:
+* **Its own secret.** KB reads `KERN_JOBS_TOKEN_FILE` (unchanged name, KB's side) and must be pointed at the `kb` token file only. Kern core's file
+  is never mounted into KB's container, and KB's file is never mounted into Kern core. A compromised KB therefore cannot present Kern core's token.
+* **A wall around jobs.** kern-jobs lets a job be read, listed, cancelled and retried only by the client that created it. KB's receipt jobs are
+  invisible to Kern core, and every member's task created by Kern core is invisible to KB: `GET /v1/jobs/{id}` answers 404 exactly as for a job
+  that does not exist, `GET /v1/jobs` lists only KB's own jobs (even with `?owner=`), and a `requestId` that Kern core already used is a 409.
+* **Audit.** Each create, cancel, retry and hold is logged by kern-jobs as `audit client=kb ...`.
 
-* KB reads its token from its own file, `KERN_JOBS_TOKEN_FILE`. When kern-jobs issues KB a second token, point that
-  variable at a different file (a separate Docker secret / mount) and rotate.
-* KB's `POST /v1/jobs` body is exactly `kind`, `requestId`, `input`, `deadlineSecs` (`tests/jobs_contract.rs`
-  `the_post_body_is_exactly_what_kb_may_send`): never `owner`, `priority` or `limits`.
+What did not change: KB's `POST /v1/jobs` body is exactly `kind`, `requestId`, `input`, `deadlineSecs` (`tests/jobs_contract.rs`
+`the_post_body_is_exactly_what_kb_may_send`): never `owner`, `priority` or `limits`. `owner` stays an opaque label that only Kern core sets;
+per-member privacy is still Kern core's job, and the client wall is the structural backstop between the two callers.
 
-**Ask for Kern (lead):** `KERN_JOBS_TOKENS_FILE` (or a second `KERN_JOBS_TOKEN_FILE_KB`) naming per-client tokens, each with a
-role. A `plain` (KB) token: forced `owner = null`, may only create `receipt_extract` and `phrase_suggest` and read or
-cancel jobs it created (jobs with no owner); an `owner-aware` (Kern core) token: today's behaviour. Add a contract test
-that a `plain` token cannot set `owner` and cannot read an owned job (403), and put the role in the audit/log line.
+## Provisioning (owner-run, on the G9; never paste a token anywhere)
 
-**Until then (deploy):** give the KB container only the token file it needs (mounted read-only, mode 0600), do not
-publish port 8710, and rotate the token with the other Sprint 2 rotation kits if either container is ever suspected.
+```sh
+cd ~/kern-jobs/secrets && umask 077
+openssl rand -hex 24 > token_core && openssl rand -hex 24 > token_kb && chmod 600 token_core token_kb
+```
+
+1. kern-jobs (Kern repo `ops/kern-jobs/docker-compose.yml`) mounts both files and `tokens.conf` (`core:` and `kb:` lines); see
+   `docs/phase1/kern-jobs.md`, "Client tokens", in the Kern repo.
+2. KB's compose `api` service mounts **`token_kb` only**, read-only, e.g. `~/kern-jobs/secrets/token_kb:/run/secrets/kern_jobs_token:ro`, with
+   `KERN_JOBS_TOKEN_FILE: /run/secrets/kern_jobs_token` and `KERN_JOBS_URL` as before. No KB code or image change is needed to switch.
+3. Kern core mounts `token_core` only, as its own `KERN_JOBS_TOKEN_FILE`.
+4. Check from inside KB: a receipt scan still reaches the model path (`/v1/health` needs no token; a wrong token shows as HTTP 401 in KB's log and the
+   receipt silently takes the deterministic path, never an error to the user).
+5. Rotate one side by writing a new file and restarting kern-jobs and that client; the other client is untouched.
+
+Also keep: do not publish port 8710; the listener is loopback or the Docker bridge gateway only.
+
+`tests/` pin KB's side: `jobs::tests::kb_sends_the_token_from_its_own_file_and_nothing_else` (the bearer is exactly the file KB was pointed at, trimmed;
+no URL, no file, an unreadable or empty file all mean "off") and the POST-body test above. The cross-service behaviour (KB cannot read Kern core's jobs) is
+tested in kern-jobs itself (`tests/clients.rs`).
