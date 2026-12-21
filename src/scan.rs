@@ -550,7 +550,7 @@ pub async fn sweep(db: &PgPool) -> AppResult<u64> {
     .await?;
     for (id, path) in &rows {
         delete_file(path);
-        sqlx::query("UPDATE receipt_scans SET state = 'discarded', image_path = NULL, image_deleted_at = now(), ocr_text = NULL, proposal = NULL, updated_at = now() WHERE id = $1")
+        sqlx::query("UPDATE receipt_scans SET state = 'discarded', image_path = NULL, image_deleted_at = now(), ocr_text = NULL, proposal = NULL, updated_at = now() WHERE id = $1 AND state <> 'confirmed'")
             .bind(id)
             .execute(db)
             .await?;
@@ -797,16 +797,13 @@ async fn confirm(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid
     if parsed.lines.is_empty() {
         return Err(AppError::Invalid("no item lines found"));
     }
-    let report = receipts::ingest_one(&app.db, &retailer, "photo", parsed.when.clone().expect("set above"), parsed, &who, &app.cfg.tz, &forced).await?;
+    let report =
+        receipts::ingest_one(&app.db, &retailer, "photo", parsed.when.clone().expect("set above"), parsed, &who, &app.cfg.tz, &forced, Some(id)).await?;
     let rid: Uuid = serde_json::from_value(report["id"].clone()).map_err(|_| AppError::Invalid("no receipt"))?;
     let duplicate = report["duplicate"] == true;
-    sqlx::query("UPDATE receipt_scans SET state = 'confirmed', receipt_id = $2, image_path = NULL, image_deleted_at = now(), ocr_text = NULL, updated_at = now() WHERE id = $1 AND state = 'ready'")
-        .bind(id)
-        .bind(rid)
-        .execute(&app.db)
-        .await?;
-    // The photo and the raw OCR text go as soon as the person has confirmed; the proposal stays (undo needs it).
+    // The photo goes as soon as the person has confirmed (the OCR text went with the receipt; the proposal stays, undo needs it).
     delete_file(&image);
+    sqlx::query("UPDATE receipt_scans SET image_path = NULL, image_deleted_at = now() WHERE id = $1").bind(id).execute(&app.db).await?;
     let mut v = result_of(&app.db, rid, if duplicate { 0 } else { created }).await?;
     v["duplicate"] = json!(duplicate);
     Ok(Json(v))
@@ -841,10 +838,15 @@ async fn discard(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json
     if row.0 == "confirmed" {
         return Err(AppError::Conflict("already confirmed: undo the receipt instead"));
     }
-    sqlx::query("UPDATE receipt_scans SET state = 'discarded', image_path = NULL, image_deleted_at = now(), ocr_text = NULL, proposal = NULL, updated_at = now() WHERE id = $1")
+    let gone = sqlx::query("UPDATE receipt_scans SET state = 'discarded', image_path = NULL, image_deleted_at = now(), ocr_text = NULL, proposal = NULL, updated_at = now() WHERE id = $1 AND state <> 'confirmed'")
         .bind(id)
         .execute(&app.db)
-        .await?;
+        .await?
+        .rows_affected();
+    if gone == 0 {
+        // Confirmed on another phone since we looked.
+        return Err(AppError::Conflict("already confirmed: undo the receipt instead"));
+    }
     delete_file(&row.1);
     Ok(Json(json!({ "discarded": true })))
 }
