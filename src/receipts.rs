@@ -1140,7 +1140,8 @@ pub(crate) async fn ingest_one(
         }
     }
     let (at, day): (DateTime<Utc>, String) = match &when {
-        When::Utc(t) => (*t, t.format("%Y-%m-%d").to_string()),
+        // The household's day, not the UTC one: an evening trip is already tomorrow in UTC, and its paper receipt says today.
+        When::Utc(t) => (*t, sqlx::query_scalar("SELECT to_char($1 AT TIME ZONE $2, 'YYYY-MM-DD')").bind(*t).bind(tz).fetch_one(&mut *tx).await?),
         When::Local(n) => (sqlx::query_scalar("SELECT ($1::timestamp AT TIME ZONE $2)").bind(*n).bind(tz).fetch_one(&mut *tx).await?, n.date().to_string()),
     };
     if at > Utc::now() + Duration::days(1) {
