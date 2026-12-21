@@ -1093,6 +1093,7 @@ async fn guess_aisle(tx: &mut PgConnection, raw: &str) -> AppResult<Option<Uuid>
 /// put down to that store. The line itself stays on its own list.
 pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, at: Option<Uuid>) -> AppResult<()> {
     let mut tx = db.begin().await?;
+    lock_entry_item(&mut tx, entry_id).await?;
     let changed: Option<(Uuid, Uuid)> = sqlx::query_as(
         "UPDATE list_entries SET checked = $2, checked_at = CASE WHEN $2 THEN now() END, checked_by = CASE WHEN $2 THEN $3 ELSE '' END
          WHERE id = $1 AND checked <> $2 RETURNING item_id, list_id",
@@ -1111,7 +1112,6 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, 
         None => list_id,
     };
     if checked {
-        lock_item(&mut tx, item_id).await?;
         // Typed in at the store and put straight in the cart: we never ran out of it.
         // A receipt already logged this very trip (its BOUGHT is the item's newest event, before any fresh run-out is dropped): the tick adds nothing.
         let covered = receipt_has_it(&mut tx, item_id).await?;
@@ -1154,6 +1154,7 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, 
 /// Clearing a bought item just tidies the list; removing an unbought one may be an undo.
 pub async fn delete_entry(db: &PgPool, entry_id: Uuid, who: &str) -> AppResult<()> {
     let mut tx = db.begin().await?;
+    lock_entry_item(&mut tx, entry_id).await?;
     let gone: Option<(Uuid, bool)> =
         sqlx::query_as("DELETE FROM list_entries WHERE id = $1 RETURNING item_id, checked").bind(entry_id).fetch_optional(&mut *tx).await?;
     if let Some((item_id, false)) = gone {
@@ -1293,6 +1294,7 @@ async fn set_stock_in(tx: &mut PgConnection, item_id: Uuid, state: Stock, defaul
     let Some((usual,)) = found else {
         return Err(AppError::NotFound("no such item"));
     };
+    lock_item(&mut *tx, item_id).await?;
     if forget_fresh_mark(&mut *tx, item_id).await? {
         state_from_log(&mut *tx, item_id).await?;
     }
@@ -1327,8 +1329,8 @@ pub async fn restock(db: &PgPool, item_id: Uuid, how: Restock, source: Source, w
 async fn restock_in(tx: &mut PgConnection, item_id: Uuid, how: Restock, source: Source, who: &str) -> AppResult<()> {
     let kind = if how == Restock::Bought { "BOUGHT" } else { "HAVE" };
     require(&mut *tx, "items", item_id, "no such item").await?;
-    sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
     lock_item(&mut *tx, item_id).await?;
+    sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
     let repeat: bool = sqlx::query_scalar(&format!(
         "SELECT COALESCE((SELECT (kind = $2 AND at > now() - interval '{UNDO_WINDOW}')
                                  OR (kind = 'BOUGHT' AND $2 = 'BOUGHT' AND source = 'receipt' AND at > now() - interval '{RECEIPT_WINDOW}')
@@ -1410,9 +1412,20 @@ pub async fn bought_from_receipt(tx: &mut PgConnection, item_id: Uuid, at: DateT
 
 /// One purchase at a time per item: a receipt, a tick-off and a "Bought" that arrive together
 /// (the same trip from two sources, two phones) see each other instead of both writing.
+/// Take it before touching the item's row or its list lines: two callers that take them in a
+/// different order wait for each other, and Postgres ends one of them.
 pub(crate) async fn lock_item(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 33))").bind(item_id.to_string()).execute(tx).await?;
     Ok(())
+}
+
+/// `lock_item` for the item a list line is for. A line that is gone locks nothing.
+async fn lock_entry_item(tx: &mut PgConnection, entry_id: Uuid) -> AppResult<()> {
+    let item: Option<Uuid> = sqlx::query_scalar("SELECT item_id FROM list_entries WHERE id = $1").bind(entry_id).fetch_optional(&mut *tx).await?;
+    match item {
+        Some(item) => lock_item(tx, item).await,
+        None => Ok(()),
+    }
 }
 
 /// The item's newest event is a purchase a receipt logged within `RECEIPT_WINDOW`: a tick-off or "Bought" now is that trip.

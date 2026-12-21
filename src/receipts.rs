@@ -1014,7 +1014,7 @@ pub async fn ingest(db: &PgPool, req: Ingest<'_>) -> AppResult<Value> {
         if p.lines.len() > MAX_LINES {
             return Err(AppError::Invalid("too many lines in one receipt"));
         }
-        reports.push(ingest_one(db, &retailer, format, when, p, req.who, req.tz, &[]).await?);
+        reports.push(ingest_one(db, &retailer, format, when, p, req.who, req.tz, &[], None).await?);
     }
     let sum = |k: &str| reports.iter().map(|r| r["counts"][k].as_i64().unwrap_or(0)).sum::<i64>();
     let counts = json!({ "lines": sum("lines"), "bought": sum("bought"), "covered": sum("covered"), "pending": sum("pending"), "ignored": sum("ignored") });
@@ -1103,6 +1103,18 @@ async fn note_price(tx: &mut PgConnection, receipt: Uuid, retailer: &str, day: &
     Ok(())
 }
 
+/// The photo this receipt came from is done with, in the receipt's own transaction: never one without the other. The raw
+/// OCR text goes, the proposal stays (undo needs it). The caller deletes the photo; while `image_path` is set the sweep still can.
+async fn scan_confirmed(tx: &mut PgConnection, scan: Uuid, receipt: Uuid) -> AppResult<()> {
+    sqlx::query("UPDATE receipt_scans SET state = 'confirmed', receipt_id = $2, ocr_text = NULL, updated_at = now() WHERE id = $1")
+        .bind(scan)
+        .bind(receipt)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Log one receipt. `scan` is the photo a person confirmed it from: one photo is one receipt, whoever confirms it first.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn ingest_one(
     db: &PgPool,
@@ -1113,11 +1125,23 @@ pub(crate) async fn ingest_one(
     who: &str,
     tz: &str,
     forced: &[Option<Forced>],
+    scan: Option<Uuid>,
 ) -> AppResult<Value> {
     let mut tx = db.begin().await?;
     receipt_turn(&mut tx).await?;
+    if let Some(scan) = scan {
+        // Asked again now that it is our turn: another phone may have confirmed or discarded this photo while we waited.
+        let now: Option<(String, Option<Uuid>)> =
+            sqlx::query_as("SELECT state, receipt_id FROM receipt_scans WHERE id = $1 FOR UPDATE").bind(scan).fetch_optional(&mut *tx).await?;
+        match now {
+            Some((state, _)) if state == "ready" => {}
+            Some((state, Some(done))) if state == "confirmed" => return report(&mut tx, done, true, 0).await,
+            _ => return Err(AppError::Conflict("that scan was discarded")),
+        }
+    }
     let (at, day): (DateTime<Utc>, String) = match &when {
-        When::Utc(t) => (*t, t.format("%Y-%m-%d").to_string()),
+        // The household's day, not the UTC one: an evening trip is already tomorrow in UTC, and its paper receipt says today.
+        When::Utc(t) => (*t, sqlx::query_scalar("SELECT to_char($1 AT TIME ZONE $2, 'YYYY-MM-DD')").bind(*t).bind(tz).fetch_one(&mut *tx).await?),
         When::Local(n) => (sqlx::query_scalar("SELECT ($1::timestamp AT TIME ZONE $2)").bind(*n).bind(tz).fetch_one(&mut *tx).await?, n.date().to_string()),
     };
     if at > Utc::now() + Duration::days(1) {
@@ -1150,7 +1174,12 @@ pub(crate) async fn ingest_one(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(known) = known {
-        return report(&mut tx, known, true, 0).await;
+        let out = report(&mut tx, known, true, 0).await?;
+        if let Some(scan) = scan {
+            scan_confirmed(&mut tx, scan, known).await?;
+            tx.commit().await?;
+        }
+        return Ok(out);
     }
     let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO receipts (retailer, receipt_key, content_hash, format, purchased_at, total_cents, ingested_by, day)
@@ -1229,6 +1258,9 @@ pub(crate) async fn ingest_one(
         .await?;
     }
     let out = report(&mut tx, id, false, p.skipped).await?;
+    if let Some(scan) = scan {
+        scan_confirmed(&mut tx, scan, id).await?;
+    }
     tx.commit().await?;
 
     // What the codes were (best effort, as Kroger's hook: never fails the receipt).

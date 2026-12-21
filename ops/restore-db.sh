@@ -41,7 +41,9 @@ if [ "$have" -gt 0 ] && [ "$force" != 1 ]; then
   echo "database $db already has $have tables; restoring replaces them. Re-run with --force if that is what you want." >&2
   exit 1
 fi
-psql_in --single-transaction <"$work/dump.sql" >/dev/null
+# A --clean dump only drops the tables it knows. After an upgrade the live database has newer tables that point at them, so
+# the drops fail and the way back to the old version is shut: empty the schema first, in the same transaction.
+{ [ "$have" -eq 0 ] || echo 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'; cat "$work/dump.sql"; } | psql_in --single-transaction >/dev/null
 echo "restored $file into $ctr/$db. Rows per table:"
 psql_in <<'SQL' | awk -F'|' '{printf "  %-28s %s\n", $1, $2}'
 SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text

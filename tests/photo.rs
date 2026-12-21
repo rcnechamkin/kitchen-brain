@@ -1048,3 +1048,86 @@ fn crc32(data: &[u8]) -> u32 {
     }
     !crc
 }
+
+/// Hold the receipts turn (one receipt at a time) so requests pile up behind it. Drop the transaction to let them go.
+async fn hold_the_receipts_turn(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(7331001)").execute(&mut *tx).await.unwrap();
+    tx
+}
+
+/// Wait until `n` connections to this database are waiting for a lock.
+async fn wait_for_blocked(pool: &PgPool, n: i64) {
+    for _ in 0..200 {
+        let blocked: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if blocked >= n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{n} requests never waited for the lock");
+}
+
+/// Two phones (or a retry with an edited answer) confirm one photo at the same moment: one scan is one receipt.
+/// The paper has no receipt number, so the edited price makes the second one look like a different receipt.
+#[sqlx::test]
+async fn one_scan_confirmed_twice_at_once_with_different_answers_is_one_receipt(pool: PgPool) {
+    let r = rig(&fred(2).lines().filter(|l| !l.contains("TC#")).collect::<Vec<_>>().join("\n"), None, Policy::Off);
+    let app = r.app(pool.clone());
+    let id = Uuid::new_v4();
+    let v = scan(&app, id).await;
+    assert!(v["proposal"]["receiptId"].is_null(), "{v}");
+    let first = accept_certain(&v);
+    let mut second = first.clone();
+    second["lines"][0]["priceCents"] = json!(777);
+    let path = format!("/api/v1/receipts/scans/{id}/confirm");
+    let held = hold_the_receipts_turn(&pool).await;
+    let send = |body: Value| {
+        let (app, path) = (app.clone(), path.clone());
+        tokio::spawn(async move { call(&app, "POST", &path, Some(body)).await })
+    };
+    let (a, b) = (send(first), send(second));
+    wait_for_blocked(&pool, 2).await;
+    drop(held);
+    let (a, b) = (a.await.unwrap(), b.await.unwrap());
+    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK), "{} {}", a.1, b.1);
+    assert_eq!(count(&pool, "receipts").await, 1, "one photo is one receipt");
+    assert_eq!(a.1["receiptId"], b.1["receiptId"]);
+    assert_eq!([&a.1, &b.1].iter().filter(|x| x["duplicate"] == true).count(), 1, "the later one is told it was already done");
+}
+
+/// One phone throws the photo away while the other confirms it: whichever is first wins, and the scan and the receipt agree.
+#[sqlx::test]
+async fn a_scan_discarded_while_it_is_being_confirmed_buys_nothing(pool: PgPool) {
+    let r = rig(&fred(2), None, Policy::Off);
+    let app = r.app(pool.clone());
+    let id = Uuid::new_v4();
+    let v = scan(&app, id).await;
+    let held = hold_the_receipts_turn(&pool).await;
+    let confirm = {
+        let (app, body) = (app.clone(), accept_certain(&v));
+        tokio::spawn(async move { call(&app, "POST", &format!("/api/v1/receipts/scans/{id}/confirm"), Some(body)).await })
+    };
+    wait_for_blocked(&pool, 1).await;
+    assert_eq!(call(&app, "POST", &format!("/api/v1/receipts/scans/{id}/discard"), None).await.0, StatusCode::OK);
+    drop(held);
+    assert_eq!(confirm.await.unwrap().0, StatusCode::CONFLICT);
+    assert_eq!((count(&pool, "receipts").await, bought(&pool, "eggs").await.len()), (0, 0), "a discarded photo buys nothing");
+}
+
+/// The phone gives up waiting (20 s) while the confirm is in the queue: the scan and its receipt still change together.
+#[sqlx::test]
+async fn a_scan_is_marked_confirmed_in_the_same_transaction_as_its_receipt(pool: PgPool) {
+    let r = rig(&fred(2), None, Policy::Off);
+    let app = r.app(pool.clone());
+    let id = Uuid::new_v4();
+    let v = scan(&app, id).await;
+    // Marking the scan fails: then there must be no receipt either.
+    sqlx::query("ALTER TABLE receipt_scans ADD CONSTRAINT no_confirm CHECK (state <> 'confirmed')").execute(&pool).await.unwrap();
+    let (s, _) = call(&app, "POST", &format!("/api/v1/receipts/scans/{id}/confirm"), Some(accept_certain(&v))).await;
+    assert!(!s.is_success());
+    assert_eq!((count(&pool, "receipts").await, bought(&pool, "eggs").await.len()), (0, 0));
+}

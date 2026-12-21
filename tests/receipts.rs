@@ -834,3 +834,17 @@ async fn one_purchased_at_with_several_receipts_is_refused(pool: PgPool) {
     let (s, r) = call(&app, "POST", "/api/v1/receipts", Some(json!({ "json": { "data": [one("FM-A-0001"), one("FM-B-0002")] } }))).await;
     assert_eq!(s, StatusCode::OK, "{r}");
 }
+
+/// A Kroger purchase with a time zone in it is put on the household's day, like the paper receipt of the same trip:
+/// 7:30 PM in Portland is already the next day in UTC.
+#[sqlx::test]
+async fn an_evening_purchase_with_an_offset_is_on_the_households_day(pool: PgPool) {
+    let app = app(pool.clone());
+    let day = (Utc::now() - Duration::days(3)).date_naive();
+    let evening = chrono::NaiveDateTime::new(day + Duration::days(1), chrono::NaiveTime::from_hms_opt(3, 30, 0).unwrap()).and_utc();
+    let r = post(&app, json!({ "retailer": "fred meyer", "purchasedAt": evening.to_rfc3339(), "text": "EGGS 3.29 F" })).await;
+    assert_eq!(r["counts"]["bought"], 1, "{r}");
+    let (on, price): (chrono::NaiveDate, chrono::NaiveDate) =
+        sqlx::query_as("SELECT r.day, p.day FROM receipts r JOIN price_observations p ON p.receipt_id = r.id").fetch_one(&pool).await.unwrap();
+    assert_eq!((on, price), (day, day), "3:30 UTC is the evening before in the household's zone");
+}

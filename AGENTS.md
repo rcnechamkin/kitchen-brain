@@ -226,7 +226,7 @@ consumption, scans barcodes or types quantities.
   `~/kitchen/backups` with a warning until the owner creates it), files 0600 in a 0700 directory, age-encrypted
   when `<dir>/.age-recipients` exists, 30 days kept, optional best-effort copy (`KB_BACKUP_COPY_TO`). The
   encrypted off-site job in the Kern repo (`ops/g9/backup`) also covers this database once the owner enables it.
-  Test: `sh ops/test-backup-db.sh`. Owner steps: `docs/OWNER-STEPS.md`. Each run reports to Home Assistant through
+  Test: `sh ops/test-backup-db.sh`, `sh ops/test-restore-db.sh`. Owner steps: `docs/OWNER-STEPS.md`. Each run reports to Home Assistant through
   a webhook whose URL is in `<dir>/.ha-webhook` (or `~/kitchen/backups/.ha-webhook`; not in git).
 - Alerts: `ha/kitchen_alerts.yaml` (HA package) watches:
   - Kitchen Brain's `/healthz`;

@@ -759,8 +759,8 @@ pub(crate) fn routes() -> Router<App> {
         .route("/api/v1/kroger/search", get(search))
         .route("/api/v1/kroger/choices/{item}", put(choose).delete(forget))
         .route("/api/v1/kroger/account", delete(disconnect))
-        .route("/api/v1/kroger/cart", post(cart))
-        .route("/api/v1/voice/kroger-cart", post(voice_cart))
+        .route("/api/v1/kroger/cart", post(|app: State<App>, body: axum::body::Bytes| to_the_end(cart(app, body))))
+        .route("/api/v1/voice/kroger-cart", post(|app: State<App>| to_the_end(voice_cart(app))))
         .route("/kroger/connect", get(connect_page).post(connect_start))
         .route("/kroger/callback", get(callback))
         .route("/kroger/img/{id}", get(image))
@@ -1143,6 +1143,12 @@ async fn cart(State(app): State<App>, body: axum::body::Bytes) -> AppResult<Json
         Err(Stop::NotConnected) => Err(Fail::NotConnected.into()),
         Err(Stop::Trouble(e)) => Err(e.into()),
     }
+}
+
+/// A send runs as its own task: a phone that hangs up (it gives up after 20 s) must not stop it between Kroger's answer
+/// and writing down what was sent, or the retry puts the same groceries in the cart again.
+async fn to_the_end<T: Send + 'static>(work: impl std::future::Future<Output = AppResult<T>> + Send + 'static) -> AppResult<T> {
+    tokio::spawn(work).await.unwrap_or(Err(AppError::Conflict("the send did not finish: look at the cart in Kroger's app before trying again")))
 }
 
 /// Voice: "send the Fred Meyer list to my cart". The owner asks for it by name, so no
