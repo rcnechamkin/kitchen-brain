@@ -255,3 +255,38 @@ async fn a_brand_new_thing_added_by_two_phones_at_once_is_one_item_and_one_line(
     }
     invariants(&pool, "after the new things").await;
 }
+
+/// A receipt takes the item's turn first and its list line second. Whatever else buys the item has to do it in the same
+/// order: the other way round the two wait for each other and Postgres ends one of them (the phone sees an error).
+#[sqlx::test]
+async fn a_purchase_and_a_receipt_for_the_same_line_never_deadlock(pool: PgPool) {
+    let app = app(pool.clone());
+    for (name, how) in [("Eggs", "tick"), ("Milk", "bought"), ("Bread", "delete"), ("Butter", "untick"), ("Oat Milk", "have")] {
+        let line = list_it(&app, "Cody", name).await;
+        let item = item_id(&app, name).await;
+        if how == "untick" {
+            call(&app, "Cody", "PATCH", format!("/api/v1/entries/{line}"), Some(json!({ "checked": true }))).await;
+        }
+        // The receipt, step 1: the item's turn (store::lock_item).
+        let mut receipt = pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 33))").bind(&item).execute(&mut *receipt).await.unwrap();
+        let phone = {
+            let app = app.clone();
+            let (method, path, body) = match how {
+                "tick" => ("PATCH", format!("/api/v1/entries/{line}"), Some(json!({ "checked": true }))),
+                "untick" => ("PATCH", format!("/api/v1/entries/{line}"), Some(json!({ "checked": false }))),
+                "delete" => ("DELETE", format!("/api/v1/entries/{line}"), None),
+                "have" => ("POST", format!("/api/v1/stock/{item}"), Some(json!({ "state": "STOCKED" }))),
+                _ => ("POST", format!("/api/v1/stock/{item}"), Some(json!({ "state": "BOUGHT" }))),
+            };
+            tokio::spawn(async move { call(&app, "Sam", method, path, body).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        // Step 2: it ticks the line.
+        let ticked = sqlx::query("UPDATE list_entries SET checked = TRUE, checked_at = now() WHERE id = $1::uuid").bind(&line).execute(&mut *receipt).await;
+        assert!(ticked.is_ok(), "{name} ({how}): the receipt was ended by a deadlock: {ticked:?}");
+        receipt.commit().await.unwrap();
+        let (status, body) = phone.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{name} ({how}): {body}");
+    }
+}
