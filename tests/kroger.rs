@@ -749,3 +749,33 @@ async fn a_slow_send_with_an_id_does_not_hold_up_another_phones_write(pool: PgPo
     // And a second tap of the same cart id still waits for the first and replays it.
     mock.lock().unwrap().cart_delay_ms = 0;
 }
+
+/// The phone gives up after 20 s (or loses its signal) while Kroger is still answering. The groceries may already be in
+/// the cart, so the send has to finish and be remembered: the retry must not add them a second time.
+#[sqlx::test]
+async fn a_phone_that_hangs_up_during_the_send_does_not_get_the_groceries_twice(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    connect(&app).await;
+    add(&app, "Oat Milk").await;
+    mock.lock().unwrap().cart_delay_ms = 800;
+    let body = || Some(json!({ "requestId": "hangup-0001" }));
+    let gone = tokio::time::timeout(Duration::from_millis(400), call(&app, "POST", "/api/v1/kroger/cart", body())).await;
+    assert!(gone.is_err(), "the phone hung up while the cart was slow");
+    // Kroger finishes the first request whatever the phone does.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    mock.lock().unwrap().cart_delay_ms = 0;
+    let (status, again) = call(&app, "POST", "/api/v1/kroger/cart", body()).await;
+    assert_eq!((status, again["sent"].clone()), (StatusCode::OK, json!(["Oat Milk"])), "the first answer: {again}");
+    assert_eq!(mock.lock().unwrap().carts.len(), 1, "one add");
+    // The same by voice, which has no request id.
+    add(&app, "Spaghetti").await;
+    mock.lock().unwrap().cart_delay_ms = 800;
+    assert!(tokio::time::timeout(Duration::from_millis(400), call(&app, "POST", "/api/v1/voice/kroger-cart", Some(json!({})))).await.is_err());
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    mock.lock().unwrap().cart_delay_ms = 0;
+    let (_, again) = call(&app, "POST", "/api/v1/voice/kroger-cart", Some(json!({}))).await;
+    assert_eq!(again["sent"], json!([]), "{again}");
+    assert_eq!(mock.lock().unwrap().carts.len(), 2);
+}
