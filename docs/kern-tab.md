@@ -34,16 +34,14 @@ or tell the KITCHEN track what to change.
 - **Header**: `Authorization: Bearer <device token>` on every request. The token is
   bound to one channel, so the tab also sends `X-Kern-Channel: app`. This matches
   `auth::resolve`, where the header may only repeat the bound channel.
-- **Pairing**: the admin CLI's QR gives a pairing code. The tab accepts it in Settings,
-  or in the tab itself when not paired. Accepted forms:
-  - `kern-pair:` + base64url JSON `{"token": "…"}`. Other fields are ignored; the
-    origin comes only from `KERN_ORIGIN`.
-  - The bare token: 16 to 512 printable ASCII characters.
-  - A link to the app ending `#kern-pair=<code>`. The token is kept and the
-    fragment is removed from the address bar.
-  - All three are assumed.
-- **iOS caveat**: scanning a QR opens Safari, not the installed PWA, and the two have
-  separate storage. On iPhone, paste the code into the installed app.
+- **Pairing**: `kern-admin pair --member <id> --app-url <this app> --minutes 30` prints a one-time code. The tab trades it at
+  `POST {origin}/api/v1/pair` (`{"code": "kpc_…"}` → `{"token": "kdt_…"}`, once) and keeps the token. The code is accepted in
+  Settings, or in the tab itself when not paired. Accepted forms (`web/src/kern-pair.ts`):
+  - `kern-pair:` + base64url JSON `{"code": "kpc_…"}`. Other fields are ignored; the origin comes only from `KERN_ORIGIN`.
+  - A link to the app ending `#kern-pair=<that>`. The fragment is removed from the address bar at once.
+  - The bare code, or a device token as it is (16 to 512 printable ASCII characters).
+- **iOS**: scanning a QR opens Safari, not the installed PWA, and the two have separate storage. So in Safari the code is not
+  spent by itself: the tab offers "Copy for the Home Screen app", to paste there.
 - **Storage**: the token is kept in this phone's `localStorage` (`k2:kernToken`).
   "Unpair this phone" deletes it. Revoking happens on the server.
 - A 401 from kern-core shows "pair it again". The token is not deleted

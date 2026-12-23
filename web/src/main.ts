@@ -1,6 +1,6 @@
 // Kitchen: offline-first shopping list and pantry.
 import { keyFromAddress, markSeen, onAction, undoAdd, whenShown } from "./actions";
-import { checkStatus, loadOrigin, onKernChange, pairFromAddress } from "./kern";
+import { checkStatus, loadOrigin, onKernChange, pairFromAddress, pairOffered } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
@@ -95,4 +95,4 @@ render();
 void sync();
 flushScans();
 void loadNames();
-void loadOrigin().then(checkStatus);
+void loadOrigin().then(pairOffered).then(checkStatus);

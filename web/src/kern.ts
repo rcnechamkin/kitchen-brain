@@ -12,6 +12,7 @@ import { setHouseholdZone } from "./receipt-lines";
 import { button, el } from "./dom";
 import { plain, render as markdown } from "./markdown";
 import { degradedNote } from "./kern-note";
+import { readPairing, redeem } from "./kern-pair";
 import { moreButton } from "./menu";
 import { empty, lead } from "./render";
 import { SseParser } from "./sse";
@@ -94,32 +95,28 @@ function newId(): string {
 
 // ---- pairing ----------------------------------------------------------------
 
-/**
- * A pairing code from the admin CLI's QR: `kern-pair:` + base64url JSON {"token": …},
- * or the bare token. Returns the token, or null if it doesn't look like one.
- */
-export function readPairing(raw: string): string | null {
-  const text = raw.trim();
-  if (text.startsWith("kern-pair:")) {
-    try {
-      const b64 = text.slice("kern-pair:".length).replace(/-/g, "+").replace(/_/g, "/");
-      const json = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="))) as { token?: unknown };
-      return typeof json.token === "string" && /^[\x21-\x7e]{16,512}$/.test(json.token) ? json.token : null;
-    } catch {
-      return null;
-    }
-  }
-  return /^[\x21-\x7e]{16,512}$/.test(text) ? text : null;
-}
+let pairing = false;
 
-export function pair(raw: string): boolean {
-  const token = readPairing(raw);
-  if (!token) return false;
-  kern.token = token;
-  kern.off = null;
-  changed();
-  void checkStatus();
-  return true;
+/** Pair with what was pasted or scanned. Returns null when paired, else what to tell the person. */
+export async function pair(raw: string): Promise<string | null> {
+  const read = readPairing(raw);
+  if (!read) return "That doesn't look like a pairing code.";
+  if (!kern.origin) return "Kern isn't set up on this Kitchen Brain.";
+  if (pairing) return "Pairing…"; // a code works once: a second tap must not spend it twice
+  pairing = true;
+  try {
+    const got = await redeem(kern.origin, read);
+    if ("said" in got) return got.said;
+    kern.token = got.token;
+    kern.off = null;
+    offered = "";
+    pairSaid = "";
+    changed();
+    void checkStatus();
+    return null;
+  } finally {
+    pairing = false;
+  }
 }
 
 export function unpair(): void {
@@ -127,12 +124,26 @@ export function unpair(): void {
   changed();
 }
 
-/** Opened from a QR link with `#kern-pair=…`: keep the token, then take it out of the address bar. */
+/** A code this page was opened with, and why it didn't pair (never saved). */
+let offered = "";
+let pairSaid = "";
+
+/** Safari on an iPhone, not the app on the Home Screen. The two don't share storage, so pairing one doesn't pair the other. */
+const inSafari = (): boolean => (navigator as { standalone?: boolean }).standalone === false;
+
+/** Opened from a QR link with `#kern-pair=…`: keep the code in memory and take it out of the address bar. */
 export function pairFromAddress(): void {
   const m = /^#kern-pair=(.+)$/.exec(location.hash);
   if (!m) return;
-  pair(decodeURIComponent(m[1]!).startsWith("kern-pair:") ? decodeURIComponent(m[1]!) : "kern-pair:" + m[1]);
+  offered = m[0];
   history.replaceState(null, "", location.pathname + location.search);
+}
+
+/** Once Kern's address is known: use that code, except in Safari, where the person picks which of the two gets it. */
+export async function pairOffered(): Promise<void> {
+  if (!offered || kern.token || inSafari()) return;
+  pairSaid = (await pair(offered)) ?? "";
+  if (pairSaid) changed();
 }
 
 export function clearConversation(): void {
@@ -409,12 +420,32 @@ export function kernView(): Node[] {
 /** Paste the pairing code from the QR (or open the QR's link on this phone). */
 export function pairingForm(): HTMLElement {
   const code = el("input", { type: "password", placeholder: "Pairing code", autocomplete: "off", autocapitalize: "none", enterKeyHint: "done", ariaLabel: "Kern pairing code" });
-  const said = el("p", { className: "count" });
+  code.value = offered;
+  const said = el("p", { className: "count" }, pairSaid);
   const go = el("button", { type: "submit", className: "wide accent" }, "Pair");
   const form = el("form", { className: "pairing" }, el("p", { className: "review" }, "Pair this phone with Kern."), el("div", { className: "newaisle" }, code), go, said);
-  form.onsubmit = (event) => {
+  if (offered && inSafari()) {
+    const copy = button("wide", () => {
+      navigator.clipboard.writeText(offered).then(
+        () => (said.textContent = "Copied. Open Kitchen from your Home Screen and paste it there."),
+        () => {
+          code.type = "text"; // a password box can't be copied by hand
+          code.select();
+          said.textContent = "Couldn't copy it. Copy it from the box.";
+        },
+      );
+    }, "Copy for the Home Screen app");
+    form.insertBefore(copy, go);
+    go.textContent = "Pair Safari instead";
+    go.className = "wide";
+  }
+  form.onsubmit = async (event) => {
     event.preventDefault();
-    if (!pair(code.value)) said.textContent = "That doesn't look like a pairing code.";
+    go.disabled = true;
+    said.textContent = "Pairing…";
+    const why = await pair(code.value);
+    go.disabled = false;
+    said.textContent = why ?? "";
   };
   return form;
 }

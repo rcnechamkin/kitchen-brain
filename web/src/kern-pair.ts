@@ -1,0 +1,49 @@
+// Pairing this phone with Kern (docs/kern-tab.md). `kern-admin pair` prints a one-time code (`kpc_…`, 10 minutes) inside a
+// `kern-pair:` string; the phone trades it at kern-core `POST /api/v1/pair` for its device token, which is given out once.
+
+/** What was pasted or scanned: a one-time code to trade in, or a device token as it is. */
+export type Pairing = { code: string } | { token: string };
+
+const PRINTABLE = /^[\x21-\x7e]{16,512}$/;
+const CODE = "kpc_";
+
+/** Reads `kern-pair:` + base64url JSON {"code"} or {"token"}, a link to the app ending in one, or the bare code or token. */
+export function readPairing(raw: string): Pairing | null {
+  let text = raw.trim();
+  const link = text.indexOf("#kern-pair=");
+  if (link >= 0) text = text.slice(link + "#kern-pair=".length);
+  if (/^kern-pair%3a/i.test(text)) text = "kern-pair:" + text.slice("kern-pair%3a".length);
+  if (!text.startsWith("kern-pair:")) {
+    if (!PRINTABLE.test(text)) return null;
+    return text.startsWith(CODE) ? { code: text } : { token: text };
+  }
+  try {
+    const b64 = text.slice("kern-pair:".length).replace(/-/g, "+").replace(/_/g, "/");
+    const json = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="))) as { code?: unknown; token?: unknown };
+    if (typeof json.code === "string" && PRINTABLE.test(json.code)) return { code: json.code };
+    return typeof json.token === "string" && PRINTABLE.test(json.token) ? { token: json.token } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Trade a pairing for this phone's token, or say in plain words why not. The code goes to Kern only, in the body. */
+export async function redeem(origin: string, pairing: Pairing): Promise<{ token: string } | { said: string }> {
+  if ("token" in pairing) return pairing;
+  let res: Response;
+  try {
+    res = await fetch(origin + "/api/v1/pair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: pairing.code }),
+      cache: "no-store",
+    });
+  } catch {
+    return { said: "Couldn't reach Kern. Is Tailscale on?" };
+  }
+  if (res.status === 401) return { said: "That code was already used or has run out. Make a new one." };
+  if (res.status === 429) return { said: "Too many tries. Wait a minute." };
+  const body = (await res.json().catch(() => null)) as { token?: unknown } | null;
+  if (!res.ok || typeof body?.token !== "string" || !PRINTABLE.test(body.token)) return { said: "Kern couldn't pair this phone just now." };
+  return { token: body.token };
+}
