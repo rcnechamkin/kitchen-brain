@@ -39,11 +39,11 @@ export async function redeem(origin: string, pairing: Pairing): Promise<{ token:
       cache: "no-store",
     });
   } catch {
-    return { said: "Couldn't reach Kern. Is Tailscale on?" };
+    return { said: "Couldn't reach Gemmy. Is Tailscale on?" };
   }
   if (res.status === 401) return { said: "That code was already used or has run out. Make a new one." };
   if (res.status === 429) return { said: "Too many tries. Wait a minute." };
   const body = (await res.json().catch(() => null)) as { token?: unknown } | null;
-  if (!res.ok || typeof body?.token !== "string" || !PRINTABLE.test(body.token)) return { said: "Kern couldn't pair this phone just now." };
+  if (!res.ok || typeof body?.token !== "string" || !PRINTABLE.test(body.token)) return { said: "Gemmy couldn't pair this phone just now." };
   return { token: body.token };
 }

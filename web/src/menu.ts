@@ -76,7 +76,7 @@ export function openMenu(anchor: HTMLElement, actions: MenuAction[], label = "Ac
     return item;
   });
   const menu = el("div", { className: "menu", role: "menu", ariaLabel: label }, ...items);
-  document.body.append(menu);
+  (anchor.closest("dialog") ?? document.body).append(menu); // a sheet makes everything outside it untouchable
   const at = anchor.getBoundingClientRect();
   const room = innerHeight - at.bottom;
   const up = room < menu.offsetHeight + 80 && at.top > room;

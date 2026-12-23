@@ -1,5 +1,6 @@
 // Kitchen: offline-first shopping list and pantry.
 import { keyFromAddress, markSeen, onAction, undoAdd, whenShown } from "./actions";
+import { announce, paintReply } from "./chat";
 import { checkStatus, loadOrigin, onKernChange, pairFromAddress, pairOffered } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
@@ -27,7 +28,7 @@ onAction(() => {
   render();
 });
 onNotice(render);
-onKernChange(render);
+onKernChange(render, paintReply, announce);
 onKrogerChange(render);
 whenShown((view) => view === "kern" && void checkStatus());
 onSyncChange(() => {
@@ -79,7 +80,7 @@ setInterval(() => {
 }, 5_000);
 
 // A hairline under the header once the page has scrolled beneath it.
-addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 4), { passive: true });
+addEventListener("scroll", () => state.view !== "kern" && document.body.classList.toggle("scrolled", scrollY > 4), { passive: true });
 // iOS only shows :active styles when something listens for touches.
 addEventListener("touchstart", () => {}, { passive: true });
 

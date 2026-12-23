@@ -18,6 +18,8 @@
   <div class="bar">
     <div id="head"></div>
     <p id="status" role="status" aria-live="polite"></p>
+    <button id="chats" type="button" aria-label="Chats" hidden></button>
+    <button id="newchat" type="button" aria-label="New chat" hidden></button>
     <button id="kitchen" type="button" aria-label="History and sets"></button>
     <button id="settings" type="button" aria-label="Settings"></button>
   </div>
@@ -31,13 +33,17 @@
     <input id="q" type="search" enterkeyhint="search" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Find in the Pantry" aria-label="Find in the Pantry" maxlength="60">
     <button id="clear" type="button" aria-label="Clear" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
   </form>
-  <form id="ask" autocomplete="off" hidden>
-    <input id="say" type="text" enterkeyhint="send" autocapitalize="sentences" autocorrect="on" spellcheck="true" placeholder="Ask Kern" aria-label="Message Kern" maxlength="2000">
-    <button aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
-  </form>
   <nav id="aisles" aria-label="Aisles" hidden></nav>
 </header>
 <main id="view"></main>
+<form id="ask" autocomplete="off" hidden>
+  <button id="latest" type="button" aria-label="Jump to the latest" hidden></button>
+  <p id="asknote" role="status" hidden></p>
+  <div class="askbox">
+    <textarea id="say" rows="1" autocapitalize="sentences" autocorrect="on" spellcheck="true" placeholder="Message Gemmy" aria-label="Message Gemmy" maxlength="2000"></textarea>
+    <button id="send" type="submit" aria-label="Send"></button>
+  </div>
+</form>
 <p id="notice" role="status" aria-live="polite" hidden></p>
 <nav id="places" aria-label="Sections"></nav>
 <script src="/app.js" defer></script>

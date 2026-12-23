@@ -1,8 +1,8 @@
-// node --test: a phone's Kern privacy calls carry its own token and name nobody (sprint 2, WS5).
+// node --test: a phone's Gemmy calls carry its own token and name nobody (sprint 2, WS5).
 import "./support/browser.ts";
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { meApi } from "../src/me-api.ts";
+import { httpsAddress, ifThere, meApi, Refused, trouble } from "../src/me-api.ts";
 
 type Call = { method: string; url: string; auth: string | null; body: string | undefined };
 let calls: Call[];
@@ -45,7 +45,7 @@ test("two phones, two tokens: each call carries only its own phone's token", asy
   assert.deepEqual(calls.map((c) => c.auth), ["Bearer cody-device-token-0123456789", "Bearer partner-device-token-9876543210"]);
 });
 
-test("what Kern remembers: own and household only, never what the other person shared", async () => {
+test("what Gemmy remembers: own and household only, never what the other person shared", async () => {
   answers["GET /api/v1/memory"] = {
     items: [
       { id: "1", content: "likes oat milk", scope: "personal:cody", kind: "preference" },
@@ -71,6 +71,51 @@ test("not paired: nothing is sent", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("a refusal or an unreachable Kern is an error the screen can word, not a silent success", async () => {
+test("a refusal or an unreachable Gemmy is an error the screen can word, not a silent success", async () => {
   await assert.rejects(meApi(codyPhone).setCloud(true)); // 404 here: no answer prepared
+});
+
+test("connections, Avrana and documents: the routes, and nothing in them that names a member", async () => {
+  const api = meApi(codyPhone);
+  answers["GET /api/v1/me/connectors"] = { connectors: [{ id: "web", kind: "builtin", name: "Web search", state: "on", tools: [], removable: false }] };
+  answers["POST /api/v1/me/connectors"] = { id: "c1", name: "Family" };
+  answers["PUT /api/v1/me/connectors/c%2F1"] = {};
+  answers["DELETE /api/v1/me/connectors/c%2F1"] = {};
+  answers["GET /api/v1/me/media-link"] = { linked: true, configured: true, voice: false };
+  answers["PUT /api/v1/me/media-link"] = { linked: true };
+  answers["PUT /api/v1/me/media-link/voice"] = {};
+  answers["GET /api/v1/knowledge"] = { sources: [{ id: "d1", title: "Washer", scope: "household" }] };
+  answers["POST /api/v1/knowledge/upload"] = {};
+  assert.equal((await api.connectors())[0]!.name, "Web search");
+  await api.addConnector({ kind: "calendar", name: "Family", url: "https://cal.example/private.ics" });
+  await api.setConnector("c/1", false);
+  await api.removeConnector("c/1");
+  assert.equal((await api.mediaLink()).voice, false);
+  await api.linkMedia("synthetic-link");
+  await api.setMediaVoice(true);
+  assert.equal((await api.documents()).length, 1);
+  await api.addDocument(new File(["hello"], "a b&c.txt", { type: "text/plain" }), "personal");
+  const bodies = calls.map((c) => (typeof c.body === "string" ? JSON.parse(c.body) : c.body instanceof Blob ? "file" : null));
+  assert.deepEqual(bodies, [null, { kind: "calendar", name: "Family", url: "https://cal.example/private.ics" }, { enabled: false }, null, null, { token: "synthetic-link" }, { enabled: true }, null, "file"]);
+  assert.ok(calls.at(-1)!.url.endsWith("/api/v1/knowledge/upload?filename=a+b%26c.txt&title=a+b%26c&scope=personal"));
+  assert.ok(!calls.some((c) => /private\.ics|synthetic-link/.test(c.url)), "no secret in an address");
+});
+
+test("an older server without a route: that part is null, and any other trouble is still trouble", async () => {
+  assert.equal(await ifThere(meApi(codyPhone).connectors()), null);
+  // kern-core 1bc9c21 (Sprint 2) says 403 for a path it doesn't know.
+  for (const gone of [403, 405]) assert.equal(await ifThere(Promise.reject(new Refused(gone, ""))), null);
+  await assert.rejects(ifThere(Promise.reject(new Refused(503, ""))));
+  await assert.rejects(ifThere(Promise.reject(new TypeError("offline"))));
+});
+
+test("the server's own reason is shown when it's about what was sent", () => {
+  assert.equal(trouble(new Refused(422, "that is not an Avrana Gemmy link token")), "That is not an Avrana Gemmy link token.");
+  assert.equal(trouble(new Refused(503, "db down at 10.0.0.1")), "That didn't work. Try again.");
+  assert.equal(trouble(new TypeError("Failed to fetch")), "Couldn't reach Gemmy. Try again.");
+});
+
+test("addresses: webcal becomes https; plain http and passwords in it are refused", () => {
+  assert.equal(httpsAddress(" webcal://p1.example.com/pub/x "), "https://p1.example.com/pub/x");
+  for (const bad of ["http://x.example/a.ics", "https://u:p@x.example/", "file:///etc", "family calendar", ""]) assert.equal(httpsAddress(bad), null, bad);
 });

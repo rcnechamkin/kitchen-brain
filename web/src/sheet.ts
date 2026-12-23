@@ -6,8 +6,8 @@ import {
   setKey, setSetting, shiftAisle, shiftCategory, shiftStore, snooze, sortPantry, toggleStoreShown,
 } from "./actions";
 import { api } from "./api";
-import { kern, pairingForm, unpair } from "./kern";
-import { openKernMe } from "./me";
+import { kern } from "./kern";
+import { openGemmy } from "./me";
 import { krogerOn, krogerSummary, openKrogerAccount, openKrogerList, openKrogerStore, productField } from "./kroger";
 import { openReceipts, receiptsWaiting } from "./receipts";
 import { scanSection } from "./scan";
@@ -240,11 +240,18 @@ function itemFields(item: ItemFacts, reopen: () => void = close): HTMLElement[] 
   ];
 }
 
-export function open(title: string, ...body: Node[]): void {
+/** Put a sheet up, or change what the open one shows. Returns its heading, for `showing`. */
+export function open(title: string, ...body: Node[]): HTMLElement {
   const headRow = draggable(el("div", { className: "sheethead" }, el("h3", {}, title), button("link", close, "Done")));
+  const same = dialog.querySelector("h3")?.textContent === title;
   dialog.replaceChildren(headRow, ...body);
   if (!dialog.open) dialog.showModal();
+  if (!same) dialog.scrollTop = 0; // another sheet starts at its top; the same one redrawn stays put
+  return headRow;
 }
+
+/** Whether that sheet is still what's up (an answer from the network can come after it's gone). */
+export const showing = (heading: HTMLElement): boolean => dialog.contains(heading);
 
 const usualOf = (itemId: string): number => state.pantry.find((s) => s.id === itemId)?.usualQuantity ?? 1;
 
@@ -448,9 +455,8 @@ export function openSettings(): void {
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     }).catch(() => (download.textContent = "Couldn't download. Try again."));
   }, "Download a copy of everything");
-  const kernStatus = !kern.token ? "Not paired" : kern.off ? "Paired · switched off" : "Paired";
-  const kernPart: Node[] = kern.origin
-    ? [el("h4", {}, "Kern"), el("p", { className: "count" }, kernStatus), ...(kern.token ? [button("wide", () => openKernMe(again), "Kern, just for me"), button("wide danger", () => (unpair(), again()), "Unpair this phone")] : [pairingForm()])]
+  const gemmy: Node[] = kern.origin
+    ? [el("h4", {}, "Gemmy"), el("ul", { className: "choices" }, opener("Gemmy", !kern.token ? "Not paired" : kern.off ? "Switched off" : "Paired", () => openGemmy(again)))]
     : [];
   const group = select([["az", "A to Z"], ["aisle", "Aisle"], ["category", "Category"]], state.pantrySort, (v) => sortPantry(v as PantrySort));
   const waiting = state.queue.length;
@@ -463,7 +469,8 @@ export function openSettings(): void {
   }, "Sync now");
   const reset = Object.assign(
     button("wide danger", () => {
-      for (const key of Object.keys(localStorage)) if (key.startsWith("k2:") && key !== "k2:settings" && key !== "k2:me") localStorage.removeItem(key);
+      // Kitchen Brain has no copy of the Gemmy pairing or chats, so they stay.
+      for (const key of Object.keys(localStorage)) if (key.startsWith("k2:") && !/^k2:(settings|me|kern.*|gemmy.*)$/.test(key)) localStorage.removeItem(key);
       location.reload();
     }, "Reload everything from the server"),
     { disabled: waiting > 0 },
@@ -508,6 +515,7 @@ export function openSettings(): void {
       opener("Aisles", String(state.aisles.length), () => openAisles(again)),
       opener("Categories", String(state.categories.length), () => openCategories(again)),
     ),
+    ...gemmy,
     ...krogerPart,
     el("h4", {}, "Data"),
     syncLine,
@@ -520,7 +528,6 @@ export function openSettings(): void {
       setSetting("theme", "system");
       again();
     }, "Reset this phone's settings"),
-    ...kernPart,
     el("p", { className: "count about" }, `Kitchen Brain · ${BUILD}`),
   );
 }
@@ -546,7 +553,7 @@ export function openReview(items: ItemStats[]): void {
     const s = items[at];
     if (!s) {
       const said = added === 0 ? "All set." : `All set. ${added === 1 ? "One" : added} added.`;
-      return open("Before you go", el("p", { className: "review" }, said));
+      return void open("Before you go", el("p", { className: "review" }, said));
     }
     const next = (act: () => void) => () => (act(), step(at + 1));
     const [first, second] = why(s);

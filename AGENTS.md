@@ -30,11 +30,12 @@ consumption, scans barcodes or types quantities.
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
-  (`tonight.ts` the Tonight place, `kern.ts` the Kern tab, `kroger.ts` the Kroger picker, settings
+  (`tonight.ts` the Tonight place; the Gemmy tab: `kern.ts` pairing, sending and streaming, `chats.ts` the kept chats,
+  `chat.ts` drawing, `composer.ts` the box, keyboard and scrolling, `me.ts` + `me-api.ts` Settings > Gemmy; `kroger.ts` the Kroger picker, settings
   and Send to cart, `walk.ts` the Kroger store's walking order, `markdown.ts` safe rendering of
   model output, `sse.ts` the stream reader; `web/test` their tests)
-- `docs/kern-tab.md` what the Kern tab assumes about kern-core (chat, streaming, tokens,
-  confirmations, kill switch)
+- `docs/kern-tab.md` what the Gemmy tab assumes about kern-core (chat, streaming, tokens,
+  confirmations, kill switch, settings)
 - `ha/`            Home Assistant voice files (they call POST /api/v1/voice/{add,have,bought,low,remove,list}
                    and speak the `speech` field of the reply) and the phrase-sync script
 - `docs/`         research notes and the Siri Shortcut how-to (`docs/shortcuts.md`)
@@ -323,9 +324,12 @@ consumption, scans barcodes or types quantities.
   `ng-rehearsal`, `ng-core`).
 
 ## Phone app design
-- "Who added / ticked it" shows people only: Kern (voice and the assistant) is a program, so its
+- The assistant is called **Gemmy** everywhere a person reads or hears it (owner, 2026-12-23). "Kern" stays in code, routes,
+  headers, env vars, saved keys (`k2:kernToken`) and `X-Who`. `web/test/copy.test.ts` fails on a "Kern" in the app's words.
+  Its icon is a speech bubble cut like a stone; never a sparkle or a burst.
+- "Who added / ticked it" shows people only: Gemmy (voice and the assistant; "Kern" on the wire) is a program, so its
   name is never shown (`other()` in `web/src/state.ts`; owner, 2026-12-16). It's still stored.
-- Places in the bottom bar: List, Pantry, Tonight, and Kern (only when
+- Places in the bottom bar: List, Pantry, Tonight, and Gemmy (only when
   `KERN_ORIGIN` is set). Stores are text tabs inside
   List (Fred Meyer, Costco, Target, Natural Grocers to start; each phone can
   hide tabs it doesn't use, and a hidden tab still shows while something is
@@ -349,7 +353,7 @@ consumption, scans barcodes or types quantities.
   end of the row opens a small menu of its other actions (Edit, Move to each
   other store, Remove; in the Pantry Out/Have, Low, Bought). A long press
   opens the details. No swiping: the owner asked for ··· instead (2026-12-12).
-- Rows on hairlines, never cards or boxes in boxes. No pills, shadows,
+- Rows on hairlines, never cards or boxes in boxes (the chat's own-message bubbles are the one exception). No pills, shadows,
   gradients, shimmer, emoji or decorative icons. The only floating message is
   the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
   asks "are you sure". Ticks have no undo bar: tapping again is the undo.
@@ -407,17 +411,18 @@ consumption, scans barcodes or types quantities.
   milk"). Recipes are saved on the phone first and queued like everything else;
   only importing a link needs a connection.
 - Typing an item shows "Added x" with Undo (one tap; the new row may be below the fold); a brand-new item's notice
-  has Undo and Change. Settings > Kern > "Kern, just for me" (paired phones): each person's own cloud switch,
-  what Kern remembers (own + household, never the other person's), forget one / forget conversations. It calls
-  kern-core `/api/v1/me/*` and `/api/v1/memory` with this phone's device token and never names a member
-  (`web/src/me-api.ts`; kern-core takes the member from the token).
-- The Kern tab talks to kern-core directly with this phone's device token (it
-  never passes through Kitchen Brain). Its box is at the top like the add box;
-  exchanges newest first, on hairlines. Kern's words go through `markdown.ts`
-  only (text nodes, no images, safe links). A held write shows the server's
-  question with Yes / No, which send its token. The kill switch turns the tab off
-  and nothing else. Messages have ··· with Remember this (puts "Remember that …"
-  in the box to send) and Copy. See `docs/kern-tab.md`.
+  has Undo and Change. Settings > Gemmy (paired phones): Connections, Avrana, Documents, each person's own cloud and
+  assistant-account switches, what it remembers (own + household, never the other person's), forget one / forget
+  conversations, unpair. It calls kern-core `/api/v1/me/*`, `/memory` and `/knowledge` with this phone's device token and
+  never names a member (`web/src/me-api.ts`; kern-core takes the member from the token). A part the server doesn't have
+  isn't shown.
+- The Gemmy tab talks to kern-core directly with this phone's device token (it never passes through Kitchen Brain). It is
+  an ordinary chat: oldest to newest, your words in a bubble on the right, Gemmy's across the page, the box at the bottom
+  above the tab bar (and above the keyboard, where the tabs hide). The page holds still (`body.chatting`); only `#view`
+  scrolls, and it stays at the newest line until you scroll up. The chat is one node that updates itself: never rebuild it
+  per word, or scrolling, focus and screen readers break. Gemmy's words go through `markdown.ts` only (text nodes, no
+  images, safe links). A held write shows the server's question with Yes / No, which send its token. The kill switch
+  turns the tab off and nothing else. Chats are kept on the phone only. See `docs/kern-tab.md`.
 
 ## Commands (on the host, in this folder)
 - Tests: `docker compose -f docker-compose.dev.yml run --rm test`
