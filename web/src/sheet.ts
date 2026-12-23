@@ -242,7 +242,10 @@ function itemFields(item: ItemFacts, reopen: () => void = close): HTMLElement[] 
 
 /** Put a sheet up, or change what the open one shows. Returns its heading, for `showing`. */
 export function open(title: string, ...body: Node[]): HTMLElement {
-  const headRow = draggable(el("div", { className: "sheethead" }, el("h3", {}, title), button("link", close, "Done")));
+  // In the Gemmy place the way out is at the top left, like its own screens.
+  const left = state.view === "kern";
+  const out = button("link" + (left ? " shut" : ""), close, left ? "Close" : "Done");
+  const headRow = draggable(el("div", { className: "sheethead" }, ...(left ? [out, el("h3", {}, title)] : [el("h3", {}, title), out])));
   const same = dialog.querySelector("h3")?.textContent === title;
   dialog.replaceChildren(headRow, ...body);
   if (!dialog.open) dialog.showModal();
@@ -456,7 +459,7 @@ export function openSettings(): void {
     }).catch(() => (download.textContent = "Couldn't download. Try again."));
   }, "Download a copy of everything");
   const gemmy: Node[] = kern.origin
-    ? [el("h4", {}, "Gemmy"), el("ul", { className: "choices" }, opener("Gemmy", !kern.token ? "Not paired" : kern.off ? "Switched off" : "Paired", () => openGemmy(again)))]
+    ? [el("h4", {}, "Gemmy"), el("ul", { className: "choices" }, opener("Gemmy", !kern.token ? "Not paired" : kern.off ? "Switched off" : "Paired", () => (close(), openGemmy())))]
     : [];
   const group = select([["az", "A to Z"], ["aisle", "Aisle"], ["category", "Category"]], state.pantrySort, (v) => sortPantry(v as PantrySort));
   const waiting = state.queue.length;

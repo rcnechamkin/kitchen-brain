@@ -1,9 +1,11 @@
-// The Gemmy tab's box at the bottom, and everything about where things sit: the box above the keyboard and the
-// tab bar, growing as you type, and the chat staying at its newest line unless you've scrolled up to read.
-import { box, chatRoot } from "./chat";
-import { button, icon } from "./dom";
-import { canSend, kern, last, MAX_MESSAGE, replying, resend, send, stop } from "./kern";
+// The Gemmy tab's box at the bottom, and everything about where things sit: the box above the keyboard and the tab bar,
+// growing as you type, the one "still open" line over it, and the thread staying at its newest line unless you've
+// scrolled up to read.
+import { box, chatRoot, markStuck, stillOpen, takeJump } from "./chat";
+import { button, el, icon } from "./dom";
+import { canSend, chat, kern, MAX_MESSAGE, replying, resend, send, stop } from "./kern";
 import { busy, closeMenu } from "./menu";
+import { closePanel, panel } from "./panel";
 import { state } from "./state";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -13,10 +15,12 @@ const say = $<HTMLTextAreaElement>("say");
 const go = $<HTMLButtonElement>("send");
 const latest = $<HTMLButtonElement>("latest");
 const note = $("asknote");
+const strip = $<HTMLButtonElement>("stillopen");
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 /** A real keyboard: Enter sends. On a phone it's a new line, and the button sends. */
 const desk = matchMedia("(hover: hover) and (pointer: fine)");
 
+/** The id of the ask being said differently, or "". */
 let editing = "";
 
 // ---- staying at the newest line ------------------------------------------------------
@@ -26,11 +30,31 @@ let lastTop = 0;
 let lastHeight = 0;
 
 const gap = (): number => view.scrollHeight - view.clientHeight - view.scrollTop;
+const threading = (): boolean => document.body.classList.contains("chatting") && !panel();
+
+/** What depends on where the thread is scrolled to. */
+function around(): void {
+  latest.hidden = !threading() || stuck || gap() < 80;
+  if (!threading()) return;
+  markStuck(view);
+  const open = stillOpen(view);
+  strip.hidden = !open;
+  if (!open) return;
+  const words = `${open.words} ${open.does}`;
+  if (strip.dataset.words !== words) {
+    strip.dataset.words = words;
+    strip.replaceChildren(el("span", {}, open.words), el("b", {}, open.does));
+  }
+  strip.onclick = () => {
+    stuck = false;
+    open.go();
+  };
+}
 
 function follow(): void {
-  if (!document.body.classList.contains("chatting")) return;
+  if (!threading()) return void around();
   if (stuck && !busy()) view.scrollTop = view.scrollHeight;
-  latest.hidden = stuck || gap() < 80;
+  around();
 }
 
 /** Scrolling up lets go at once, however little; reaching the end takes hold again. */
@@ -45,8 +69,7 @@ function scrolled(): void {
   }
   lastTop = top;
   lastHeight = view.scrollHeight;
-  latest.hidden = stuck || gap() < 80;
-  document.body.classList.toggle("scrolled", top > 4);
+  around();
 }
 
 export function toLatest(smooth = false): void {
@@ -55,6 +78,15 @@ export function toLatest(smooth = false): void {
     stuck = true;
     follow();
   }
+}
+
+/** Put the thread where it belongs after the place changed: the ask picked in Earlier, else the newest line. */
+export function arrive(): void {
+  const at = takeJump();
+  if (!at) return toLatest();
+  stuck = false;
+  at.scrollIntoView({ block: "start" });
+  around();
 }
 
 // ---- the keyboard -----------------------------------------------------------------------
@@ -73,32 +105,36 @@ function fit(): void {
 
 // ---- the box ------------------------------------------------------------------------------
 
+/** Up to six lines, then it scrolls. */
 function grow(): void {
   say.style.height = "auto";
-  say.style.height = Math.min(say.scrollHeight, Math.max(120, innerHeight * 0.3)) + "px";
+  const css = getComputedStyle(say);
+  const most = parseFloat(css.lineHeight) * 6 + parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
+  if (say.value) say.style.height = Math.min(say.scrollHeight, Math.min(most || 168, innerHeight * 0.4)) + "px";
 }
 
-/** What the button and the line above the box say right now. */
+const editedMsg = () => chat()?.messages.find((m) => m.id === editing);
+
+/** What the button and the lines above the box say right now. */
 export function drawComposer(): void {
-  const talking = state.view === "kern" && !!kern.origin && !!kern.token;
-  document.body.classList.toggle("chatting", talking);
-  form.hidden = !talking;
-  if (!talking) {
-    document.body.classList.toggle("scrolled", scrollY > 4);
+  const paired = state.view === "kern" && !!kern.origin && !!kern.token;
+  document.body.classList.toggle("chatting", paired);
+  form.hidden = !paired || !!panel();
+  if (form.hidden) {
+    if (!paired) document.body.classList.toggle("scrolled", scrollY > 4);
     return fit();
   }
   const stopping = replying();
-  if (go.dataset.does !== (stopping ? "stop" : "send")) {
-    go.dataset.does = stopping ? "stop" : "send";
-    go.replaceChildren(icon(stopping ? "stop" : "up"));
-    go.ariaLabel = stopping ? "Stop" : "Send";
+  const does = stopping ? "stop" : "send";
+  if (go.dataset.does !== does) {
+    go.dataset.does = does;
+    go.textContent = stopping ? "Stop" : "Send";
   }
   go.disabled = !stopping && (!canSend() || !say.value.trim());
-  say.placeholder = editing ? "Say it differently" : "Message Gemmy";
-  if (editing && last()?.mine.id !== editing) editing = ""; // another chat, or it went
+  if (editing && !editedMsg()) editing = ""; // another chat, or it went
   const left = MAX_MESSAGE - say.value.length;
-  const words = kern.off ? "Gemmy is off · " + kern.off : !state.online ? "Offline. Gemmy needs a connection." : editing ? "Editing your last message" : left < 200 ? `${left} characters left` : "";
-  note.className = "lead" + (kern.off ? " off" : "");
+  const words = kern.off ? "Gemmy is off · " + kern.off : !state.online ? "Offline. Gemmy needs a connection." : editing ? "Editing" : left < 200 ? `${left} characters left` : "";
+  note.classList.toggle("off", !!kern.off);
   note.hidden = !words;
   const drop = (): void => {
     editing = "";
@@ -106,7 +142,7 @@ export function drawComposer(): void {
   };
   if (note.dataset.words !== words) {
     note.dataset.words = words;
-    note.replaceChildren(words, ...(editing && !kern.off && state.online ? [button("link", drop, "Cancel")] : []));
+    note.replaceChildren(words, ...(editing && !kern.off && state.online ? [button("do", drop, "Cancel")] : []));
   }
   follow();
 }
@@ -117,15 +153,15 @@ function put(text: string): void {
   drawComposer();
 }
 
+/** The keyboard stays up: the next thing said is often the answer to what comes back. */
 function submit(): void {
   const text = say.value;
   if (!text.trim() || !canSend()) return;
-  const again = editing;
+  const again = editedMsg();
   editing = "";
   put("");
   toLatest();
-  if (!desk.matches) say.blur(); // the keyboard makes room for the answer
-  void (again ? resend(text) : send(text));
+  void (again ? resend(again, text) : send(text));
 }
 
 export function wireComposer(show: () => void): void {
@@ -161,16 +197,25 @@ export function wireComposer(show: () => void): void {
   window.visualViewport?.addEventListener("resize", fit);
   window.visualViewport?.addEventListener("scroll", fit);
   view.addEventListener("scroll", scrolled, { passive: true });
-  // Pulling the chat down puts the keyboard away, as in any messages app.
-  view.addEventListener("touchmove", () => document.activeElement === say && say.blur(), { passive: true });
+  // Only a real pull downwards puts the keyboard away: a wet finger's jitter doesn't.
+  let from = 0;
+  view.addEventListener("touchstart", (event) => void (from = event.touches[0]?.clientY ?? 0), { passive: true });
+  view.addEventListener(
+    "touchmove",
+    (event) => {
+      if (document.activeElement === say && (event.touches[0]?.clientY ?? from) - from > 60) say.blur();
+    },
+    { passive: true },
+  );
   new ResizeObserver(follow).observe(chatRoot);
   new ResizeObserver(follow).observe(view);
 
   const fill = (text: string, edit = ""): void => {
     if (state.view !== "kern") show();
+    closePanel();
     editing = edit;
     put(text);
-    if (!text && !desk.matches) return; // a new chat on a phone: show the ideas, not the keyboard
+    if (!text && !desk.matches) return; // a new chat on a phone: the box, not the keyboard
     say.focus();
     say.setSelectionRange(text.length, text.length);
   };

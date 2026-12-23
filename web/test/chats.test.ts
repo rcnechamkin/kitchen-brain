@@ -3,7 +3,7 @@
 import { saved, wipeStorage } from "./support/browser.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadChats, MAX_CHATS, MAX_MESSAGES, saveChats, titleOf, trim, type Chat, type Msg } from "../src/chats.ts";
+import { exchanges, loadChats, MAX_CHATS, MAX_MESSAGES, saveChats, titleOf, trim, type Chat, type Msg } from "../src/chats.ts";
 
 const put = (key: string, v: unknown): void => localStorage.setItem("k2:" + key, JSON.stringify(v));
 const msg = (text: string, more: Partial<Msg> = {}): Msg => ({ id: "m" + Math.random(), who: "me", text, at: 1000, ...more });
@@ -79,4 +79,52 @@ test("a chat is named after its first words", () => {
   assert.equal(titleOf("  what's on\tthe list?\nand more"), "what's on the list?");
   assert.equal(titleOf("could you please find me a good recipe for pancakes with blueberries"), "could you please find me a good recipe for…");
   assert.equal(titleOf("   "), "New chat");
+});
+
+// What the phone holds today, exactly as the two earlier builds wrote it. The owner's paired iPhone must open with both
+// the pairing and the chats intact.
+test("from the live app (b538175): the pairing stays, the conversation becomes the first chat", () => {
+  wipeStorage();
+  put("kernOrigin", "https://kern.example.test");
+  put("kernToken", "kdt-live-token");
+  put("kernConversation", "live-conversation");
+  put("kernChat", [
+    { id: "a", who: "me", text: "add eggs", at: 10 },
+    { id: "b", who: "kern", text: "Should I add eggs?", at: 11, status: "done", mode: "llm", degraded: [], confirm: { token: "t", question: "Add eggs to the list?", answer: "yes" } },
+    { id: "c", who: "me", text: "Yes", at: 12 },
+    { id: "d", who: "kern", text: "Added eggs.", at: 13, status: "done" },
+  ]);
+  const { chats, open } = loadChats();
+  saveChats(chats, open, none);
+  assert.deepEqual([saved("kernToken"), saved("kernOrigin")], ["kdt-live-token", "https://kern.example.test"]);
+  const again = loadChats();
+  assert.equal(again.open, "live-conversation");
+  assert.deepEqual(exchanges(again.chats[0]!.messages).map((e) => [e.mine.text, e.reply!.text]), [["add eggs", "Should I add eggs?"], ["Yes", "Added eggs."]]);
+});
+
+test("from the chat build (b5a8d31): every chat, its name, sources, choices and Yes/No survive", () => {
+  wipeStorage();
+  put("kernToken", "kdt-b5a-token");
+  const before: Chat[] = [
+    { id: "one", title: "Washer", named: true, at: 200, messages: [
+      msg("washer error", { id: "q1", turnId: "t1" }),
+      msg("Press reset.", { id: "r1", who: "kern", status: "done", mode: "llm", sources: [{ kind: "document", title: "Washer manual" }], choices: [{ label: "A", send: "a" }], offer: true }),
+      msg("add eggs", { id: "q2", turnId: "t2" }),
+      msg("I can do that.", { id: "r2", who: "kern", status: "done", confirm: { token: "h", question: "Add eggs?", answer: "yes" } }),
+      msg("Yes", { id: "q3", turnId: "t3", answered: { token: "h", answer: "yes" } }),
+      msg("Added.", { id: "r3", who: "kern", status: "done" }),
+    ] },
+    { id: "two", title: "old", at: 100, messages: [msg("hi", { id: "q4" }), msg("Couldn't reach Gemmy.", { id: "r4", who: "kern", status: "error" })] },
+  ];
+  put("gemmyChats", before);
+  put("gemmyChat", "one");
+  const { chats, open } = loadChats();
+  saveChats(chats, open, new Set([open]));
+  assert.equal(saved("kernToken"), "kdt-b5a-token");
+  assert.deepEqual(saved("gemmyChats"), before);
+  assert.equal(saved("gemmyChat"), "one");
+  // The old "Yes" message now sits under the question it answered.
+  const [, second] = exchanges(chats[0]!.messages);
+  assert.equal(second!.conts.length, 1);
+  assert.equal(second!.conts[0]!.reply!.text, "Added.");
 });

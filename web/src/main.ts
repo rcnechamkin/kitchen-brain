@@ -11,6 +11,17 @@ import { state } from "./state";
 import { notify } from "./notice";
 import { loadNames, onGuessed, onSyncChange, sync } from "./sync";
 
+/** How much bigger than standard the iPhone's Text Size is set; 1 anywhere else. */
+function phoneTextScale(): number {
+  if (typeof CSS === "undefined" || !CSS.supports("-webkit-touch-callout", "none")) return 1;
+  const probe = document.createElement("span");
+  probe.style.font = "-apple-system-body"; // 17px at the standard setting
+  document.body.append(probe);
+  const px = parseFloat(getComputedStyle(probe).fontSize);
+  probe.remove();
+  return px > 17 ? Math.min(2, px / 17) : 1;
+}
+
 /** Theme and text size from Settings; the screen stays on only if asked. */
 function applySettings(): void {
   const root = document.documentElement;
@@ -19,6 +30,9 @@ function applySettings(): void {
   else root.dataset.theme = theme;
   if (textSize === "large") root.dataset.text = "large";
   else delete root.dataset.text;
+  // Type is in rem, so this grows all of it: the phone's own Text Size, on top of Large.
+  const scale = phoneTextScale();
+  root.style.fontSize = scale > 1 ? scale * (textSize === "large" ? 125 : 100) + "%" : "";
   if (awake) void keepAwake();
   else void lock?.release().catch(() => {});
 }
@@ -62,6 +76,7 @@ async function keepAwake(): Promise<void> {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return markSeen();
   void keepAwake();
+  applySettings(); // the phone's Text Size may have changed meanwhile
   void sync();
   flushScans();
   if (state.view === "kern") void checkStatus();

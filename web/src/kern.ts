@@ -8,9 +8,10 @@
 //   * The kill switch (GET {origin}/v1/status, or a 503 "kill_switch") turns the tab off.
 // Kitchen Brain never sees the device token: it stays on this phone.
 import { api } from "./api";
-import { loadChats, newId, saveChats, titleOf, type Chat, type Choice, type Msg, type Source } from "./chats";
+import { exchanges, loadChats, newId, saveChats, titleOf, type Chat, type Choice, type Msg, type Source } from "./chats";
 import { readPairing, redeem } from "./kern-pair";
 import { plain, safeHref } from "./markdown";
+import { changedSomething, clip, outcomeLine, readResults, type Result } from "./results";
 import { setHouseholdZone } from "./receipt-lines";
 import { SseParser } from "./sse";
 import { state } from "./state";
@@ -27,6 +28,8 @@ function load<T>(key: string, fallback: T): T {
 export const MAX_MESSAGE = 2000;
 /** Nothing at all from the server for this long means the connection is gone. */
 const SILENCE_MS = 90_000;
+/** After this long with nothing said, the next message starts a new chat. */
+export const QUIET_MS = 30 * 60_000;
 
 const start = loadChats();
 
@@ -44,6 +47,9 @@ export const kern = {
   /** Bumped on every change, so render() knows to redraw. */
   rev: 0,
 };
+
+/** The chat on screen was picked from Earlier, so it goes on however long it was quiet. */
+let picked = false;
 
 /** Replies on their way, by chat: each chat waits for its own. */
 const live = new Map<string, { abort: AbortController; reply: Msg; stopped: boolean }>();
@@ -125,20 +131,14 @@ export async function pairOffered(): Promise<void> {
 // ---- the chats on this phone ----------------------------------------------------
 
 export function newChat(): void {
+  picked = false;
   kern.open = "";
   changed();
 }
 
 export function openChat(id: string): void {
+  picked = true;
   kern.open = id;
-  changed();
-}
-
-export function renameChat(id: string, name: string): void {
-  const c = kern.chats.find((x) => x.id === id);
-  const title = name.trim().replace(/\s+/g, " ").slice(0, 60);
-  if (!c || !title) return;
-  Object.assign(c, { title, named: true });
   changed();
 }
 
@@ -211,22 +211,28 @@ interface ChatReply {
   reply?: string;
   mode?: string;
   degraded?: string[];
-  confirmation?: { token: string; question: string; expiresAt?: string } | null;
+  confirmation?: { token: string; question: string; expiresAt?: string; yes?: string; no?: string; confirmLabel?: string; declineLabel?: string } | null;
   sources?: unknown;
   choices?: unknown;
   offer?: { kind?: string } | null;
+  results?: unknown;
+  outcome?: unknown;
+  changed?: unknown;
   detail?: string;
   code?: string;
 }
 
-/** Words for a failure, in the app's voice. */
-function failure(status: number, body: ChatReply): string {
-  if (status === 401) return "This phone's pairing isn't accepted anymore. Pair it again in Settings.";
-  if (status === 403) return "Gemmy won't take that from this phone.";
-  if (status === 429) return "That's a lot of messages. Try again in a minute.";
-  if (body.code === "kill_switch") return "Gemmy is switched off.";
-  if (/still running/.test(body.detail ?? "")) return "Gemmy is still finishing that one. Try again in a moment.";
-  return "Gemmy couldn't answer just now.";
+const LOST = "Lost the connection.\nIt may still have gone through.";
+const UNFINISHED = "Gemmy couldn't finish that.\nIt may still have gone through.";
+
+/** Words for an answer that was a failure, and whether the server said no before running anything. */
+function failure(status: number, body: ChatReply): { text: string; refused?: boolean } {
+  if (status === 401) return { text: "This phone's pairing isn't accepted anymore. Pair it again in Settings.", refused: true };
+  if (status === 403) return { text: "Gemmy won't take that from this phone.", refused: true };
+  if (status === 429) return { text: "That's a lot of messages. Try again in a minute.", refused: true };
+  if (body.code === "kill_switch") return { text: "Gemmy is switched off.", refused: true };
+  if (/still running/.test(body.detail ?? "")) return { text: "Gemmy is still finishing that one." };
+  return { text: UNFINISHED };
 }
 
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []) as Record<string, unknown>[];
@@ -238,10 +244,10 @@ export function readSources(raw: unknown): Source[] {
   for (const s of list(raw)) {
     const url = text(s.url) ? safeHref(text(s.url)) : null;
     if (s.kind === "web" || text(s.url)) {
-      if (url && /^https?:/.test(url) && !out.has(url)) out.set(url, { kind: "web", title: text(s.title) || new URL(url).hostname, url });
+      if (url && /^https?:/.test(url) && !out.has(url)) out.set(url, { kind: "web", title: clip(s.title) || new URL(url).hostname, url });
     } else {
-      const title = text(s.title) || text(s.citation);
-      const locator = text(s.locator);
+      const title = clip(s.title) || clip(s.citation);
+      const locator = clip(s.locator);
       if (title) out.set(title + "\n" + locator, { kind: "document", title, ...(locator ? { locator } : {}) });
     }
   }
@@ -249,7 +255,14 @@ export function readSources(raw: unknown): Source[] {
 }
 
 export function readChoices(raw: unknown): Choice[] {
-  return list(raw).map((c) => ({ label: text(c.label), send: text(c.send) || text(c.label) })).filter((c) => c.label).slice(0, 8);
+  return list(raw)
+    .map((c) => {
+      const label = clip(c.label);
+      const detail = clip(c.detail);
+      return { label, send: text(c.send) || label, ...(detail ? { detail } : {}) };
+    })
+    .filter((c) => c.label)
+    .slice(0, 8);
 }
 
 function finish(msg: Msg, body: ChatReply): void {
@@ -268,63 +281,137 @@ function finish(msg: Msg, body: ChatReply): void {
   const choices = readChoices(body.choices);
   if (choices.length) msg.choices = choices;
   if (body.offer?.kind === "use_api") msg.offer = true;
-  if (body.confirmation?.token && body.confirmation.question) msg.confirm = { ...body.confirmation };
+  const c = body.confirmation;
+  if (c?.token && c.question) {
+    const yes = clip(c.yes ?? c.confirmLabel, 40);
+    const no = clip(c.no ?? c.declineLabel, 40);
+    msg.confirm = { token: c.token, question: c.question, ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}), ...(yes ? { yes } : {}), ...(no ? { no } : {}) };
+  }
+  const results = readResults(body.results);
+  if (results.length) msg.results = results;
+  if (typeof body.outcome === "string") msg.outcome = body.outcome;
+  const changed = typeof body.changed === "boolean" ? body.changed : results.length ? results.some(changedSomething) : undefined;
+  if (changed !== undefined) msg.changed = changed;
 }
 
-/** Say something in the open chat (a new one is made if none is). */
-export async function send(words: string, answered?: Msg["answered"]): Promise<void> {
+/** Say something in the open chat. A new one is made if none is, or if this one has been quiet for half an hour. */
+export async function send(words: string, how: { answered?: Msg["answered"]; cont?: string } = {}): Promise<void> {
   const message = words.trim().slice(0, MAX_MESSAGE);
   if (!message || !canSend()) return;
+  const { answered, cont } = how;
   let to = chat();
-  if (!to) {
-    to = { id: newId(), title: titleOf(message), at: Date.now(), messages: [] };
+  const quiet = !!to && !picked && !cont && !answered && Date.now() - to.at > QUIET_MS;
+  if (!to || quiet) {
+    to = { id: newId(), title: titleOf(message), at: Date.now(), messages: [], ...(quiet ? { after: to!.id } : {}) };
     kern.chats.unshift(to);
     kern.open = to.id;
   }
   // A held write lasts one turn: anything else said lets it lapse.
   for (const m of to.messages) if (m.confirm && !m.confirm.answer) m.confirm.answer = m.confirm.token === answered?.token ? answered.answer : "expired";
-  const mine: Msg = { id: newId(), who: "me", text: message, at: Date.now(), turnId: newId(), ...(answered ? { answered } : {}) };
+  const mine: Msg = { id: newId(), who: "me", text: message, at: Date.now(), turnId: newId(), ...(answered ? { answered } : {}), ...(cont ? { cont } : {}) };
   to.messages.push(mine);
   await ask(to, mine);
 }
 
+/** The exchange a reply sits in. */
+const exchangeOf = (msg: Msg): string | undefined => exchanges(messages()).find((e) => e.reply?.id === msg.id || e.conts.some((t) => t.reply?.id === msg.id))?.mine.id;
+
 /** Yes or No to a held write: the server's own token goes back with it. */
 export function answer(msg: Msg, said: "yes" | "no"): Promise<void> {
-  if (!msg.confirm || msg.confirm.answer) return Promise.resolve();
-  return send(said === "yes" ? "Yes" : "No", { token: msg.confirm.token, answer: said });
+  if (!msg.confirm || msg.confirm.answer || !canSend()) return Promise.resolve();
+  if (msg.confirm.expiresAt && Date.parse(msg.confirm.expiresAt) <= Date.now()) return Promise.resolve();
+  return send(said === "yes" ? "Yes" : "No", { answered: { token: msg.confirm.token, answer: said }, cont: exchangeOf(msg) });
 }
 
-/** The last exchange: what was said, and the reply to it if there is one. */
-export function last(): { mine: Msg; reply?: Msg } | null {
-  const all = messages();
-  const at = all.findLastIndex((m) => m.who === "me");
-  return at < 0 ? null : { mine: all[at]!, reply: all[at + 1] };
+/** Tap one of "which one?": what it sends goes under the same ask. */
+export function choose(msg: Msg, choice: Choice): Promise<void> {
+  if (msg.chosen || !canSend()) return Promise.resolve();
+  msg.chosen = choice;
+  return send(choice.send, { cont: exchangeOf(msg) });
 }
 
-/** A finished reply can be asked for afresh; a Yes that was carried out can't be said twice. */
-export const canRetry = (): boolean => {
-  const l = last();
-  return !!l && !(l.mine.answered && l.reply?.status === "done");
-};
+/** Cross a numbered step off, or back on. */
+export function crossStep(msg: Msg, n: number): void {
+  const done = new Set(msg.done ?? []);
+  if (!done.delete(n)) done.add(n);
+  msg.done = [...done].sort((a, b) => a - b);
+  changed();
+}
 
-/** Ask the last message again. One that never got a whole answer keeps its id, so nothing it did is done twice. */
-export async function retry(useApi = false): Promise<void> {
+/** A follow-up offered on a row ("Add carrots"): said as the person's own, once. */
+export function follow(msg: Msg, block: number, words: string): Promise<void> {
+  if (!canSend()) return Promise.resolve();
+  for (const row of msg.results?.[block]?.rows ?? []) if (row.send === words || row.state === "failed") row.sent = true;
+  return send(words);
+}
+
+const undoing = new Set<string>();
+export const isUndoing = (token: string): boolean => undoing.has(token);
+
+/** Take a change back by its token. The server answers the same token the same way, so asking twice is safe. */
+export async function undo(msg: Msg, block: number): Promise<void> {
+  const r = msg.results?.[block];
+  const token = r?.undo?.token;
+  if (!r || !token || undoing.has(token) || !kern.origin || !kern.token) return;
+  undoing.add(token);
+  changed();
+  try {
+    const res = await fetch(kern.origin + "/api/v1/undo", { method: "POST", headers: headers(), body: JSON.stringify({ token }), cache: "no-store", signal: AbortSignal.timeout(20_000) });
+    if (res.ok) settleUndo(r, (await res.json()) as ChatReply);
+    else if (res.status === 409) r.after = { line: "Still undoing that.", kept: true };
+    else r.after = { line: "Couldn't undo that." };
+  } catch {
+    r.after = { line: "Lost the connection. It may not be undone.", kept: true };
+  } finally {
+    undoing.delete(token);
+    changed();
+    if (r.after) say(r.after.line);
+  }
+}
+
+/** The server's words and the rows' new states replace what was there; the button goes. */
+function settleUndo(r: Result, body: ChatReply): void {
+  const after = readResults(body.results).flatMap((x) => x.rows);
+  for (const row of r.rows) {
+    const now = after.find((x) => x.label === row.label);
+    if (now?.state) row.state = now.state;
+  }
+  const bad = after.some((x) => x.state === "failed" || x.state === "unsure" || x.state === "changed");
+  r.after = { line: clip(body.reply, 200) || (bad ? "Couldn't undo all of it." : "Undone.") };
+  delete r.undo;
+}
+
+/**
+ * May this be asked again? One that never got a whole answer may: it keeps its id, so the server does nothing twice.
+ * A finished one only when the server said it changed nothing.
+ */
+export function canRetry(mine: Msg, reply?: Msg): boolean {
+  if (!reply || reply.status !== "done") return true;
+  if (mine.answered) return false;
+  return reply.changed === false && !reply.chosen;
+}
+
+/** Ask a message again, in its place. */
+export async function retry(mine: Msg, useApi = false): Promise<void> {
   const to = chat();
-  const l = last();
-  if (!to || !l || !canSend() || (!useApi && !canRetry())) return;
-  if (!l.mine.turnId || (!useApi && l.reply?.status === "done")) l.mine.turnId = newId();
-  to.messages = to.messages.slice(0, to.messages.indexOf(l.mine) + 1);
-  await ask(to, l.mine, useApi);
+  if (!to || !canSend()) return;
+  const at = to.messages.indexOf(mine);
+  if (at < 0) return;
+  const reply = to.messages[at + 1]?.who === "kern" ? to.messages[at + 1] : undefined;
+  if (!useApi && !canRetry(mine, reply)) return;
+  if (!mine.turnId || (!useApi && reply?.status === "done")) mine.turnId = newId();
+  if (reply) to.messages.splice(at + 1, 1);
+  await ask(to, mine, useApi);
 }
 
-/** Say the last message differently: it and its reply make way. */
-export async function resend(words: string): Promise<void> {
+/** Say an ask differently. The old one only makes way when it's known to have changed nothing: the log mustn't lie. */
+export async function resend(mine: Msg, words: string): Promise<void> {
   const to = chat();
-  const l = last();
-  if (!to || !l || !words.trim() || !canSend()) return;
-  if (words.trim() === l.mine.text && l.reply?.status !== "done") return retry();
-  to.messages = to.messages.slice(0, to.messages.indexOf(l.mine));
-  if (!to.messages.length && !to.named) to.title = titleOf(words);
+  if (!to || !words.trim() || !canSend()) return;
+  const e = exchanges(to.messages).find((x) => x.mine.id === mine.id);
+  const harmless = !!e && !e.conts.length && (e.reply?.refused || (e.reply?.status === "done" && e.reply.changed === false));
+  if (e && harmless) to.messages = to.messages.filter((m) => m !== e.mine && m !== e.reply);
+  else if (e && words.trim() === mine.text && e.reply?.status !== "done") return retry(mine);
   await send(words);
 }
 
@@ -341,7 +428,7 @@ async function ask(to: Chat, mine: Msg, useApi = false): Promise<void> {
   const abort = new AbortController();
   const on = { abort, reply, stopped: false };
   live.set(to.id, on);
-  to.messages.push(reply);
+  to.messages.splice(to.messages.indexOf(mine) + 1, 0, reply);
   to.at = Date.now();
   changed();
   say("Gemmy is working on it");
@@ -372,7 +459,7 @@ async function ask(to: Chat, mine: Msg, useApi = false): Promise<void> {
       const said = (await res.json().catch(() => ({}))) as ChatReply;
       if (res.status === 503 && said.code === "kill_switch") kern.off = said.detail || "Switched off";
       reply.status = "error";
-      reply.text = failure(res.status, said);
+      Object.assign(reply, failure(res.status, said));
     } else if (!(res.headers.get("content-type") ?? "").includes("text/event-stream") || !res.body) {
       const said = (await res.json()) as ChatReply; // the non-streaming fallback
       if (!on.stopped) finish(reply, said);
@@ -380,7 +467,7 @@ async function ask(to: Chat, mine: Msg, useApi = false): Promise<void> {
   } catch {
     if (!on.stopped) {
       reply.status = reply.text ? "cut" : "error";
-      reply.text ||= "Couldn't reach Gemmy.";
+      reply.text ||= LOST;
     }
   } finally {
     clearTimeout(timer);
@@ -388,7 +475,7 @@ async function ask(to: Chat, mine: Msg, useApi = false): Promise<void> {
     reply.doing = undefined;
     live.delete(to.id);
     changed();
-    if (kern.open === to.id) say(on.stopped ? "Stopped" : "Gemmy: " + plain(reply.text));
+    if (kern.open === to.id) say(on.stopped ? "Stopped. It may still finish." : "Gemmy: " + heardWords(reply));
   }
 }
 
@@ -419,7 +506,8 @@ async function stream(body: ReadableStream<Uint8Array>, reply: Msg, signal: Abor
         if (data.code === "kill_switch") kern.off = (data.detail as string) || "Switched off";
         const why = failure(503, data as ChatReply);
         reply.status = "error";
-        reply.text = (reply.text ? reply.text + "\n\n" : "") + why;
+        reply.text = (reply.text ? reply.text + "\n\n" : "") + why.text;
+        reply.refused = why.refused;
         return true;
       }
     }
@@ -435,11 +523,11 @@ async function stream(body: ReadableStream<Uint8Array>, reply: Msg, signal: Abor
   if (handle(sse.end())) return;
   // Ended with no "done": keep what came, and say it stopped short.
   reply.status = reply.text ? "cut" : "error";
-  reply.text ||= "Gemmy didn't answer.";
+  reply.text ||= LOST;
 }
 
-/** "Remember this": the words go in the box, for the person to send as their own. */
-export function rememberDraft(msg: Msg): string {
-  const words = msg.who === "kern" ? plain(msg.text) : msg.text;
-  return ("Remember that " + words.replace(/^remember (that )?/i, "")).slice(0, MAX_MESSAGE);
+/** What a screen reader hears when a reply lands: the outcome or the answer, and any question. */
+function heardWords(reply: Msg): string {
+  const said = reply.results?.map(outcomeLine).filter(Boolean).join(" ");
+  return [said || plain(reply.text), reply.confirm?.question].filter(Boolean).join(" ");
 }

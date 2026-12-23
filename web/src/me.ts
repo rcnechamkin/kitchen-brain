@@ -1,21 +1,29 @@
-// Settings > Gemmy: what this person lets it use, how it answers, and what it knows about them. Each person's own, from
-// their own phone: kern-core takes the person from this phone's device token, so the other phone shows only the other's.
+// Gemmy's Settings: what it can reach, what it remembers, how it answers, this phone. Each person's own, from their own
+// phone: kern-core takes the person from this phone's device token, so the other phone shows only the other's.
 // A part the server doesn't have (404) isn't shown.
+import { setMe, show } from "./actions";
 import { clearChats, kern, unpair } from "./kern";
 import { button, el } from "./dom";
 import { httpsAddress, ifThere, MAX_FILE, meApi, trouble, type Connector, type Doc, type Remembered } from "./me-api";
+import { openMenu } from "./menu";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
-import { field, open, showing } from "./sheet";
+import { closePanel, openPanel, showingPanel, type Panel } from "./panel";
+import { field, openSettings } from "./sheet";
+import { state } from "./state";
 
 const api = (): ReturnType<typeof meApi> => meApi(kern);
 const oops = (e: unknown): void => notify(trouble(e));
-const count = (words = ""): HTMLElement => el("p", { className: "count" }, words);
 const small = (words: string): HTMLElement => el("p", { className: "small" }, words);
+const soft = (words = ""): HTMLElement => el("p", { className: "small pad", role: "status" }, words);
 const input = (props: Partial<HTMLInputElement>): HTMLInputElement => el("input", { type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: false, ...props });
 
+/** A heading like an aisle's on the list: the name, then a dashed rule. */
+const heading = (words: string): HTMLElement => el("h2", { className: "part" }, el("span", {}, words), el("i", { className: "rule" }));
+const rows = (...items: Node[]): HTMLUListElement => el("ul", { className: "rows" }, ...items);
+
 /** On or off, sent as it's flipped, and put back if it didn't take. */
-function toggle(label: string, on: boolean, set: (want: boolean) => Promise<unknown>, said?: (now: boolean) => string): HTMLLabelElement {
+function toggle(label: string, on: boolean, set: (want: boolean) => Promise<unknown>, said?: (now: boolean) => string): HTMLElement {
   const box = el("input", { type: "checkbox", role: "switch", checked: on });
   box.onchange = () => {
     const want = box.checked;
@@ -27,73 +35,96 @@ function toggle(label: string, on: boolean, set: (want: boolean) => Promise<unkn
   return field(label, box);
 }
 
-/** A row that opens another sheet, with a word at the end. */
-const row = (label: string, end: string, go: () => void): HTMLLIElement =>
-  el("li", {}, button("choice", go, label, end ? `${label}, ${end}` : label), el("span", { className: "n" }, end));
+/** A row that opens something, with a word at the end. */
+function row(label: string, end: string, go: () => void, cls = "", sub = ""): HTMLLIElement {
+  const text = el("span", { className: "rl" }, label, ...(sub ? [el("small", {}, sub)] : []));
+  const b = button("choice " + cls, go, text, [label, sub, end].filter(Boolean).join(", "));
+  if (end) b.append(el("span", { className: "state" }, end));
+  return el("li", { className: sub ? "row two" : "row" }, b);
+}
 
-export function openGemmy(back: () => void): void {
-  const again = (): void => openGemmy(back);
-  const head = count(!kern.token ? "Not paired" : kern.off ? "Paired · switched off" : "Paired");
-  const foot = button("link back", back, "All settings");
-  if (!kern.token) return void open("Gemmy", pairingForm(), foot);
+/** A screen under Settings, with Back at the top left. */
+const under = (title: string, ...body: Node[]): Panel => openPanel({ title, back: "Back", goBack: openGemmy, body: el("div", { className: "panel" }, ...body) });
 
-  const uses = el("ul", { className: "choices" });
-  const answers = el("div");
-  const knows = el("div");
-  const wait = count("Looking…");
-  const mine = open(
-    "Gemmy",
-    head,
-    small("Only you see and change these."),
+/** Rows shown before "N more". */
+const SHOWN = 4;
+
+export function openGemmy(): void {
+  if (state.view !== "kern") show("kern");
+  const body = el("div", { className: "panel" });
+  const mine = openPanel({ title: "Settings", back: "Close", goBack: closePanel, body });
+  if (!kern.token) return void body.append(pairingForm());
+
+  const connections = el("div", { hidden: true });
+  const knows = el("div", { hidden: true });
+  const answers = el("div", { hidden: true });
+  const wait = soft("Looking…");
+  body.append(
+    ...(kern.off ? [soft("Gemmy is switched off.")] : []),
     wait,
-    uses,
-    answers,
+    connections,
     knows,
-    el("h4", { className: "part" }, "This phone"),
-    button("wide danger", () => (unpair(), again()), "Unpair this phone"),
-    foot,
+    answers,
+    heading("This phone"),
+    rows(
+      row("Name", state.me || "Not set", openName),
+      row("Kitchen settings", "", openSettings),
+      row("Unpair this phone", "", () => (unpair(), openGemmy()), "danger"),
+    ),
   );
 
   // Each part lands on its own: one the server lacks, or can't answer right now, doesn't hold up the rest.
-  const parts = { connections: el("li", { hidden: true }), avrana: el("li", { hidden: true }), documents: el("li", { hidden: true }) };
-  uses.append(...Object.values(parts));
-  const put = (slot: HTMLElement, made: HTMLElement): void => {
-    if (!uses.previousElementSibling?.matches("h4")) uses.before(el("h4", { className: "part" }, "What it can use"));
-    slot.replaceWith(made);
-  };
+  const links = rows();
+  const slot = { connectors: el("li", { hidden: true }), avrana: el("li", { hidden: true }), calendar: el("li", { hidden: true }), server: el("li", { hidden: true }) };
+  links.append(...Object.values(slot));
+  connections.append(heading("Connections"), links);
+  const facts = rows();
+  const docs = rows();
+  const talk = rows();
+  knows.append(heading("What Gemmy remembers"), facts, docs, talk);
+
   let failed = false;
   const part = <T>(asked: Promise<T>, show: (got: T) => void): Promise<void> =>
-    ifThere(asked).then((got) => void (got !== null && showing(mine) && show(got)), () => void (failed = true));
+    ifThere(asked).then((got) => void (got !== null && showingPanel(mine) && show(got)), () => void (failed = true));
 
   void Promise.all([
-    part(api().connectors(), (all) => put(parts.connections, row("Connections", `${all.filter((c) => c.state === "on").length} on`, () => openConnections(again)))),
-    part(api().mediaLink(), (l) => (l.linked || l.configured !== false) && put(parts.avrana, row("Avrana", l.linked ? "Linked" : "Not linked", () => openAvrana(again)))),
-    part(api().documents(), (d) => put(parts.documents, row("Documents", d.length ? String(d.length) : "None", () => openDocuments(again)))),
+    part(api().connectors(), (all) => {
+      connections.hidden = false;
+      slot.connectors.replaceWith(...all.map((c) => row(c.name, stateOf(c), () => openConnection(c))));
+      slot.calendar.replaceWith(row("Add a calendar", "", openAddCalendar, "accentrow"));
+      slot.server.replaceWith(row("Add a server", "", openAddServer, "accentrow"));
+    }),
+    part(api().mediaLink(), (l) => {
+      if (!l.linked && l.configured === false) return;
+      connections.hidden = false;
+      slot.avrana.replaceWith(row("Avrana", l.linked ? "Paired" : "Not paired", openAvrana));
+    }),
+    part(api().documents(), (d) => {
+      knows.hidden = false;
+      docs.append(row("Documents", d.length ? String(d.length) : "None", openDocuments));
+    }),
     part(api().get(), (me) => {
+      answers.hidden = false;
       answers.append(
-        el("h4", { className: "part" }, "How it answers"),
+        heading("How it answers"),
         toggle("Cloud for my questions", me.cloudOptIn, (v) => api().setCloud(v), (on) => (on ? "Gemmy can use the cloud for your questions" : "Gemmy keeps your questions at home")),
         ...(typeof me.personalProvider === "boolean"
-          ? [toggle("Use my own assistant account", me.personalProvider, (v) => api().setPersonal(v), (on) => (on ? "Your own account answers you now" : "Your own account is off")), small("Your subscription answers you when it can, instead of the household's paid API.")]
+          ? [toggle("Use my own assistant account", me.personalProvider, (v) => api().setPersonal(v), (on) => (on ? "Your own account answers you now" : "Your own account is off"))]
           : []),
       );
     }),
     part(Promise.all([api().get(), api().remembered()]), ([me, kept]) => {
-      const chats = kept.conversationTurns;
-      const forget = button("wide danger", () => {
+      knows.hidden = false;
+      const forget = row("Forget our conversations", "", () => {
         void api().forgetConversations().then((n) => {
           clearChats();
-          forget.disabled = true;
+          forget.querySelector("button")!.disabled = true;
           notify(n === 1 ? "Forgot one message" : `Forgot ${n} messages`);
         }, oops);
-      }, "Forget our conversations");
-      forget.disabled = chats === 0 && !kern.chats.length;
-      knows.append(
-        el("h4", { className: "part" }, "What it knows about you"),
-        el("ul", { className: "choices" }, row("Things it remembers", String(kept.memoryItems), () => openRemembered(me.member, again))),
-        forget,
-        count(chats === 1 ? "One message kept" : `${chats} messages kept`),
-      );
+      }, "danger");
+      forget.querySelector("button")!.disabled = kept.conversationTurns === 0 && !kern.chats.length;
+      talk.append(forget);
+      if (kept.memoryItems) void part(api().memory(me.member), (items) => remembered(facts, items));
     }),
   ]).then(() => {
     if (failed) wait.textContent = "Couldn't reach all of Gemmy. Try again in a bit.";
@@ -101,82 +132,62 @@ export function openGemmy(back: () => void): void {
   });
 }
 
-// ---- what it remembers -----------------------------------------------------------------
+/** What it keeps, in words. Tap one to forget it. */
+function remembered(list: HTMLUListElement, items: Remembered[], all = false): void {
+  const cut = all || items.length <= SHOWN + 1 ? items : items.slice(0, SHOWN);
+  list.replaceChildren(
+    ...cut.map((i) => {
+      const li = row(i.content, "", () => {
+        const forget = (): void => void api().forget(i.id).then(() => (remembered(list, items.filter((x) => x.id !== i.id), all), notify("Forgot that")), oops);
+        openMenu(li.querySelector("button")!, [{ label: "Forget", act: forget, cls: "danger" }], "Remembered");
+      }, "", i.scope === "household" ? "The household" : "Only you");
+      li.querySelector("button")!.ariaHasPopup = "menu";
+      return li;
+    }),
+    ...(items.length > cut.length ? [row(`${items.length - cut.length} more`, "", () => remembered(list, items, true), "accentrow")] : []),
+  );
+}
 
-function openRemembered(member: string, back: () => void): void {
-  const list = el("ul", { className: "choices" });
-  const lead = count("Looking…");
-  const draw = (items: Remembered[]): void => {
-    lead.textContent = items.length ? "" : "Nothing yet";
-    list.replaceChildren(
-      ...items.map((i) =>
-        el(
-          "li",
-          {},
-          el("span", { className: "body" }, el("span", { className: "text" }, el("span", {}, i.content), el("small", {}, i.scope === "household" ? "The household" : "Just you"))),
-          button("link", () => {
-            void api().forget(i.id).then(() => (draw(items.filter((x) => x.id !== i.id)), notify("Forgot that")), oops);
-          }, "Forget", "Forget: " + i.content),
-        ),
-      ),
-    );
+function openName(): void {
+  const name = input({ value: state.me ?? "", maxLength: 30, placeholder: "Your name", autocapitalize: "words", enterKeyHint: "done" });
+  const form = el("form", {}, boxed("Name", name), el("button", { type: "submit", className: "wide accent" }, "Save"));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    setMe(name.value);
+    openGemmy();
   };
-  void api().memory(member).then(draw, (e) => (lead.textContent = trouble(e)));
-  open("Things it remembers", lead, list, button("link back", back, "Gemmy"));
+  under("Name", form);
 }
 
 // ---- connections -------------------------------------------------------------------------
 
 const STATE: Record<Connector["state"], string> = { on: "On", off: "Off", needs_setup: "Needs setup", error: "Not working" };
+const stateOf = (c: Connector): string => (c.state === "on" && c.name !== "Web search" ? "Connected" : (STATE[c.state] ?? ""));
 
-function openConnections(back: () => void): void {
-  const again = (): void => openConnections(back);
-  const list = el("ul", { className: "choices" });
-  const lead = count("Looking…");
-  const mine = open(
-    "Connections",
-    lead,
-    list,
-    button("wide", () => openAddCalendar(again), "Add a calendar"),
-    button("wide", () => openAddServer(again), "Add a server"),
-    button("link back", back, "Gemmy"),
-  );
-  void api().connectors().then(
-    (all) => {
-      if (!showing(mine)) return;
-      if (all.length) lead.remove();
-      else lead.textContent = "Nothing connected yet";
-      list.replaceChildren(...all.map((c) => row(c.name, STATE[c.state] ?? "", () => openConnection(c, again))));
-    },
-    (e) => (lead.textContent = trouble(e)),
-  );
-}
-
-function openConnection(c: Connector, back: () => void): void {
+function openConnection(c: Connector): void {
   const remove = button("wide danger", () => {
     remove.disabled = true;
-    void api().removeConnector(c.id).then(() => (back(), notify(`${c.name} removed`)), (e) => ((remove.disabled = false), oops(e)));
+    void api().removeConnector(c.id).then(() => (openGemmy(), notify(`${c.name} removed`)), (e) => ((remove.disabled = false), oops(e)));
   }, "Remove");
   const tools = c.tools ?? [];
   const broken = c.state === "error" || c.state === "needs_setup";
-  open(
+  under(
     c.name,
     ...(c.description ? [el("p", { className: "review" }, c.description)] : []),
-    ...(broken ? [el("p", { className: "count problem" }, c.detail || STATE[c.state])] : c.detail ? [small(c.detail)] : []),
+    ...(broken ? [el("p", { className: "small problem pad" }, c.detail || STATE[c.state])] : c.detail ? [small(c.detail)] : []),
     ...(c.state === "needs_setup" ? [] : [toggle("Gemmy can use this", c.state !== "off", (v) => api().setConnector(c.id, v).then(() => void (c.state = v ? "on" : "off")))]),
     ...(tools.length
       ? [
-          el("h4", { className: "part" }, "What it can do"),
-          el("ul", { className: "choices" }, ...tools.map((t) => el("li", {}, el("span", { className: "text" }, el("span", {}, t.description || t.name), el("small", {}, t.access === "write" ? "Can change things" : "Only looks"))))),
+          heading("What it can do"),
+          rows(...tools.map((t) => el("li", { className: "row two" }, el("span", { className: "rl" }, t.description || t.name, el("small", {}, t.access === "write" ? "Can change things" : "Only looks"))))),
         ]
       : []),
     ...(c.removable ? [remove] : []),
-    button("link back", back, "Connections"),
   );
 }
 
 /** A form that sends once, says what went wrong under itself, and goes back when it worked. */
-function addForm(title: string, back: () => void, backTo: string, go: string, parts: Node[], act: () => Promise<string> | string): void {
+function addForm(title: string, go: string, parts: Node[], act: () => Promise<string> | string): void {
   const said = el("p", { className: "small problem", role: "status" });
   const add = el("button", { type: "submit", className: "wide accent" }, go);
   const form = el("form", { noValidate: true }, ...parts, add, said);
@@ -189,31 +200,29 @@ function addForm(title: string, back: () => void, backTo: string, go: string, pa
     add.disabled = true;
     add.textContent = "Checking…";
     void doing
-      .then((done) => (back(), notify(done)), (e) => (said.textContent = trouble(e)))
+      .then((done) => (openGemmy(), notify(done)), (e) => (said.textContent = trouble(e)))
       .finally(() => {
         add.disabled = false;
         add.textContent = go;
       });
   };
-  open(title, form, button("link back", back, backTo));
+  under(title, form);
 }
 
 const boxed = (label: string, control: HTMLElement): HTMLElement => el("label", { className: "boxed" }, el("span", {}, label), control);
 
-function openAddCalendar(back: () => void): void {
+function openAddCalendar(): void {
   const name = input({ placeholder: "Family", maxLength: 60, autocapitalize: "words" });
   const url = input({ inputMode: "url", placeholder: "https://…/basic.ics", maxLength: 2000 });
   addForm(
     "Add a calendar",
-    back,
-    "Connections",
     "Add it",
     [
       boxed("Name", name),
       boxed("Private address", url),
-      el("p", { className: "small" }, el("b", {}, "Google: "), "on a computer, Calendar settings, pick the calendar, Integrate calendar, then copy “Secret address in iCal format”."),
-      el("p", { className: "small" }, el("b", {}, "iCloud: "), "in the Calendar app, tap Calendars, the ⓘ next to it, turn on Public Calendar, then Share Link."),
-      small("Anyone with that address can read the calendar, so keep it to yourself. Gemmy only reads it."),
+      el("p", { className: "small" }, el("b", {}, "Google: "), "Calendar settings, Integrate calendar, “Secret address in iCal format”."),
+      el("p", { className: "small" }, el("b", {}, "iCloud: "), "tap ⓘ by the calendar, Public Calendar, Share Link."),
+      small("Anyone with the address can read it. Gemmy only reads."),
     ],
     () => {
       const at = httpsAddress(url.value);
@@ -224,16 +233,14 @@ function openAddCalendar(back: () => void): void {
   );
 }
 
-function openAddServer(back: () => void): void {
+function openAddServer(): void {
   const name = input({ placeholder: "Trains", maxLength: 60, autocapitalize: "words" });
   const url = input({ inputMode: "url", placeholder: "https://…/mcp", maxLength: 2000 });
   const token = input({ type: "password", placeholder: "Only if it needs one", maxLength: 2000 });
   addForm(
     "Add a server",
-    back,
-    "Connections",
     "Add it",
-    [boxed("Name", name), boxed("MCP address", url), boxed("Token", token), small("Gemmy sends it what it needs to answer you. Only add ones you trust.")],
+    [boxed("Name", name), boxed("MCP address", url), boxed("Token", token), small("Only add ones you trust.")],
     () => {
       const at = httpsAddress(url.value);
       const key = token.value.trim();
@@ -246,21 +253,21 @@ function openAddServer(back: () => void): void {
 
 // ---- Avrana -----------------------------------------------------------------------------------
 
-function openAvrana(back: () => void): void {
-  const again = (): void => openAvrana(back);
-  const body = el("div", {}, count("Looking…"));
-  open("Avrana", body, button("link back", back, "Gemmy"));
+function openAvrana(): void {
+  const again = openAvrana;
+  const body = el("div", {}, soft("Looking…"));
+  under("Avrana", body);
   void api().mediaLink().then(
     (l) => {
       if (l.linked) {
         const off = button("wide danger", () => {
           off.disabled = true;
-          void api().unlinkMedia().then(() => (again(), notify("Avrana unlinked")), (e) => ((off.disabled = false), oops(e)));
-        }, "Unlink");
+          void api().unlinkMedia().then(() => (again(), notify("Avrana unpaired")), (e) => ((off.disabled = false), oops(e)));
+        }, "Unpair Avrana");
         body.replaceChildren(
-          el("p", { className: "review" }, "Linked. Ask for a movie, a show or a book."),
+          el("p", { className: "review" }, "Paired. Ask for a film, a show or a book."),
           ...(typeof l.voice === "boolean"
-            ? [toggle("Let the speaker use my Avrana", l.voice, (v) => api().setMediaVoice(v)), small("Anyone in the room can look things up and ask for them as you. It never says what you've been watching.")]
+            ? [toggle("Let the speaker use my Avrana", l.voice, (v) => api().setMediaVoice(v)), small("Anyone in the room can ask as you. It never says what you've been watching.")]
             : []),
           off,
         );
@@ -268,28 +275,28 @@ function openAvrana(back: () => void): void {
       }
       const token = input({ type: "password", placeholder: "Gemmy link", ariaLabel: "Gemmy link", maxLength: 400 });
       const said = el("p", { className: "small problem", role: "status" });
-      const go = el("button", { type: "submit", className: "wide accent" }, "Link");
-      const form = el("form", {}, el("p", { className: "review" }, "Gemmy can find movies, shows and books, and ask for the ones that aren't there."), el("div", { className: "newaisle" }, token), small("Make a Gemmy link in Avrana and paste it here."), go, said);
+      const go = el("button", { type: "submit", className: "wide accent" }, "Pair");
+      const form = el("form", {}, el("div", { className: "newaisle" }, token), small("Make a Gemmy link in Avrana and paste it here."), go, said);
       form.onsubmit = (event) => {
         event.preventDefault();
         const link = token.value.replace(/\s+/g, "");
         if (!link) return void (said.textContent = "Paste the link first.");
         go.disabled = true;
         said.textContent = "";
-        void api().linkMedia(link).then(() => (again(), notify("Avrana linked")), (e) => ((go.disabled = false), (said.textContent = trouble(e))));
+        void api().linkMedia(link).then(() => (again(), notify("Avrana paired")), (e) => ((go.disabled = false), (said.textContent = trouble(e))));
       };
       body.replaceChildren(form);
     },
-    (e) => body.replaceChildren(count(trouble(e))),
+    (e) => body.replaceChildren(soft(trouble(e))),
   );
 }
 
 // ---- documents ----------------------------------------------------------------------------------
 
-function openDocuments(back: () => void): void {
-  const again = (): void => openDocuments(back);
-  const list = el("ul", { className: "choices" });
-  const lead = count("Looking…");
+function openDocuments(): void {
+  const again = openDocuments;
+  const list = rows();
+  const lead = soft("Looking…");
   const file = el("input", { type: "file", accept: ".txt,.md,.pdf,.docx,.wav,image/*,application/pdf,text/plain", className: "sr", tabIndex: -1, ariaLabel: "Choose a file" });
   const share = el("input", { type: "checkbox", role: "switch" });
   const said = el("p", { className: "small problem", role: "status" });
@@ -311,10 +318,10 @@ function openDocuments(back: () => void): void {
       },
     );
   };
-  const mine = open("Documents", lead, list, field("Share with the household", share), add, file, said, small("Text, PDF, Word, a photo of a page, or a recording."), button("link back", back, "Gemmy"));
+  const mine = under("Documents", lead, list, field("Share with the household", share), add, file, said, small("Text, PDF, Word, a photo or a recording."));
   void api().documents().then(
     (docs) => {
-      if (!showing(mine)) return;
+      if (!showingPanel(mine)) return;
       const draw = (left: Doc[]): void => {
         lead.hidden = !!left.length;
         lead.textContent = "None yet";
@@ -330,8 +337,8 @@ function docRow(d: Doc, gone: () => void): HTMLLIElement {
   const title = d.title.replace(/^upload:/, ""); // what a file sent without a title is called
   return el(
     "li",
-    {},
-    el("span", { className: "body" }, el("span", { className: "text" }, el("span", {}, title), el("small", {}, d.scope === "household" ? "The household" : "Just you"))),
-    button("link", () => void api().removeDocument(d.id).then(() => (gone(), notify(`${title} deleted`)), oops), "Delete", "Delete " + title),
+    { className: "row two" },
+    el("span", { className: "rl" }, title, el("small", {}, d.scope === "household" ? "The household" : "Only you")),
+    button("do", () => void api().removeDocument(d.id).then(() => (gone(), notify(`${title} deleted`)), oops), "Delete", "Delete " + title),
   );
 }

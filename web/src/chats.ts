@@ -2,12 +2,17 @@
 // No DOM and no network here, so the keeping, the capping and the move from the old single conversation can be tested.
 // `who: "kern"` is Gemmy's internal name, as in every saved message since the first version: never show it.
 
+import type { Result } from "./results";
+
 export interface Confirmation {
   token: string;
   /** Written by the server from the held call's arguments, never by the model. */
   question: string;
   expiresAt?: string;
   answer?: "yes" | "no" | "expired";
+  /** What the two buttons say, when the server names the act. */
+  yes?: string;
+  no?: string;
 }
 
 export interface Source {
@@ -22,6 +27,8 @@ export interface Source {
 export interface Choice {
   label: string;
   send: string;
+  /** "Denis Villeneuve. Not on Avrana" */
+  detail?: string;
 }
 
 export interface Msg {
@@ -44,19 +51,36 @@ export interface Msg {
   turnId?: string;
   /** Yours only: this message was a Yes / No to a held write. */
   answered?: { token: string; answer: "yes" | "no" };
+  /** Yours only: not a new ask but the answer to a question under this one (its message id). Drawn there, with no band. */
+  cont?: string;
+  /** Gemmy's only: what the turn did or found (results.ts). */
+  results?: Result[];
+  /** Gemmy's only: how the turn went, in the server's one word: done, partial, failed, asked or answered. */
+  outcome?: string;
+  /** Gemmy's only: whether this turn changed something. Absent = the server didn't say, so assume it may have. */
+  changed?: boolean;
+  /** The choice that was tapped. */
+  chosen?: Choice;
+  /** Steps crossed off, by number from 0. Kept on this phone only. */
+  done?: number[];
+  /** An error the server answered before running anything: trying again can't do anything twice. */
+  refused?: boolean;
 }
 
 export interface Chat {
   /** The conversation id Gemmy knows it by. */
   id: string;
   title: string;
-  /** Named by hand, so the first message doesn't name it. */
+  /** Named by hand (an older app let you). */
   named?: boolean;
+  /** Started by itself after a quiet spell: the chat whose last exchange still shows above it. */
+  after?: string;
   at: number;
   messages: Msg[];
 }
 
-export const MAX_CHATS = 40;
+/** A chat starts itself after a quiet spell, so there are many short ones. The size cap does the real work. */
+export const MAX_CHATS = 200;
 export const MAX_MESSAGES = 200;
 /** Characters of JSON. Phones allow about 5 MB for everything the app keeps; the lists need their share. */
 export const MAX_SIZE = 1_200_000;
@@ -110,6 +134,30 @@ export function loadChats(): { chats: Chat[]; open: string } {
   const id = read<string>("k2:kernConversation", "") || newId();
   const first = messages.find((m) => m.who === "me") ?? messages[0]!;
   return { chats: [{ id, title: titleOf(first.text), at: messages[messages.length - 1]!.at || 0, messages }], open: id };
+}
+
+export interface Turn {
+  mine: Msg;
+  reply?: Msg;
+}
+
+/** One ask and everything under it: its reply, then any answers to Gemmy's questions about it. */
+export interface Exchange extends Turn {
+  conts: Turn[];
+}
+
+export function exchanges(messages: Msg[]): Exchange[] {
+  const out: Exchange[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const mine = messages[i]!;
+    if (mine.who !== "me") continue;
+    const reply = messages[i + 1]?.who === "kern" ? messages[i + 1] : undefined;
+    // An older app wrote a Yes / No as a message of its own: it belongs to the question above it.
+    const under = mine.cont ? out.find((e) => e.mine.id === mine.cont) : mine.answered ? out.at(-1) : undefined;
+    if (under) under.conts.push({ mine, reply });
+    else out.push({ mine, reply, conts: [] });
+  }
+  return out;
 }
 
 /** Keep within the caps: the oldest chats go first, never one in `keep` (open, or with a reply on its way). */

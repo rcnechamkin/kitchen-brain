@@ -31,7 +31,8 @@ consumption, scans barcodes or types quantities.
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
   (`tonight.ts` the Tonight place; the Gemmy tab: `kern.ts` pairing, sending and streaming, `chats.ts` the kept chats,
-  `chat.ts` drawing, `composer.ts` the box, keyboard and scrolling, `me.ts` + `me-api.ts` Settings > Gemmy; `kroger.ts` the Kroger picker, settings
+  `chat.ts` drawing, `words.ts` what an exchange says, `results.ts` what the server says happened, `panel.ts` the Gemmy tab's
+  full-screen pages, `composer.ts` the box, keyboard and scrolling, `me.ts` + `me-api.ts` Settings > Gemmy; `kroger.ts` the Kroger picker, settings
   and Send to cart, `walk.ts` the Kroger store's walking order, `markdown.ts` safe rendering of
   model output, `sse.ts` the stream reader; `web/test` their tests)
 - `docs/kern-tab.md` what the Gemmy tab assumes about kern-core (chat, streaming, tokens,
@@ -326,7 +327,8 @@ consumption, scans barcodes or types quantities.
 ## Phone app design
 - The assistant is called **Gemmy** everywhere a person reads or hears it (owner, 2026-12-23). "Kern" stays in code, routes,
   headers, env vars, saved keys (`k2:kernToken`) and `X-Who`. `web/test/copy.test.ts` fails on a "Kern" in the app's words.
-  Its icon is a speech bubble cut like a stone; never a sparkle or a burst.
+  Its icon is a filled heading with two lines under it; never a sparkle, a burst or a bubble. It must not look like
+  Gemini or Claude.
 - "Who added / ticked it" shows people only: Gemmy (voice and the assistant; "Kern" on the wire) is a program, so its
   name is never shown (`other()` in `web/src/state.ts`; owner, 2026-12-16). It's still stored.
 - Places in the bottom bar: List, Pantry, Tonight, and Gemmy (only when
@@ -353,17 +355,18 @@ consumption, scans barcodes or types quantities.
   end of the row opens a small menu of its other actions (Edit, Move to each
   other store, Remove; in the Pantry Out/Have, Low, Bought). A long press
   opens the details. No swiping: the owner asked for ··· instead (2026-12-12).
-- Rows on hairlines, never cards or boxes in boxes (the chat's own-message bubbles are the one exception). No pills, shadows,
+- Rows on hairlines, never cards or boxes in boxes. No bubbles, pills, shadows,
   gradients, shimmer, emoji or decorative icons. The only floating message is
   the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
   asks "are you sure". Ticks have no undo bar: tapping again is the undo.
   Icons are the inline SVGs in `web/src/dom.ts`.
-- The look is a till roll: the list is the receipt before you shop. Names in
-  the system sans (SF Pro on iPhone); headings, counts, quantities, notes and
-  status words in the system mono (SF Mono). Headings are uppercase with a
-  dashed rule and a count. The add box is dashed. No web fonts.
-- One accent, ballpoint blue: the checked box and the strike-through, the
-  chosen tab's rule, text buttons. Low is amber, Out is red with a dash. Have
+- The look is a till roll: the list is the receipt before you shop. One typeface, Plus Jakarta Sans (owner), in all
+  four tabs: self-hosted variable woff2 (Latin, weights 400 to 700, `web/public`, with its OFL licence), cached by the
+  service worker, over an Arial fallback matched to its metrics. Mono is only for times, counts and prices. Headings
+  are sentence case with a dashed rule and a count. The add box is dashed. Sizes are in rem; "Large text" raises the
+  root size, so everything grows, replies and the box included. Header words and tab labels stop at about 1.3x.
+- One accent, ballpoint blue, and it means one of two things: you can tap it, or it is a pen mark (the checked box and
+  strike-through, the tick on a finished ask, the chosen tab's rule). Low is amber, Out is red with a dash. Have
   shows no word. Status is otherwise always a word.
 - Corners: 2px for things you tap, 4px for the add box, 12px for the sheet.
 - Copy is short and plain; no helper sentence where the layout already says it.
@@ -416,13 +419,27 @@ consumption, scans barcodes or types quantities.
   conversations, unpair. It calls kern-core `/api/v1/me/*`, `/memory` and `/knowledge` with this phone's device token and
   never names a member (`web/src/me-api.ts`; kern-core takes the member from the token). A part the server doesn't have
   isn't shown.
-- The Gemmy tab talks to kern-core directly with this phone's device token (it never passes through Kitchen Brain). It is
-  an ordinary chat: oldest to newest, your words in a bubble on the right, Gemmy's across the page, the box at the bottom
-  above the tab bar (and above the keyboard, where the tabs hide). The page holds still (`body.chatting`); only `#view`
-  scrolls, and it stays at the newest line until you scroll up. The chat is one node that updates itself: never rebuild it
-  per word, or scrolling, focus and screen readers break. Gemmy's words go through `markdown.ts` only (text nodes, no
-  images, safe links). A held write shows the server's question with Yes / No, which send its token. The kill switch
-  turns the tab off and nothing else. Chats are kept on the phone only. See `docs/kern-tab.md`.
+- The Gemmy tab talks to kern-core directly with this phone's device token (it never passes through Kitchen Brain). It
+  is a ledger, not a chat: each ask is a tinted band (the words, the time, a tick), and what came of it sits under it in
+  rows. No bubbles, names or avatars.
+  - The tick means simply done. Never on a question, a request still to be met, a failure or part of one, or an answer
+    from a server that can't say.
+  - Say it once: rows that all share a state show no state word; one item has no rows.
+  - One action per result, named for its effect (Undo, Turn back on, Add carrots); it goes when it has expired.
+    A choice is a full-width row and collapses to the one chosen. Yes/no are full-width buttons naming the act.
+  - Everything shown as done comes from the server's `results` and `outcome`, never from the model's words. A server
+    that sends neither gets plain text: no tick, no actions.
+  - A retry never repeats a change: "Try again" only when the server said nothing changed; after a lost connection
+    "Check" asks with the same turn id, and the words never claim nothing happened.
+  - Header: "Gemmy", "Earlier", "Settings", in words. Sheets and pages here have Close at the top left. A new chat starts
+    after 30 quiet minutes and from the top of Earlier. Copy, Try again and Edit are on demand (the band is the button).
+  - The box says "Ask or tell", with "Send" and then "Stop"; on a phone Return adds a line and the keyboard stays up.
+    A strip above it shows only for a question waiting or a failed send.
+  - Motion: rows appear once (160 ms), the tick draws (200 ms), no typing effect; none under Reduce Motion.
+  - The page holds still (`body.chatting`); only `#view` scrolls, newest at the bottom. The thread is one node that
+    updates itself: never rebuild it, or scrolling, focus and screen readers break. Model words go through
+    `markdown.ts` only. The kill switch turns the tab off and nothing else. Chats are kept on the phone only.
+    See `docs/kern-tab.md`.
 
 ## Commands (on the host, in this folder)
 - Tests: `docker compose -f docker-compose.dev.yml run --rm test`
