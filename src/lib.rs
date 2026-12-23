@@ -237,6 +237,7 @@ pub fn router_full(db: PgPool, mut cfg: Config, keys: keys::KeyRing, scan: Arc<s
         .route("/api/v1/shopping", get(shopping).delete(done_shopping))
         .route("/api/v1/export", get(export))
         .route("/api/v1/inventory", get(inventory_look).post(inventory_change))
+        .route("/api/v1/inventory/undo", post(inventory_undo))
         .route("/api/v1/recipes", get(recipe_list).post(recipe_create))
         .route("/api/v1/recipes/examples", post(recipe_examples))
         .route("/api/v1/recipes/makeable", get(makeable))
@@ -902,6 +903,23 @@ async fn inventory_change(State(app): State<App>, headers: HeaderMap, Json(raw):
         who: &who,
     };
     Ok(Json(store::apply_change(&app.db, change).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UndoAddBody {
+    request_id: String,
+    /// The request id of the add to take back.
+    of: String,
+}
+
+/// For other programs (Kern's Undo): take back one add they made, by its request id, only if nothing has touched the
+/// line since. See `store::undo_add_request`.
+async fn inventory_undo(State(app): State<App>, headers: HeaderMap, Json(raw): Json<Value>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let body: UndoAddBody = serde_json::from_value(raw.clone()).map_err(|_| AppError::Invalid("body must be {requestId, of}"))?;
+    let (id, of) = (request_id(&body.request_id)?, request_id(&body.of)?);
+    Ok(Json(store::undo_add_request(&app.db, id, &raw, of).await?))
 }
 
 /// For other programs: where one item stands, by `item` (name) or `itemId`. Changes nothing.

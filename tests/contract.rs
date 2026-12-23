@@ -18,7 +18,7 @@ use tower::ServiceExt;
 
 const TEXT: &str = include_str!("../docs/contract/kern-kb.v1.json");
 /// Update this and Kern's CONTRACT_HASH (services/kern-core/tests/kitchen_contract.rs) with the file.
-const CONTRACT_HASH: &str = "91fee1745df189d5";
+const CONTRACT_HASH: &str = "0c9ae7f65b65513c";
 const KEY: &str = "contract-key-123";
 
 fn app(pool: PgPool, key: Option<&str>) -> Router {
