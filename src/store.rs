@@ -803,6 +803,8 @@ async fn put_on_list(tx: &mut PgConnection, list_id: Uuid, item_id: Uuid, source
         sqlx::query_as("SELECT id, checked FROM list_entries WHERE list_id = $1 AND item_id = $2").bind(list_id).bind(item_id).fetch_optional(&mut *tx).await?;
     let outcome = match existing {
         Some((id, false)) => {
+            // Someone else asked for it too: a new row version, so an earlier add is no longer "as it was left".
+            sqlx::query("UPDATE list_entries SET quantity = quantity WHERE id = $1").bind(id).execute(&mut *tx).await?;
             if let Some(quantity) = quantity {
                 sqlx::query("UPDATE list_entries SET quantity = $2 WHERE id = $1").bind(id).bind(quantity).execute(&mut *tx).await?;
             }
@@ -2061,6 +2063,7 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
     let before = item_now(&mut tx, item_id).await?;
     let logged_before = events_for(&mut tx, item_id).await?;
     let mut list = None;
+    let mut line = None;
     match c.action {
         Action::Out => {
             let usual: Option<ListSummary> = match c.list {
@@ -2073,7 +2076,31 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
                 }
             };
             let target = c.list.or(usual.as_ref()).unwrap_or(c.default_list);
-            put_on_list(&mut tx, target.id, item_id, Source::Assistant, c.who, c.quantity).await?;
+            // Serialise with ticks and removals of this item while the line is looked at and written.
+            lock_item(&mut tx, item_id).await?;
+            let was: Option<LineBefore> = sqlx::query_as(
+                "SELECT checked, checked_at, checked_by, added_at, added_by, quantity FROM list_entries WHERE list_id = $1 AND item_id = $2 FOR UPDATE",
+            )
+            .bind(target.id)
+            .bind(item_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let (_, entry_id) = put_on_list(&mut tx, target.id, item_id, Source::Assistant, c.who, c.quantity).await?;
+            let made = match &was {
+                None => "added",
+                Some(w) if w.checked => "unchecked",
+                Some(_) => "already",
+            };
+            line = Some(made);
+            if made != "already" {
+                let version: String = sqlx::query_scalar("SELECT xmin::text FROM list_entries WHERE id = $1").bind(entry_id).fetch_one(&mut *tx).await?;
+                let kept = MadeLine { entry_id, item_id, version, before: before.state.clone(), was };
+                sqlx::query("UPDATE applied_requests SET undo = $2::jsonb WHERE request_id = $1")
+                    .bind(c.request_id)
+                    .bind(serde_json::to_string(&kept).unwrap_or_default())
+                    .execute(&mut *tx)
+                    .await?;
+            }
             list = Some(target.name.clone());
         }
         Action::Low => set_stock_in(&mut tx, item_id, Stock::Low, c.default_list.id, Source::Assistant, c.who).await?,
@@ -2083,12 +2110,107 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
     let logged = events_for(&mut tx, item_id).await? - logged_before;
     let after = item_now(&mut tx, item_id).await?;
     let changed = created || logged != 0 || after.state != before.state || after.lists != before.lists;
-    let reply = json!({
+    let mut reply = json!({
         "requestId": c.request_id, "replayed": false, "outcome": "applied", "action": c.action,
         "item": after, "before": before.state, "changed": changed, "created": created, "list": list,
         "logged": logged, "candidates": [],
     });
+    // "added" | "unchecked" (it was in the cart) | "already" (someone had it waiting): only the first two can be undone.
+    if let Some(line) = line {
+        reply["line"] = json!(line);
+    }
     keep_reply(tx, c.request_id, reply).await
+}
+
+/// The list line as it was before an add un-ticked it.
+#[derive(Serialize, serde::Deserialize, FromRow)]
+struct LineBefore {
+    checked: bool,
+    checked_at: Option<chrono::DateTime<chrono::Utc>>,
+    checked_by: String,
+    added_at: chrono::DateTime<chrono::Utc>,
+    added_by: String,
+    quantity: i32,
+}
+
+#[derive(Serialize, serde::Deserialize)]
+struct MadeLine {
+    entry_id: Uuid,
+    item_id: Uuid,
+    /// The row's `xmin` right after the add: any later write to the line changes it.
+    version: String,
+    before: String,
+    was: Option<LineBefore>,
+}
+
+/// Takes back one add made under request id `of`, and only while its line is exactly as that add left it:
+///   outcome "undone":  the line is gone (or ticked again, if the add had un-ticked it) and the pantry mark the add
+///                      made is taken back if it is still the item's latest;
+///   outcome "changed": someone edited, ticked or asked for the line since: nothing is touched;
+///   outcome "gone":    the line is already off the list, or `of` made nothing that can be undone;
+///   outcome "expired": more than 10 minutes ago.
+/// Once per `request_id` (the same record as `/inventory`).
+pub async fn undo_add_request(db: &PgPool, request_id: &str, request: &Value, of: &str) -> AppResult<Value> {
+    let mut tx = db.begin().await?;
+    if let Some(reply) = claim_request(&mut tx, request_id, request).await? {
+        return Ok(reply);
+    }
+    let reply = |outcome: &str, item: Option<String>| json!({ "requestId": request_id, "replayed": false, "outcome": outcome, "item": item });
+    let kept: Option<(Option<String>, bool)> =
+        sqlx::query_as(&format!("SELECT undo::text, at > now() - interval '{UNDO_WINDOW}' FROM applied_requests WHERE request_id = $1 FOR UPDATE"))
+            .bind(of)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((Some(made), fresh)) = kept else { return keep_reply(tx, request_id, reply("gone", None)).await };
+    let Ok(made) = serde_json::from_str::<MadeLine>(&made) else { return keep_reply(tx, request_id, reply("gone", None)).await };
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM items WHERE id = $1").bind(made.item_id).fetch_optional(&mut *tx).await?;
+    if !fresh {
+        return keep_reply(tx, request_id, reply("expired", name)).await;
+    }
+    lock_item(&mut tx, made.item_id).await?;
+    let now: Option<(String, chrono::DateTime<chrono::Utc>)> =
+        sqlx::query_as("SELECT xmin::text, added_at FROM list_entries WHERE id = $1 FOR UPDATE").bind(made.entry_id).fetch_optional(&mut *tx).await?;
+    let Some((version, added_at)) = now else { return keep_reply(tx, request_id, reply("gone", name)).await };
+    if version != made.version {
+        return keep_reply(tx, request_id, reply("changed", name)).await;
+    }
+    match &made.was {
+        None => {
+            sqlx::query("DELETE FROM list_entries WHERE id = $1").bind(made.entry_id).execute(&mut *tx).await?;
+        }
+        Some(w) => {
+            sqlx::query("UPDATE list_entries SET checked = $2, checked_at = $3, checked_by = $4, added_at = $5, added_by = $6, quantity = $7 WHERE id = $1")
+                .bind(made.entry_id)
+                .bind(w.checked)
+                .bind(w.checked_at)
+                .bind(&w.checked_by)
+                .bind(w.added_at)
+                .bind(&w.added_by)
+                .bind(w.quantity)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    // The run-out the add logged was written in its transaction, so it carries the line's own time. Take it back only
+    // while it is still the latest thing that happened to the item and nobody else is waiting for it.
+    let still_listed: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM list_entries WHERE item_id = $1 AND NOT checked)").bind(made.item_id).fetch_one(&mut *tx).await?;
+    if !still_listed {
+        let taken = sqlx::query(&format!("DELETE FROM item_events WHERE kind = 'OUT' AND source = 'assistant' AND at = $2 AND id = {LATEST}"))
+            .bind(made.item_id)
+            .bind(added_at)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if taken > 0 {
+            sqlx::query("UPDATE items SET stock_state = $2, state_changed_at = now() WHERE id = $1")
+                .bind(made.item_id)
+                .bind(&made.before)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    keep_reply(tx, request_id, reply("undone", name)).await
 }
 
 /// Claims a request id for this transaction. `Some(reply)` = seen before with the

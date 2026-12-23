@@ -49,7 +49,8 @@
    "created": "bool",
    "list": "?string",
    "logged": "int",
-   "candidates": []
+   "candidates": [],
+   "line?": "enum:added|unchecked|already"
   },
   "ChangeAsk": {
    "requestId": "requestid",
@@ -163,6 +164,12 @@
    "check": [
     "string"
    ]
+  },
+  "UndoAdd": {
+   "requestId": "requestid",
+   "replayed": "bool",
+   "outcome": "enum:undone|changed|gone|expired",
+   "item": "?string"
   }
  },
  "cases": [
@@ -306,7 +313,8 @@
     "created": false,
     "list": "Fred Meyer",
     "logged": 1,
-    "candidates": []
+    "candidates": [],
+    "line": "added"
    },
    "expect": {
     "/outcome": "applied",
@@ -314,7 +322,8 @@
     "/list": "Fred Meyer",
     "/item/state": "OUT",
     "/changed": true,
-    "/logged": 1
+    "/logged": 1,
+    "/line": "added"
    }
   },
   {
@@ -350,11 +359,13 @@
     "created": false,
     "list": "Fred Meyer",
     "logged": 1,
-    "candidates": []
+    "candidates": [],
+    "line": "added"
    },
    "expect": {
     "/replayed": true,
-    "/item/state": "OUT"
+    "/item/state": "OUT",
+    "/line": "added"
    }
   },
   {
@@ -508,10 +519,12 @@
     "created": false,
     "list": "Costco",
     "logged": 1,
-    "candidates": []
+    "candidates": [],
+    "line": "added"
    },
    "expect": {
-    "/list": "Costco"
+    "/list": "Costco",
+    "/line": "added"
    }
   },
   {
@@ -1063,6 +1076,74 @@
    "response": "Error",
    "example": {
     "detail": "bad api key"
+   }
+  },
+  {
+   "id": "inventory.undo.setup",
+   "setup": true,
+   "why": "an add to take back",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory",
+    "body": {
+     "requestId": "contract-undo-add-01",
+     "action": "out",
+     "item": "quibblefruit",
+     "create": true
+    }
+   },
+   "status": 200,
+   "response": "ChangeApplied"
+  },
+  {
+   "id": "inventory.undo.undone",
+   "why": "take back exactly that add, only while its line is as the add left it",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory/undo",
+    "body": {
+     "requestId": "contract-undo-0001",
+     "of": "contract-undo-add-01"
+    },
+    "bodyShape": {
+     "requestId": "requestid",
+     "of": "requestid"
+    }
+   },
+   "status": 200,
+   "response": "UndoAdd",
+   "example": {
+    "requestId": "contract-undo-0001",
+    "replayed": false,
+    "outcome": "undone",
+    "item": "Quibblefruit"
+   },
+   "expect": {
+    "/outcome": "undone",
+    "/replayed": false
+   }
+  },
+  {
+   "id": "inventory.undo.gone",
+   "why": "nothing was made under that id: nothing changes",
+   "request": {
+    "method": "POST",
+    "path": "/api/v1/inventory/undo",
+    "body": {
+     "requestId": "contract-undo-0002",
+     "of": "contract-never-made"
+    }
+   },
+   "status": 200,
+   "response": "UndoAdd",
+   "example": {
+    "requestId": "contract-undo-0002",
+    "replayed": false,
+    "outcome": "gone",
+    "item": null
+   },
+   "expect": {
+    "/outcome": "gone"
    }
   }
  ]
