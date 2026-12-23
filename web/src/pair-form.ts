@@ -2,7 +2,16 @@
 import { button, el } from "./dom";
 import { inSafari, offered, pair } from "./kern";
 
+// The screen redraws while a code is being typed (sync, the status check): hand back the same form, or the code is lost.
+let made: { node: HTMLElement; for: string } | null = null;
+
 export function pairingForm(): HTMLElement {
+  const now = offered.code + "\n" + offered.said;
+  if (made?.for !== now) made = { node: build(), for: now };
+  return made.node;
+}
+
+function build(): HTMLElement {
   const code = el("input", { type: "password", placeholder: "Pairing code", autocomplete: "off", autocapitalize: "none", enterKeyHint: "done", ariaLabel: "Gemmy pairing code" });
   code.value = offered.code;
   const said = el("p", { className: "count", role: "status" }, offered.said);
@@ -28,6 +37,7 @@ export function pairingForm(): HTMLElement {
     go.disabled = true;
     said.textContent = "Pairing…";
     const why = await pair(code.value);
+    if (why === null) made = null; // paired: next time starts clean
     go.disabled = false;
     said.textContent = why ?? "";
   };
