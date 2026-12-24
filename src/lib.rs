@@ -20,8 +20,9 @@ pub mod voice;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
@@ -196,7 +197,7 @@ pub fn router_with_keys(db: PgPool, cfg: Config, keys: keys::KeyRing) -> Router 
 
 /// Everything configurable, including the photo pipeline (tests pass their own).
 pub fn router_full(db: PgPool, mut cfg: Config, keys: keys::KeyRing, scan: Arc<scan::ScanCfg>) -> Router {
-    let web = ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true);
+    let web = Router::new().fallback_service(ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true)).layer(middleware::from_fn(revalidated));
     cfg.kern_origin = cfg.kern_origin.as_deref().and_then(valid_origin);
     let csp = HeaderValue::from_str(&content_security_policy(cfg.kern_origin.as_deref())).expect("csp is ascii");
     let kroger = cfg.kroger.clone().map(|s| Arc::new(kroger::Kroger::new(s)));
@@ -260,6 +261,52 @@ pub fn router_full(db: PgPool, mut cfg: Config, keys: keys::KeyRing, scan: Arc<s
         .layer(middleware::from_fn_with_state(app.clone(), idem::replay))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
+}
+
+/// The app's own files. Each load asks whether they changed (`no-cache` and an ETag of the bytes), so a phone never runs
+/// an old file after a deploy; only the font, which never changes under its name, is kept. No `Last-Modified`: from a date
+/// alone a browser guesses how long not to ask.
+async fn revalidated(mut req: Request, next: Next) -> Response {
+    let method = req.method().clone();
+    if method != Method::GET && method != Method::HEAD {
+        return next.run(req).await;
+    }
+    let font = req.uri().path().ends_with(".woff2");
+    let held = req.headers().get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).map(str::to_string);
+    // Only the ETag counts; and the whole file is read, to make it.
+    for name in [header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE, header::IF_UNMODIFIED_SINCE, header::IF_MATCH, header::IF_RANGE, header::RANGE] {
+        req.headers_mut().remove(name);
+    }
+    *req.method_mut() = Method::GET;
+    let res = next.run(req).await;
+    let (mut parts, body) = res.into_parts();
+    if parts.status != StatusCode::OK {
+        return Response::from_parts(parts, Body::new(body));
+    }
+    let Ok(bytes) = axum::body::to_bytes(Body::new(body), usize::MAX).await else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hasher::write(&mut hash, &bytes);
+    let tag = format!("\"{:016x}-{:x}\"", std::hash::Hasher::finish(&hash), bytes.len());
+    parts.headers.remove(header::LAST_MODIFIED);
+    parts.headers.remove(header::ACCEPT_RANGES);
+    parts.headers.insert(header::ETAG, HeaderValue::from_str(&tag).expect("an etag is ascii"));
+    let keep = if font { "public, max-age=31536000, immutable" } else { "no-cache" };
+    parts.headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(keep));
+    if held.is_some_and(|h| h.split(',').any(|t| t.trim().trim_start_matches("W/") == tag)) {
+        parts.status = StatusCode::NOT_MODIFIED;
+        parts.headers.remove(header::CONTENT_LENGTH);
+        return Response::from_parts(parts, Body::empty());
+    }
+    parts.headers.insert(header::CONTENT_LENGTH, HeaderValue::from(bytes.len()));
+    Response::from_parts(parts, if method == Method::HEAD { Body::empty() } else { Body::from(bytes) })
+}
+
+/// The schema, brought up to date. A database a newer build has migrated is left as it is rather than refused, so this
+/// build can be gone back to. (Builds before 0041 do refuse: delete that row first, see its file.)
+pub async fn migrate(db: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    let mut m = sqlx::migrate!("./migrations");
+    m.set_ignore_missing(true);
+    m.run(db).await
 }
 
 /// Every response: the key check for /api/, and the page's security headers.

@@ -877,6 +877,8 @@ pub async fn add(
             id
         }
     };
+    // An Undo may be taking this item's line off right now: wait for it, then add.
+    lock_item(&mut tx, item_id).await?;
     let (result, entry_id) = put_on_list(&mut tx, list.id, item_id, source, who, quantity).await?;
     let item: Entry = sqlx::query_as(&format!("{} WHERE e.id = $1", entry_sql("e.list_id"))).bind(entry_id).fetch_one(&mut *tx).await?;
     tx.commit().await?;

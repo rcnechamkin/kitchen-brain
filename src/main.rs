@@ -39,7 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let db = PgPoolOptions::new().max_connections(5).connect(&database_url).await?;
-    sqlx::migrate!("./migrations").run(&db).await?;
+    kitchen_brain::migrate(&db).await?;
     // A bad KB_TZ would only show up on the first receipt; refuse to start instead.
     sqlx::query("SELECT now() AT TIME ZONE $1")
         .bind(&cfg.tz)

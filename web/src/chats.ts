@@ -63,6 +63,8 @@ export interface Msg {
   chosen?: Choice;
   /** Steps crossed off, by number from 0. Kept on this phone only. */
   done?: number[];
+  /** A Check found no record of the ask: whether it happened can't be known. */
+  unknown?: boolean;
   /** An error the server answered before running anything: trying again can't do anything twice. */
   refused?: boolean;
 }
@@ -120,7 +122,7 @@ const usable = (m: unknown): m is Msg => {
   return !!x && typeof x === "object" && (x.who === "me" || x.who === "kern") && typeof x.text === "string" && typeof x.id === "string";
 };
 
-/** What's saved. The one conversation of the "Kern" days (k2:kernChat) becomes the first chat, with its id, once. */
+/** What's saved. With nothing saved yet, the one conversation of the "Kern" days (k2:kernChat) is the first chat. */
 export function loadChats(): { chats: Chat[]; open: string } {
   const saved = read<Chat[] | null>(KEY, null);
   if (Array.isArray(saved)) {
@@ -180,7 +182,7 @@ export function trim(chats: Chat[], keep: ReadonlySet<string>, size = MAX_SIZE):
 /** A reply still on its way when the app closes was cut off, as far as the next opening can tell. */
 const settled = (m: Msg): Msg => (m.status === "waiting" || m.status === "streaming" ? { ...m, status: "cut", doing: undefined } : m);
 
-/** Save them, and drop the old copy once the new one is really there. Returns what was kept. */
+/** Save them. The "Kern" days' copy is left alone, so going back to that app still finds it. Returns what was kept. */
 export function saveChats(chats: Chat[], open: string, keep: ReadonlySet<string>): Chat[] {
   let size = MAX_SIZE;
   let kept = trim(chats, keep, size);
@@ -188,8 +190,6 @@ export function saveChats(chats: Chat[], open: string, keep: ReadonlySet<string>
     try {
       localStorage.setItem(KEY, JSON.stringify(kept.map((c) => ({ ...c, messages: c.messages.map(settled) }))));
       localStorage.setItem(OPEN, JSON.stringify(open));
-      localStorage.removeItem("k2:kernChat");
-      localStorage.removeItem("k2:kernConversation");
       return kept;
     } catch {
       // The phone's storage is full: half as much of it, or none of it saved.

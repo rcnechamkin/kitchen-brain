@@ -4,7 +4,7 @@
 // The design: docs/kern-tab.md, "The thread".
 import { exchanges, type Chat, type Choice, type Exchange, type Msg, type Source, type Turn } from "./chats";
 import { button, el, icon } from "./dom";
-import { answer, canRetry, canSend, chat, choose, crossStep, deleteChat, follow, isUndoing, kern, newChat, openChat, retry, send, undo } from "./kern";
+import { answer, canRetry, canSend, chat, choose, crossStep, deleteChat, follow, isUndoing, kern, newChat, openChat, retry, send, undo, check, failedButton, openQuestion } from "./kern";
 import { degradedNote } from "./kern-note";
 import { plain, render as markdown } from "./markdown";
 import { openMenu, type MenuAction } from "./menu";
@@ -206,14 +206,15 @@ function picks(msg: Msg, live: boolean): HTMLElement {
     go.append(chevron());
     return el("li", { className: "row two" }, go);
   };
+  const open = live && openQuestion() === msg; // an older question is only a record now
   // "Film, not on Avrana yet" -> "Film": the last part stops being true once it's asked for.
   const kept = msg.chosen?.detail?.replace(/(^|[.,])\s*((partly |not )?on Avrana( yet)?|already asked for|Avrana can['’]t get it)\.?$/i, "");
-  const list = el("ul", { className: "rows picks", ariaLabel: "Pick one" }, ...(msg.chosen ? [row({ ...msg.chosen, detail: kept }, false)] : msg.choices!.map((c) => row(c, live))));
-  if (!msg.chosen && live) list.dataset.open = "";
+  const list = el("ul", { className: "rows picks", ariaLabel: "Pick one" }, ...(msg.chosen ? [row({ ...msg.chosen, detail: kept }, false)] : msg.choices!.map((c) => row(c, open))));
+  if (!msg.chosen && open) list.dataset.open = "";
   return list;
 }
 
-/** A send that failed: what is known, and one button. */
+/** A send that failed: what is known, and at most one button. */
 function failure(turn: Turn, live: boolean): Node[] {
   const msg = turn.reply;
   const out: Node[] = [];
@@ -221,10 +222,9 @@ function failure(turn: Turn, live: boolean): Node[] {
     if (!msg) out.push(el("p", { className: "line" }, "Lost the connection.\nIt may still have gone through."));
   } else if (msg.status === "cut") out.push(el("p", { className: "line" }, msg.text ? "Cut off.\nIt may still have gone through." : "Lost the connection.\nIt may still have gone through."));
   else out.push(el("p", { className: "line" }, "Stopped.\nIt may still finish."));
-  if (!live) return out;
-  // Long after, the same id might run it for the first time, so the button says so.
-  const late = !msg?.refused && !msg?.text && Date.now() - turn.mine.at > 120_000;
-  const go = offline(button("wide check", () => void retry(turn.mine), msg?.refused ? "Try again" : late ? "Send again" : "Check"));
+  const does = live ? failedButton(turn.mine, msg) : null;
+  if (!does) return out;
+  const go = offline(button("wide check", () => void (does === "Check" ? check(turn.mine) : retry(turn.mine)), does));
   go.dataset.open = "";
   out.push(go);
   return out;
@@ -413,8 +413,9 @@ function wanted(): Want[] {
     const coming = replies(e).some((m) => m.status === "waiting" || m.status === "streaming");
     const busy = [e, ...e.conts].flatMap((t) => t.reply?.results ?? []).map((r) => (r.undo && isUndoing(r.undo.token) ? "u" : actionOf(r) ? "a" : "")).join("");
     // Things that change with time alone: a question or a button that has passed, a send that's gone stale.
-    const age = replies(e).some(failed) ? String(Date.now() - e.mine.at > 120_000) : "";
-    const look = JSON.stringify([e, live, flags, busy, age, replies(e).map((m) => asking(m)), coming ? "coming" : ""], (k, v) => (coming && (k === "text" || k === "doing" || k === "status") && typeof v === "string" && v !== e.mine.text ? "" : v));
+    const age = replies(e).some(failed) ? String(kern.replay) : "";
+    const newest = openQuestion();
+    const look = JSON.stringify([e, live, flags, busy, age, replies(e).map((m) => [asking(m), m === newest]), coming ? "coming" : ""], (k, v) => (coming && (k === "text" || k === "doing" || k === "status") && typeof v === "string" && v !== e.mine.text ? "" : v));
     want.push({ key: e.mine.id, look, make: (fresh) => exchange(c, e, live, fresh) });
   });
   return want;

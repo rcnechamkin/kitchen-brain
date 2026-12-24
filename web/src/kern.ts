@@ -44,6 +44,8 @@ export const kern = {
   open: start.open,
   /** Kill switch: null when on, else why it's off. */
   off: null as string | null,
+  /** The server can look a turn up without running it, so "Check" is offered. */
+  replay: false,
   /** Bumped on every change, so render() knows to redraw. */
   rev: 0,
 };
@@ -104,9 +106,15 @@ export async function pair(raw: string): Promise<string | null> {
   }
 }
 
+/** Forget this pairing and everything said under it: the next person to pair this phone must not find it. */
 export function unpair(): void {
   for (const id of [...live.keys()]) stop(id);
   kern.token = "";
+  kern.chats = [];
+  kern.open = "";
+  kern.replay = false;
+  picked = false;
+  for (const key of ["k2:kernChat", "k2:kernConversation"]) localStorage.removeItem(key);
   changed();
 }
 
@@ -191,23 +199,28 @@ function headers(json = true): Record<string, string> {
 }
 
 /** The kill switch, as kern-core reports it. Unknown (no route yet) counts as on. */
-export async function checkStatus(): Promise<void> {
-  if (!kern.origin || !kern.token || !state.online) return;
+export async function checkStatus(): Promise<boolean> {
+  if (!kern.origin || !kern.token || !state.online) return false;
   try {
     const res = await fetch(kern.origin + "/v1/status", { headers: headers(false), cache: "no-store" });
-    if (!res.ok) return;
-    const body = (await res.json()) as { enabled?: boolean; reason?: string };
+    if (!res.ok) return false;
+    const body = (await res.json()) as { enabled?: boolean; reason?: string; replayOnly?: boolean };
     const off = body.enabled === false ? body.reason || "Switched off" : null;
-    if (off !== kern.off) {
+    const replay = body.replayOnly === true;
+    if (off !== kern.off || replay !== kern.replay) {
       kern.off = off;
+      kern.replay = replay;
       changed();
     }
+    return true;
   } catch {
-    // unreachable: the next message will say so
+    return false; // unreachable: the next message will say so
   }
 }
 
 interface ChatReply {
+  /** `replayOnly` only: "unknown" = the server has no record of that turn. */
+  turnState?: string;
   reply?: string;
   mode?: string;
   degraded?: string[];
@@ -223,6 +236,7 @@ interface ChatReply {
 }
 
 const LOST = "Lost the connection.\nIt may still have gone through.";
+const CANT_TELL = "Gemmy can't tell whether that happened.";
 const UNFINISHED = "Gemmy couldn't finish that.\nIt may still have gone through.";
 
 /** Words for an answer that was a failure, and whether the server said no before running anything. */
@@ -323,9 +337,24 @@ export function answer(msg: Msg, said: "yes" | "no"): Promise<void> {
   return send(said === "yes" ? "Yes" : "No", { answered: { token: msg.confirm.token, answer: said }, cont: exchangeOf(msg) });
 }
 
+/** How long kern-core holds what it offered. */
+const OFFER_MS = 10 * 60_000;
+
+/**
+ * The one question still open: the newest one asked in any chat. Kern holds a single offer per member, so "the second
+ * one" tapped under an older question would answer the newer one.
+ */
+export function openQuestion(): Msg | undefined {
+  let newest: Msg | undefined;
+  for (const c of [...kern.chats].reverse()) {
+    for (const m of c.messages) if (m.who === "kern" && (m.choices?.length || m.confirm || m.outcome === "asked") && (!newest || m.at >= newest.at)) newest = m;
+  }
+  return newest?.at && Date.now() - newest.at > OFFER_MS ? undefined : newest;
+}
+
 /** Tap one of "which one?": what it sends goes under the same ask. */
 export function choose(msg: Msg, choice: Choice): Promise<void> {
-  if (msg.chosen || !canSend()) return Promise.resolve();
+  if (msg.chosen || !canSend() || openQuestion() !== msg) return Promise.resolve();
   msg.chosen = choice;
   return send(choice.send, { cont: exchangeOf(msg) });
 }
@@ -359,7 +388,8 @@ export async function undo(msg: Msg, block: number): Promise<void> {
     const res = await fetch(kern.origin + "/api/v1/undo", { method: "POST", headers: headers(), body: JSON.stringify({ token }), cache: "no-store", signal: AbortSignal.timeout(20_000) });
     if (res.ok) settleUndo(r, (await res.json()) as ChatReply);
     else if (res.status === 409) r.after = { line: "Still undoing that.", kept: true };
-    else r.after = { line: "Couldn't undo that." };
+    else if (res.status === 404 || res.status === 410) r.after = { line: "Couldn't undo that." };
+    else r.after = { line: res.status === 503 ? "Gemmy is switched off. Not undone." : "Couldn't undo that just now.", kept: true };
   } catch {
     r.after = { line: "Lost the connection. It may not be undone.", kept: true };
   } finally {
@@ -391,7 +421,35 @@ export function canRetry(mine: Msg, reply?: Msg): boolean {
   return reply.changed === false && !reply.chosen;
 }
 
-/** Ask a message again, in its place. */
+/** The button under an ask that got no answer, and what it does. None = only the sentence: nothing safe to offer. */
+export function failedButton(mine: Msg, reply?: Msg): "Try again" | "Send again" | "Check" | null {
+  if (reply?.refused) return "Try again"; // the server said no before running anything
+  if (reply?.unknown) return "Send again";
+  return kern.replay && mine.turnId ? "Check" : null;
+}
+
+const checking = new Set<string>();
+
+/** "Check": look, and never do. The server is asked first whether it still knows how to only look. */
+export async function check(mine: Msg): Promise<void> {
+  const to = chat();
+  if (!to || !canSend() || !mine.turnId || checking.has(mine.id)) return;
+  checking.add(mine.id);
+  try {
+    const looked = await checkStatus();
+    const at = to.messages.indexOf(mine);
+    const reply = to.messages[at + 1]?.who === "kern" ? to.messages[at + 1] : undefined;
+    if (at < 0 || reply?.status === "done") return;
+    if (!looked) return say("Couldn't reach Gemmy.");
+    if (!kern.replay || !canSend()) return;
+    if (reply) to.messages.splice(at + 1, 1);
+    await ask(to, mine, false, true);
+  } finally {
+    checking.delete(mine.id);
+  }
+}
+
+/** Ask a message again, in its place. This runs it: every button that calls this says so. */
 export async function retry(mine: Msg, useApi = false): Promise<void> {
   const to = chat();
   if (!to || !canSend()) return;
@@ -423,7 +481,7 @@ export function stop(id = kern.open): void {
   on.abort.abort();
 }
 
-async function ask(to: Chat, mine: Msg, useApi = false): Promise<void> {
+async function ask(to: Chat, mine: Msg, useApi = false, replayOnly = false): Promise<void> {
   const reply: Msg = { id: newId(), who: "kern", text: "", at: Date.now(), status: "waiting" };
   const abort = new AbortController();
   const on = { abort, reply, stopped: false };
@@ -440,6 +498,7 @@ async function ask(to: Chat, mine: Msg, useApi = false): Promise<void> {
     stream: true,
     ...(mine.answered ? { confirmation: mine.answered } : {}),
     ...(useApi ? { useApi: true } : {}),
+    ...(replayOnly ? { replayOnly: true } : {}),
   };
   let timer = 0;
   const heard = (): void => {
@@ -460,9 +519,12 @@ async function ask(to: Chat, mine: Msg, useApi = false): Promise<void> {
       if (res.status === 503 && said.code === "kill_switch") kern.off = said.detail || "Switched off";
       reply.status = "error";
       Object.assign(reply, failure(res.status, said));
+      if (replayOnly) delete reply.refused; // a refused look says nothing about the send: no button that runs it
     } else if (!(res.headers.get("content-type") ?? "").includes("text/event-stream") || !res.body) {
       const said = (await res.json()) as ChatReply; // the non-streaming fallback
-      if (!on.stopped) finish(reply, said);
+      if (on.stopped) return;
+      if (replayOnly && said.turnState === "unknown") Object.assign(reply, { status: "error", text: CANT_TELL, unknown: true });
+      else finish(reply, said);
     } else await stream(res.body, reply, abort.signal, heard);
   } catch {
     if (!on.stopped) {

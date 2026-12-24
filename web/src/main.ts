@@ -99,7 +99,11 @@ addEventListener("scroll", () => state.view !== "kern" && document.body.classLis
 // iOS only shows :active styles when something listens for touches.
 addEventListener("touchstart", () => {}, { passive: true });
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
+  // The app is often resumed rather than opened: look for a new build then too, so the next open has it.
+  addEventListener("visibilitychange", () => document.visibilityState === "visible" && void navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {}));
+}
 
 // Ask the phone not to throw the saved list away when it is short on space.
 void navigator.storage?.persist?.();

@@ -38,7 +38,7 @@ function toggle(label: string, on: boolean, set: (want: boolean) => Promise<unkn
 /** A row that opens something, with a word at the end. */
 function row(label: string, end: string, go: () => void, cls = "", sub = ""): HTMLLIElement {
   const text = el("span", { className: "rl" }, label, ...(sub ? [el("small", {}, sub)] : []));
-  const b = button("choice " + cls, go, text, [label, sub, end].filter(Boolean).join(", "));
+  const b = button("choice " + cls, go, text, [label, sub, end].filter(Boolean).join(" "));
   if (end) b.append(el("span", { className: "state" }, end));
   return el("li", { className: sub ? "row two" : "row" }, b);
 }
@@ -48,6 +48,13 @@ const under = (title: string, ...body: Node[]): Panel => openPanel({ title, back
 
 /** Rows shown before "N more". */
 const SHOWN = 4;
+
+const openUnpair = (): Panel =>
+  under(
+    "Unpair this phone",
+    el("p", { className: "review" }, "Your chats on this phone are deleted. What Gemmy remembers stays."),
+    button("wide danger", () => (unpair(), openGemmy()), "Unpair and delete chats"),
+  );
 
 export function openGemmy(): void {
   if (state.view !== "kern") show("kern");
@@ -69,7 +76,7 @@ export function openGemmy(): void {
     rows(
       row("Name", state.me || "Not set", openName),
       row("Kitchen settings", "", openSettings),
-      row("Unpair this phone", "", () => (unpair(), openGemmy()), "danger"),
+      row("Unpair this phone", "", openUnpair, "danger"),
     ),
   );
 

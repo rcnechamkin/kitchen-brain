@@ -148,3 +148,25 @@ async fn races_never_remove_what_someone_just_bought(pool: PgPool) {
         }
     }
 }
+
+/// An add that arrives while an undo holds the line waits its turn and lands, instead of failing with the line gone.
+#[sqlx::test]
+async fn an_add_that_arrives_during_an_undo_is_kept(pool: PgPool) {
+    let app = app(pool.clone());
+    let (_, lists) = call(&app, "GET", "/api/v1/lists", None).await;
+    let list = lists.as_array().unwrap().iter().find(|l| l["name"] == "Fred Meyer").unwrap()["id"].as_str().unwrap().to_string();
+    call(&app, "POST", "/api/v1/inventory", Some(json!({ "requestId": "held-add-0001", "action": "out", "item": "Quince", "create": true }))).await;
+    // What undo_add_request holds: the item's lock, then the line.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(item_id::text, 33)) FROM list_entries").execute(&mut *tx).await.unwrap();
+    sqlx::query("SELECT 1 FROM list_entries FOR UPDATE").execute(&mut *tx).await.unwrap();
+    let (a2, path) = (app.clone(), format!("/api/v1/lists/{list}/items"));
+    let add = tokio::spawn(async move { call(&a2, "POST", &path, Some(json!({ "item": "Quince" }))).await });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    sqlx::query("DELETE FROM list_entries").execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let (status, said) = add.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let (_, now) = call(&app, "GET", &format!("/api/v1/lists/{list}"), None).await;
+    assert_eq!(now["items"].as_array().unwrap().len(), 1, "add said {said}; list is empty");
+}

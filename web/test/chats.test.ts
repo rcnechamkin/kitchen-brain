@@ -25,7 +25,7 @@ test("the old single conversation becomes the first chat, with its id, and stays
   assert.deepEqual(chats[0]!.messages.map((m) => m.text), ["do we have eggs", "Yes, **we have** eggs."]);
   // Saved the new way, the old copy goes, and the next start reads the same thing.
   saveChats(chats, open, none);
-  assert.equal(saved("kernChat"), undefined);
+  assert.ok(saved("kernChat"), "the old web app still finds its history if it is rolled back");
   assert.deepEqual(loadChats(), { chats, open });
 });
 
