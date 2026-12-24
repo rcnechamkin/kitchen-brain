@@ -106,6 +106,9 @@ export async function pair(raw: string): Promise<string | null> {
   }
 }
 
+/** The "Kern" days' copy of the conversation, kept for a web rollback until the person wants it gone. */
+const dropOldCopy = (): void => ["k2:kernChat", "k2:kernConversation"].forEach((key) => localStorage.removeItem(key));
+
 /** Forget this pairing and everything said under it: the next person to pair this phone must not find it. */
 export function unpair(): void {
   for (const id of [...live.keys()]) stop(id);
@@ -114,7 +117,7 @@ export function unpair(): void {
   kern.open = "";
   kern.replay = false;
   picked = false;
-  for (const key of ["k2:kernChat", "k2:kernConversation"]) localStorage.removeItem(key);
+  dropOldCopy();
   changed();
 }
 
@@ -171,6 +174,7 @@ export function clearChats(): void {
   for (const id of [...live.keys()]) stop(id);
   kern.chats = [];
   kern.open = "";
+  dropOldCopy();
   changed();
 }
 
@@ -421,10 +425,20 @@ export function canRetry(mine: Msg, reply?: Msg): boolean {
   return reply.changed === false && !reply.chosen;
 }
 
+/**
+ * An answer ("the second one") to a "which one?" that is no longer the open one: Kern would read it against the newer
+ * list, so it is never sent again. "Check" may still look.
+ */
+function answersOld(mine: Msg): boolean {
+  const of = kern.chats.find((c) => c.messages.includes(mine))?.messages ?? [];
+  const asked = of.slice(0, of.indexOf(mine)).findLast((m) => m.who === "kern" && m.choices?.some((c) => c.send === mine.text));
+  return !!asked && openQuestion() !== asked;
+}
+
 /** The button under an ask that got no answer, and what it does. None = only the sentence: nothing safe to offer. */
 export function failedButton(mine: Msg, reply?: Msg): "Try again" | "Send again" | "Check" | null {
-  if (reply?.refused) return "Try again"; // the server said no before running anything
-  if (reply?.unknown) return "Send again";
+  // Refused = the server said no before running anything.
+  if (reply?.refused || reply?.unknown) return answersOld(mine) ? null : reply.refused ? "Try again" : "Send again";
   return kern.replay && mine.turnId ? "Check" : null;
 }
 
@@ -454,7 +468,7 @@ export async function retry(mine: Msg, useApi = false): Promise<void> {
   const to = chat();
   if (!to || !canSend()) return;
   const at = to.messages.indexOf(mine);
-  if (at < 0) return;
+  if (at < 0 || answersOld(mine)) return;
   const reply = to.messages[at + 1]?.who === "kern" ? to.messages[at + 1] : undefined;
   if (!useApi && !canRetry(mine, reply)) return;
   if (!mine.turnId || (!useApi && reply?.status === "done")) mine.turnId = newId();
@@ -482,7 +496,8 @@ export function stop(id = kern.open): void {
 }
 
 async function ask(to: Chat, mine: Msg, useApi = false, replayOnly = false): Promise<void> {
-  const reply: Msg = { id: newId(), who: "kern", text: "", at: Date.now(), status: "waiting" };
+  // A looked-up answer is as old as its ask: an old "which one?" fetched now must not become the open one.
+  const reply: Msg = { id: newId(), who: "kern", text: "", at: replayOnly ? mine.at : Date.now(), status: "waiting" };
   const abort = new AbortController();
   const on = { abort, reply, stopped: false };
   live.set(to.id, on);

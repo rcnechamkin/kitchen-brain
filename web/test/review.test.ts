@@ -129,3 +129,57 @@ test("an Undo the server couldn't do just now keeps its button", async () => {
   await g.undo(msg, 0);
   assert.equal(msg.results![0]!.after!.kept, undefined);
 });
+
+const asks = () => g.messages().filter((m) => m.who === "me");
+const ran = () => sent.filter((b) => !b.replayOnly).map((b) => b.message);
+const replyTo = (m: (typeof g.kern.chats)[number]["messages"][number]) => g.messages()[g.messages().indexOf(m) + 1]!;
+
+test("a lost answer to an older 'which one?' can't be sent again once a newer one is open", async () => {
+  respond = () => pick("Dune");
+  await g.send("get dune");
+  respond = lost;
+  await g.choose(last(), last().choices![1]!);
+  const answer = asks().at(-1)!;
+  respond = () => pick("Alien");
+  await g.send("get alien");
+  respond = () => json({ turnState: "unknown" });
+  await g.check(answer);
+  assert.equal(g.failedButton(answer, replyTo(answer)), null, "closed: 'the second one' now means an Alien");
+  await g.retry(answer);
+  assert.deepEqual(ran(), ["get dune", "the second one", "get alien"]);
+});
+
+test("a lost answer to the question still open can be sent again", async () => {
+  respond = () => pick("Dune");
+  await g.send("get dune");
+  respond = lost;
+  await g.choose(last(), last().choices![1]!);
+  const answer = asks().at(-1)!;
+  respond = () => json({ turnState: "unknown" });
+  await g.check(answer);
+  assert.equal(g.failedButton(answer, replyTo(answer)), "Send again");
+});
+
+test("Check that fetches an older question's choices doesn't reopen it", async () => {
+  respond = lost;
+  await g.send("get dune");
+  const dune = asks().at(-1)!;
+  dune.at -= 60_000;
+  respond = () => pick("Alien");
+  await g.send("get alien");
+  const alien = last();
+  alien.at -= 1_000; // asked a moment ago: the fetched one must not count as newer
+  respond = () => pick("Dune"); // the stored answer
+  await g.check(dune);
+  assert.equal(replyTo(dune).choices![0]!.label, "Dune 1");
+  assert.equal(g.openQuestion(), alien);
+});
+
+test("'Forget our conversations' also deletes the old app's copy, and keeps the pairing", async () => {
+  localStorage.setItem("k2:kernChat", JSON.stringify([{ id: "1", who: "me", text: "old secret", at: 1 }]));
+  localStorage.setItem("k2:kernConversation", JSON.stringify("c-old"));
+  g.clearChats();
+  assert.equal(localStorage.getItem("k2:kernChat"), null);
+  assert.equal(localStorage.getItem("k2:kernConversation"), null);
+  assert.equal(JSON.parse(localStorage.getItem("k2:kernToken")!), "tok-0123456789abcdef");
+});
