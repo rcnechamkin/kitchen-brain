@@ -1,17 +1,40 @@
-// Pairing this phone with Gemmy: paste the code from the QR (or open the QR's link on this phone).
+// Getting this phone into Gemmy: Sign in with Avrana when that's set up. A pairing code still works: paste the code from the QR (or open the QR's link on this phone).
 import { button, el } from "./dom";
-import { inSafari, offered, pair } from "./kern";
+import { inSafari, kern, offered, pair, signIn } from "./kern";
 
 // The screen redraws while a code is being typed (sync, the status check): hand back the same form, or the code is lost.
 let made: { node: HTMLElement; for: string } | null = null;
 
 export function pairingForm(): HTMLElement {
-  const now = offered.code + "\n" + offered.said;
+  const now = [offered.code, offered.said, kern.signIn, kern.refused].join("\n");
   if (made?.for !== now) made = { node: build(), for: now };
   return made.node;
 }
 
+const refused = (): Node[] => (kern.refused ? [el("p", { className: "review" }, "This phone isn't signed in to Gemmy anymore.")] : []);
+
 function build(): HTMLElement {
+  // A code that came in the address goes straight to its own form.
+  if (!kern.signIn || offered.code) return el("div", {}, ...refused(), codeForm());
+  const said = el("p", { className: "count", role: "status" }, offered.said);
+  const go = button("wide accent", () => {
+    go.disabled = true;
+    said.textContent = "Opening Avrana…";
+    void signIn().then((why) => ((go.disabled = false), (said.textContent = why ?? "")));
+  }, "Sign in with Avrana");
+  const other = button("wide", () => other.replaceWith(codeForm()), "Use a pairing code");
+  return el(
+    "div",
+    { className: "pairing" },
+    ...refused(),
+    go,
+    ...(inSafari() ? [el("p", { className: "small" }, "This signs in Safari only. The Home Screen app has its own sign-in.")] : []),
+    said,
+    other,
+  );
+}
+
+function codeForm(): HTMLElement {
   const code = el("input", { type: "password", placeholder: "Pairing code", autocomplete: "off", autocapitalize: "none", enterKeyHint: "done", ariaLabel: "Gemmy pairing code" });
   code.value = offered.code;
   const said = el("p", { className: "count", role: "status" }, offered.said);

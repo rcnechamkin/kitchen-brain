@@ -445,7 +445,7 @@ function draw(): void {
 /** What the tab shows. Paired, it's always the same node, so scrolling and focus stay put. */
 export function chatView(): Node[] {
   if (!kern.origin) return [el("p", { className: "empty" }, "Gemmy isn't set up on this Kitchen Brain.")];
-  if (!kern.token) return [pairingForm()];
+  if (!kern.token || kern.refused) return [pairingForm()];
   draw();
   return [root];
 }

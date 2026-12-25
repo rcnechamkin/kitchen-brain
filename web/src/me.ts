@@ -2,9 +2,9 @@
 // phone: kern-core takes the person from this phone's device token, so the other phone shows only the other's.
 // A part the server doesn't have (404) isn't shown.
 import { setMe, show } from "./actions";
-import { clearChats, kern, unpair } from "./kern";
+import { clearChats, kern, signIn, turnedDown, unpair } from "./kern";
 import { button, el } from "./dom";
-import { httpsAddress, ifThere, MAX_FILE, meApi, trouble, type Connector, type Doc, type Remembered } from "./me-api";
+import { httpsAddress, ifThere, MAX_FILE, meApi, Refused, trouble, type Connector, type Doc, type Remembered } from "./me-api";
 import { openMenu } from "./menu";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
@@ -61,6 +61,7 @@ export function openGemmy(): void {
   const body = el("div", { className: "panel" });
   const mine = openPanel({ title: "Settings", back: "Close", goBack: closePanel, body });
   if (!kern.token) return void body.append(pairingForm());
+  if (kern.refused) return void body.append(pairingForm(), heading("This phone"), rows(row("Kitchen settings", "", openSettings), row("Unpair this phone", "", openUnpair, "danger")));
 
   const connections = el("div", { hidden: true });
   const knows = el("div", { hidden: true });
@@ -91,8 +92,14 @@ export function openGemmy(): void {
   knows.append(heading("What Gemmy remembers"), facts, docs, talk);
 
   let failed = false;
+  const token = kern.token;
   const part = <T>(asked: Promise<T>, show: (got: T) => void): Promise<void> =>
-    ifThere(asked).then((got) => void (got !== null && showingPanel(mine) && show(got)), () => void (failed = true));
+    ifThere(asked).then((got) => void (got !== null && showingPanel(mine) && show(got)), (e) => {
+      failed = true;
+      if (!(e instanceof Refused) || e.status !== 401 || kern.refused) return;
+      turnedDown(token);
+      if (showingPanel(mine)) openGemmy();
+    });
 
   void Promise.all([
     part(api().connectors(), (all) => {
@@ -278,6 +285,15 @@ function openAvrana(): void {
             : []),
           off,
         );
+        return;
+      }
+      if (kern.signIn) {
+        const why = el("p", { className: "small problem", role: "status" });
+        const start = button("wide accent", () => {
+          start.disabled = true;
+          void signIn().then((said) => ((start.disabled = false), (why.textContent = said ?? "")));
+        }, "Sign in with Avrana");
+        body.replaceChildren(start, why);
         return;
       }
       const token = input({ type: "password", placeholder: "Gemmy link", ariaLabel: "Gemmy link", maxLength: 400 });

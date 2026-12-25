@@ -36,7 +36,11 @@ or tell the KITCHEN track what to change.
 - **Header**: `Authorization: Bearer <device token>` on every request. The token is
   bound to one channel, so the tab also sends `X-Kern-Channel: app`. This matches
   `auth::resolve`, where the header may only repeat the bound channel.
-- **Pairing**: `kern-admin pair --member <id> --app-url <this app> --minutes 30` prints a one-time code. The tab trades it at
+- **Sign in with Avrana** (`web/src/kern-signin.ts`; the Kern repo's `docs/kern-signin.md`) is the normal way in when
+  `GET {origin}/api/v1/signin` gives a page. The app keeps a verifier and `state` on the phone, opens Avrana, and trades the code that
+  comes back in `#avrana-code=…&state=…` (removed from the address bar at once) at `POST {origin}/api/v1/signin`.
+  A different person signing in never finds the last one's chats.
+- **Pairing** (the fallback): `kern-admin pair --member <id> --app-url <this app> --minutes 30` prints a one-time code. The tab trades it at
   `POST {origin}/api/v1/pair` (`{"code": "kpc_…"}` → `{"token": "kdt_…"}`, once) and keeps the token. The code is accepted in
   Settings, or in the tab itself when not paired. Accepted forms (`web/src/kern-pair.ts`):
   - `kern-pair:` + base64url JSON `{"code": "kpc_…"}`. Other fields are ignored; the origin comes only from `KERN_ORIGIN`.
@@ -47,7 +51,7 @@ or tell the KITCHEN track what to change.
 - **Storage**: the token is kept in this phone's `localStorage` (`k2:kernToken`). The key kept its name through the
   rename to Gemmy, so phones paired before it stay paired, and going back to an older app works too.
   "Unpair this phone" deletes it. Revoking happens on the server.
-- A 401 from kern-core shows "pair it again". The token is not deleted
+- A 401 from kern-core shows the sign-in form in the tab and in Settings. The token is not deleted
   automatically.
 
 ## Sending a message
@@ -164,7 +168,7 @@ a lost connection keeps it for the same token. The button goes at `expiresAt`.
 
 | status | shown |
 |---|---|
-| 401 | "This phone's pairing isn't accepted anymore. Pair it again in Settings." |
+| 401 | "This phone isn't signed in to Gemmy anymore." |
 | 403 | "Gemmy won't take that from this phone." |
 | 429 | "That's a lot of messages. Try again in a minute." (rate limiter, SA-14) |
 | 503 with `{"code": "kill_switch", "detail": "…"}` | the tab turns off and shows the detail |
