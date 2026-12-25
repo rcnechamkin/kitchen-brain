@@ -318,9 +318,20 @@ test("a row's follow-up is said once, and a light is retried on its own", async 
 });
 
 test("pairing: the codes the old app took still work, and unpairing forgets the token", async () => {
-  g.unpair();
-  assert.equal(saved("kernToken"), "");
+  respond = () => json({ revoked: "d1" });
+  const unpaired = g.unpair();
+  assert.equal(saved("kernToken"), "", "gone from the phone before Gemmy answers");
   assert.equal(g.canSend(), false);
+  assert.equal(await unpaired, true);
+  assert.equal(sent[0]!.url, "https://kern.example.test/api/v1/devices/this");
+  assert.equal(sent[0]!.headers.authorization, "Bearer device-token-0123456789");
+  for (const [answer, cancelled] of [[() => json({}, 401), true], [() => json({}, 404), false], [() => { throw new TypeError("offline"); }, false]] as const) {
+    kern.token = "device-token-0123456789";
+    respond = answer;
+    assert.equal(await g.unpair(), cancelled);
+    assert.equal(saved("kernToken"), "");
+  }
+  sent = [];
   respond = (s) => (s.url.endsWith("/api/v1/pair") ? json({ token: "kdt-synthetic-token-0123456789" }) : json({ enabled: true }));
   const code = "kern-pair:" + Buffer.from(JSON.stringify({ code: "kpc_synthetic-code-0123" })).toString("base64url");
   assert.equal(await g.pair("https://kitchen.example.test/#" + code.replace("kern-pair:", "kern-pair=kern-pair:")), null);

@@ -53,7 +53,10 @@ const openUnpair = (): Panel =>
   under(
     "Unpair this phone",
     el("p", { className: "review" }, "Your chats on this phone are deleted. What Gemmy remembers stays."),
-    button("wide danger", () => (unpair(), openGemmy()), "Unpair and delete chats"),
+    button("wide danger", () => {
+      void unpair().then((cancelled) => notify(cancelled ? "This phone is unpaired" : "Unpaired here, but Gemmy couldn't cancel this phone's access"));
+      openGemmy();
+    }, "Unpair and delete chats"),
   );
 
 export function openGemmy(): void {

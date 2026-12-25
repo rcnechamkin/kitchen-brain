@@ -50,7 +50,8 @@ or tell the KITCHEN track what to change.
   spent by itself: the tab offers "Copy for the Home Screen app", to paste there.
 - **Storage**: the token is kept in this phone's `localStorage` (`k2:kernToken`). The key kept its name through the
   rename to Gemmy, so phones paired before it stay paired, and going back to an older app works too.
-  "Unpair this phone" deletes it. Revoking happens on the server.
+  "Unpair this phone" deletes it and asks kern-core to cancel it (`DELETE /api/v1/devices/this`); if that can't be
+  reached the phone is still unpaired, and the person is told the access was not cancelled.
 - A 401 from kern-core shows the sign-in form in the tab and in Settings. The token is not deleted
   automatically.
 
