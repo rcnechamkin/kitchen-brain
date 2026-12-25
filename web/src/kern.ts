@@ -1,41 +1,20 @@
-// The Kern tab: chat with kern-core from the kitchen app (Kern P2 item 8, A-6).
+// Gemmy's side of the chat: pairing, sending, streaming, stopping (Kern P2 item 8, A-6). No drawing here (chat.ts).
+// People only ever read "Gemmy"; "kern" is the internal name in code, routes, headers and saved keys.
 // The contract assumed here is written down in docs/kern-tab.md. In short:
 //   * POST {origin}/v1/chat with this phone's device token (Authorization: Bearer),
 //     asking for server-sent events and taking plain JSON when that's what comes back.
-//   * Kern's words are drawn by markdown.ts as text: no HTML, no images, safe links.
 //   * A write the server holds for confirmation shows its question with Yes / No,
 //     and the tap sends that exact token back. The model never sees the token.
 //   * The kill switch (GET {origin}/v1/status, or a 503 "kill_switch") turns the tab off.
 // Kitchen Brain never sees the device token: it stays on this phone.
 import { api } from "./api";
-import { button, el } from "./dom";
-import { plain, render as markdown } from "./markdown";
-import { moreButton } from "./menu";
-import { empty, lead } from "./render";
+import { exchanges, loadChats, newId, saveChats, titleOf, type Chat, type Choice, type Msg, type Source } from "./chats";
+import { readPairing, redeem } from "./kern-pair";
+import { plain, safeHref } from "./markdown";
+import { changedSomething, clip, outcomeLine, readResults, type Result } from "./results";
+import { setHouseholdZone } from "./receipt-lines";
 import { SseParser } from "./sse";
 import { state } from "./state";
-
-export interface Confirmation {
-  token: string;
-  /** Written by the server from the held call's arguments, never by the model. */
-  question: string;
-  expiresAt?: string;
-  answer?: "yes" | "no" | "expired";
-}
-
-export interface Msg {
-  id: string;
-  who: "me" | "kern";
-  text: string;
-  at: number;
-  /** Kern only: still arriving, finished, or failed (the text says why). */
-  status?: "waiting" | "streaming" | "done" | "error";
-  mode?: string;
-  degraded?: string[];
-  confirm?: Confirmation;
-  /** What it's doing right now, from a `status` event ("Checking the list"). */
-  doing?: string;
-}
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -46,96 +25,156 @@ function load<T>(key: string, fallback: T): T {
   }
 }
 
-const MAX_KEPT = 60;
-const HISTORY_TURNS = 6;
-const MAX_MESSAGE = 2000;
+export const MAX_MESSAGE = 2000;
+/** Nothing at all from the server for this long means the connection is gone. */
+const SILENCE_MS = 90_000;
+/** After this long with nothing said, the next message starts a new chat. */
+export const QUIET_MS = 30 * 60_000;
+
+const start = loadChats();
 
 export const kern = {
   /** Where kern-core is (from Kitchen Brain's KERN_ORIGIN); null = not set up. */
   origin: load<string | null>("kernOrigin", null),
-  /** This phone's device token, from pairing. */
+  /** This phone's device token, from pairing. The saved key keeps its old name, so a paired phone stays paired. */
   token: load<string>("kernToken", ""),
-  conversation: load<string>("kernConversation", ""),
-  messages: load<Msg[]>("kernChat", []),
+  /** Every chat kept on this phone, newest first. */
+  chats: start.chats,
+  /** The one on screen; "" = a new one, which is only kept once something is said. */
+  open: start.open,
   /** Kill switch: null when on, else why it's off. */
   off: null as string | null,
-  busy: false,
+  /** The server can look a turn up without running it, so "Check" is offered. */
+  replay: false,
   /** Bumped on every change, so render() knows to redraw. */
   rev: 0,
 };
 
+/** The chat on screen was picked from Earlier, so it goes on however long it was quiet. */
+let picked = false;
+
+/** Replies on their way, by chat: each chat waits for its own. */
+const live = new Map<string, { abort: AbortController; reply: Msg; stopped: boolean }>();
+
+export const chat = (): Chat | undefined => kern.chats.find((c) => c.id === kern.open);
+export const messages = (): Msg[] => chat()?.messages ?? [];
+export const replying = (): boolean => live.has(kern.open);
+/** On only when Gemmy can take a message in this chat. */
+export const canSend = (): boolean => !!kern.origin && !!kern.token && !kern.off && state.online && !replying();
+
 let redraw: () => void = () => {};
-export function onKernChange(fn: () => void): void {
-  redraw = fn;
+let paint: (msg: Msg) => void = () => {};
+let say: (words: string) => void = () => {};
+/** `change` redraws; `delta` is for words arriving in one reply; `spoken` is what a screen reader should hear. */
+export function onKernChange(change: () => void, delta: (msg: Msg) => void = () => {}, spoken: (words: string) => void = () => {}): void {
+  [redraw, paint, say] = [change, delta, spoken];
 }
 
 function changed(): void {
   kern.rev++;
-  kern.messages = kern.messages.slice(-MAX_KEPT);
-  // Nothing half-finished is kept: a reload shouldn't show a reply as still coming.
-  const kept = kern.messages.filter((m) => m.status !== "waiting" && m.status !== "streaming");
-  localStorage.setItem("k2:kernChat", JSON.stringify(kept));
+  kern.chats = saveChats(kern.chats, kern.open, new Set([kern.open, ...live.keys()]));
   localStorage.setItem("k2:kernToken", JSON.stringify(kern.token));
   localStorage.setItem("k2:kernOrigin", JSON.stringify(kern.origin));
-  localStorage.setItem("k2:kernConversation", JSON.stringify(kern.conversation));
   redraw();
-}
-
-/** A random id that works without HTTPS (crypto.randomUUID needs a secure page). */
-function newId(): string {
-  const b = crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6]! & 0x0f) | 0x40;
-  b[8] = (b[8]! & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
 // ---- pairing ----------------------------------------------------------------
 
-/**
- * A pairing code from the admin CLI's QR: `kern-pair:` + base64url JSON {"token": …},
- * or the bare token. Returns the token, or null if it doesn't look like one.
- */
-export function readPairing(raw: string): string | null {
-  const text = raw.trim();
-  if (text.startsWith("kern-pair:")) {
-    try {
-      const b64 = text.slice("kern-pair:".length).replace(/-/g, "+").replace(/_/g, "/");
-      const json = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="))) as { token?: unknown };
-      return typeof json.token === "string" && /^[\x21-\x7e]{16,512}$/.test(json.token) ? json.token : null;
-    } catch {
-      return null;
-    }
+let pairing = false;
+
+/** A code this page was opened with, and why it didn't pair (never saved). */
+export const offered = { code: "", said: "" };
+
+/** Pair with what was pasted or scanned. Returns null when paired, else what to tell the person. */
+export async function pair(raw: string): Promise<string | null> {
+  const read = readPairing(raw);
+  if (!read) return "That doesn't look like a pairing code.";
+  if (!kern.origin) return "Gemmy isn't set up on this Kitchen Brain.";
+  if (pairing) return "Pairing…"; // a code works once: a second tap must not spend it twice
+  pairing = true;
+  try {
+    const got = await redeem(kern.origin, read);
+    if ("said" in got) return got.said;
+    kern.token = got.token;
+    kern.off = null;
+    offered.code = offered.said = "";
+    changed();
+    void checkStatus();
+    return null;
+  } finally {
+    pairing = false;
   }
-  return /^[\x21-\x7e]{16,512}$/.test(text) ? text : null;
 }
 
-export function pair(raw: string): boolean {
-  const token = readPairing(raw);
-  if (!token) return false;
-  kern.token = token;
-  kern.off = null;
-  changed();
-  void checkStatus();
-  return true;
-}
+/** The "Kern" days' copy of the conversation, kept for a web rollback until the person wants it gone. */
+const dropOldCopy = (): void => ["k2:kernChat", "k2:kernConversation"].forEach((key) => localStorage.removeItem(key));
 
+/** Forget this pairing and everything said under it: the next person to pair this phone must not find it. */
 export function unpair(): void {
+  for (const id of [...live.keys()]) stop(id);
   kern.token = "";
+  kern.chats = [];
+  kern.open = "";
+  kern.replay = false;
+  picked = false;
+  dropOldCopy();
   changed();
 }
 
-/** Opened from a QR link with `#kern-pair=…`: keep the token, then take it out of the address bar. */
+/** Safari on an iPhone, not the app on the Home Screen. The two don't share storage, so pairing one doesn't pair the other. */
+export const inSafari = (): boolean => (navigator as { standalone?: boolean }).standalone === false;
+
+/** Opened from a QR link with `#kern-pair=…`: keep the code in memory and take it out of the address bar. */
 export function pairFromAddress(): void {
   const m = /^#kern-pair=(.+)$/.exec(location.hash);
   if (!m) return;
-  pair(decodeURIComponent(m[1]!).startsWith("kern-pair:") ? decodeURIComponent(m[1]!) : "kern-pair:" + m[1]);
+  offered.code = m[0];
   history.replaceState(null, "", location.pathname + location.search);
 }
 
-export function clearConversation(): void {
-  kern.messages = [];
-  kern.conversation = "";
+/** Once Gemmy's address is known: use that code, except in Safari, where the person picks which of the two gets it. */
+export async function pairOffered(): Promise<void> {
+  if (!offered.code || kern.token || inSafari()) return;
+  offered.said = (await pair(offered.code)) ?? "";
+  if (offered.said) changed();
+}
+
+// ---- the chats on this phone ----------------------------------------------------
+
+export function newChat(): void {
+  picked = false;
+  kern.open = "";
+  changed();
+}
+
+export function openChat(id: string): void {
+  picked = true;
+  kern.open = id;
+  changed();
+}
+
+/** Take a chat off this phone. Returns how to put it back. */
+export function deleteChat(id: string): () => void {
+  stop(id);
+  const gone = kern.chats.find((c) => c.id === id);
+  const wasOpen = kern.open === id;
+  kern.chats = kern.chats.filter((c) => c.id !== id);
+  if (wasOpen) kern.open = "";
+  changed();
+  return () => {
+    if (!gone || kern.chats.some((c) => c.id === id)) return;
+    kern.chats = [...kern.chats, gone];
+    if (wasOpen && !kern.open) kern.open = id;
+    changed();
+  };
+}
+
+/** After "forget our conversations": nothing of them stays on the phone either. */
+export function clearChats(): void {
+  for (const id of [...live.keys()]) stop(id);
+  kern.chats = [];
+  kern.open = "";
+  dropOldCopy();
   changed();
 }
 
@@ -144,7 +183,8 @@ export function clearConversation(): void {
 /** Where kern-core is, from Kitchen Brain (it's also the only origin the CSP allows). */
 export async function loadOrigin(): Promise<void> {
   try {
-    const { origin } = await api.kern();
+    const { origin, tz } = await api.kern();
+    setHouseholdZone(tz);
     if (origin !== kern.origin) {
       kern.origin = origin;
       changed();
@@ -163,46 +203,84 @@ function headers(json = true): Record<string, string> {
 }
 
 /** The kill switch, as kern-core reports it. Unknown (no route yet) counts as on. */
-export async function checkStatus(): Promise<void> {
-  if (!kern.origin || !kern.token || !state.online) return;
+export async function checkStatus(): Promise<boolean> {
+  if (!kern.origin || !kern.token || !state.online) return false;
   try {
     const res = await fetch(kern.origin + "/v1/status", { headers: headers(false), cache: "no-store" });
-    if (!res.ok) return;
-    const body = (await res.json()) as { enabled?: boolean; reason?: string };
-    const off = body.enabled === false ? body.reason || "Switched off." : null;
-    if (off !== kern.off) {
+    if (!res.ok) return false;
+    const body = (await res.json()) as { enabled?: boolean; reason?: string; replayOnly?: boolean };
+    const off = body.enabled === false ? body.reason || "Switched off" : null;
+    const replay = body.replayOnly === true;
+    if (off !== kern.off || replay !== kern.replay) {
       kern.off = off;
+      kern.replay = replay;
       changed();
     }
+    return true;
   } catch {
-    // unreachable: the next message will say so
+    return false; // unreachable: the next message will say so
   }
 }
 
 interface ChatReply {
+  /** `replayOnly` only: "unknown" = the server has no record of that turn. */
+  turnState?: string;
   reply?: string;
   mode?: string;
   degraded?: string[];
-  confirmation?: { token: string; question: string; expiresAt?: string } | null;
+  confirmation?: { token: string; question: string; expiresAt?: string; yes?: string; no?: string; confirmLabel?: string; declineLabel?: string } | null;
+  sources?: unknown;
+  choices?: unknown;
+  offer?: { kind?: string } | null;
+  results?: unknown;
+  outcome?: unknown;
+  changed?: unknown;
   detail?: string;
   code?: string;
 }
 
-/** The last few finished turns, oldest first, as kern-core's `history`. */
-function pastTurns(): { role: "user" | "assistant"; content: string }[] {
-  return kern.messages
-    .filter((m) => m.who === "me" || m.status === "done")
-    .slice(-HISTORY_TURNS * 2)
-    .map((m) => ({ role: m.who === "me" ? "user" : "assistant", content: m.text }));
+const LOST = "Lost the connection.\nIt may still have gone through.";
+const CANT_TELL = "Gemmy can't tell whether that happened.";
+const UNFINISHED = "Gemmy couldn't finish that.\nIt may still have gone through.";
+
+/** Words for an answer that was a failure, and whether the server said no before running anything. */
+function failure(status: number, body: ChatReply): { text: string; refused?: boolean } {
+  if (status === 401) return { text: "This phone's pairing isn't accepted anymore. Pair it again in Settings.", refused: true };
+  if (status === 403) return { text: "Gemmy won't take that from this phone.", refused: true };
+  if (status === 429) return { text: "That's a lot of messages. Try again in a minute.", refused: true };
+  if (body.code === "kill_switch") return { text: "Gemmy is switched off.", refused: true };
+  if (/still running/.test(body.detail ?? "")) return { text: "Gemmy is still finishing that one." };
+  return { text: UNFINISHED };
 }
 
-/** Words for a failure, in the app's voice. */
-function failure(status: number, body: ChatReply): string {
-  if (status === 401) return "This phone's Kern pairing isn't accepted. Pair it again in Settings.";
-  if (status === 403) return "Kern won't take that from this phone.";
-  if (status === 429) return "That's a lot of messages. Try again in a minute.";
-  if (status === 503 && body.code === "kill_switch") return "Kern is switched off.";
-  return "Kern couldn't answer just now.";
+const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []) as Record<string, unknown>[];
+const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+/** The reply's sources, one of each. A web one with a link we wouldn't follow is left out. */
+export function readSources(raw: unknown): Source[] {
+  const out = new Map<string, Source>();
+  for (const s of list(raw)) {
+    const url = text(s.url) ? safeHref(text(s.url)) : null;
+    if (s.kind === "web" || text(s.url)) {
+      if (url && /^https?:/.test(url) && !out.has(url)) out.set(url, { kind: "web", title: clip(s.title) || new URL(url).hostname, url });
+    } else {
+      const title = clip(s.title) || clip(s.citation);
+      const locator = clip(s.locator);
+      if (title) out.set(title + "\n" + locator, { kind: "document", title, ...(locator ? { locator } : {}) });
+    }
+  }
+  return [...out.values()].slice(0, 12);
+}
+
+export function readChoices(raw: unknown): Choice[] {
+  return list(raw)
+    .map((c) => {
+      const label = clip(c.label);
+      const detail = clip(c.detail);
+      return { label, send: text(c.send) || label, ...(detail ? { detail } : {}) };
+    })
+    .filter((c) => c.label)
+    .slice(0, 8);
 }
 
 function finish(msg: Msg, body: ChatReply): void {
@@ -211,67 +289,276 @@ function finish(msg: Msg, body: ChatReply): void {
   msg.degraded = body.degraded;
   msg.status = "done";
   msg.doing = undefined;
-  if (body.confirmation?.token && body.confirmation.question) msg.confirm = { ...body.confirmation };
+  const sources = readSources(body.sources);
+  if (sources.length) {
+    msg.sources = sources;
+    // The server ends a document answer with its citations in words; the names under the reply say the same.
+    const said = "\n\nSource: " + [...new Set(list(body.sources).map((s) => text(s.citation)))].join("; ");
+    if (msg.text.endsWith(said)) msg.text = msg.text.slice(0, -said.length);
+  }
+  const choices = readChoices(body.choices);
+  if (choices.length) msg.choices = choices;
+  if (body.offer?.kind === "use_api") msg.offer = true;
+  const c = body.confirmation;
+  if (c?.token && c.question) {
+    const yes = clip(c.yes ?? c.confirmLabel, 40);
+    const no = clip(c.no ?? c.declineLabel, 40);
+    msg.confirm = { token: c.token, question: c.question, ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}), ...(yes ? { yes } : {}), ...(no ? { no } : {}) };
+  }
+  const results = readResults(body.results);
+  if (results.length) msg.results = results;
+  if (typeof body.outcome === "string") msg.outcome = body.outcome;
+  const changed = typeof body.changed === "boolean" ? body.changed : results.length ? results.some(changedSomething) : undefined;
+  if (changed !== undefined) msg.changed = changed;
 }
 
-/** Send one message (or a Yes / No to a held write) and show the reply as it arrives. */
-export async function send(text: string, confirm?: { msg: Msg; answer: "yes" | "no" }): Promise<void> {
-  const message = text.trim().slice(0, MAX_MESSAGE);
-  if (!message || kern.busy || !kern.origin || !kern.token || kern.off) return;
-  kern.busy = true;
-  const past = pastTurns();
+/** Say something in the open chat. A new one is made if none is, or if this one has been quiet for half an hour. */
+export async function send(words: string, how: { answered?: Msg["answered"]; cont?: string } = {}): Promise<void> {
+  const message = words.trim().slice(0, MAX_MESSAGE);
+  if (!message || !canSend()) return;
+  const { answered, cont } = how;
+  let to = chat();
+  const quiet = !!to && !picked && !cont && !answered && Date.now() - to.at > QUIET_MS;
+  if (!to || quiet) {
+    to = { id: newId(), title: titleOf(message), at: Date.now(), messages: [], ...(quiet ? { after: to!.id } : {}) };
+    kern.chats.unshift(to);
+    kern.open = to.id;
+  }
   // A held write lasts one turn: anything else said lets it lapse.
-  for (const m of kern.messages) if (m.confirm && !m.confirm.answer && m !== confirm?.msg) m.confirm.answer = "expired";
-  if (confirm?.msg.confirm) confirm.msg.confirm.answer = confirm.answer;
-  kern.conversation ||= newId();
-  kern.messages.push({ id: newId(), who: "me", text: message, at: Date.now() });
-  const reply: Msg = { id: newId(), who: "kern", text: "", at: Date.now(), status: "waiting" };
-  kern.messages.push(reply);
+  for (const m of to.messages) if (m.confirm && !m.confirm.answer) m.confirm.answer = m.confirm.token === answered?.token ? answered.answer : "expired";
+  const mine: Msg = { id: newId(), who: "me", text: message, at: Date.now(), turnId: newId(), ...(answered ? { answered } : {}), ...(cont ? { cont } : {}) };
+  to.messages.push(mine);
+  await ask(to, mine);
+}
+
+/** The exchange a reply sits in. */
+const exchangeOf = (msg: Msg): string | undefined => exchanges(messages()).find((e) => e.reply?.id === msg.id || e.conts.some((t) => t.reply?.id === msg.id))?.mine.id;
+
+/** Yes or No to a held write: the server's own token goes back with it. */
+export function answer(msg: Msg, said: "yes" | "no"): Promise<void> {
+  if (!msg.confirm || msg.confirm.answer || !canSend()) return Promise.resolve();
+  if (msg.confirm.expiresAt && Date.parse(msg.confirm.expiresAt) <= Date.now()) return Promise.resolve();
+  return send(said === "yes" ? "Yes" : "No", { answered: { token: msg.confirm.token, answer: said }, cont: exchangeOf(msg) });
+}
+
+/** How long kern-core holds what it offered. */
+const OFFER_MS = 10 * 60_000;
+
+/**
+ * The one question still open: the newest one asked in any chat. Kern holds a single offer per member, so "the second
+ * one" tapped under an older question would answer the newer one.
+ */
+export function openQuestion(): Msg | undefined {
+  let newest: Msg | undefined;
+  for (const c of [...kern.chats].reverse()) {
+    for (const m of c.messages) if (m.who === "kern" && (m.choices?.length || m.confirm || m.outcome === "asked") && (!newest || m.at >= newest.at)) newest = m;
+  }
+  return newest?.at && Date.now() - newest.at > OFFER_MS ? undefined : newest;
+}
+
+/** Tap one of "which one?": what it sends goes under the same ask. */
+export function choose(msg: Msg, choice: Choice): Promise<void> {
+  if (msg.chosen || !canSend() || openQuestion() !== msg) return Promise.resolve();
+  msg.chosen = choice;
+  return send(choice.send, { cont: exchangeOf(msg) });
+}
+
+/** Cross a numbered step off, or back on. */
+export function crossStep(msg: Msg, n: number): void {
+  const done = new Set(msg.done ?? []);
+  if (!done.delete(n)) done.add(n);
+  msg.done = [...done].sort((a, b) => a - b);
   changed();
+}
+
+/** A follow-up offered on a row ("Add carrots"): said as the person's own, once. */
+export function follow(msg: Msg, block: number, words: string): Promise<void> {
+  if (!canSend()) return Promise.resolve();
+  for (const row of msg.results?.[block]?.rows ?? []) if (row.send === words || row.state === "failed") row.sent = true;
+  return send(words);
+}
+
+const undoing = new Set<string>();
+export const isUndoing = (token: string): boolean => undoing.has(token);
+
+/** Take a change back by its token. The server answers the same token the same way, so asking twice is safe. */
+export async function undo(msg: Msg, block: number): Promise<void> {
+  const r = msg.results?.[block];
+  const token = r?.undo?.token;
+  if (!r || !token || undoing.has(token) || !kern.origin || !kern.token) return;
+  undoing.add(token);
+  changed();
+  try {
+    const res = await fetch(kern.origin + "/api/v1/undo", { method: "POST", headers: headers(), body: JSON.stringify({ token }), cache: "no-store", signal: AbortSignal.timeout(20_000) });
+    if (res.ok) settleUndo(r, (await res.json()) as ChatReply);
+    else if (res.status === 409) r.after = { line: "Still undoing that.", kept: true };
+    else if (res.status === 404 || res.status === 410) r.after = { line: "Couldn't undo that." };
+    else r.after = { line: res.status === 503 ? "Gemmy is switched off. Not undone." : "Couldn't undo that just now.", kept: true };
+  } catch {
+    r.after = { line: "Lost the connection. It may not be undone.", kept: true };
+  } finally {
+    undoing.delete(token);
+    changed();
+    if (r.after) say(r.after.line);
+  }
+}
+
+/** The server's words and the rows' new states replace what was there; the button goes. */
+function settleUndo(r: Result, body: ChatReply): void {
+  const after = readResults(body.results).flatMap((x) => x.rows);
+  for (const row of r.rows) {
+    const now = after.find((x) => x.label === row.label);
+    if (now?.state) row.state = now.state;
+  }
+  const bad = after.some((x) => x.state === "failed" || x.state === "unsure" || x.state === "changed");
+  r.after = { line: clip(body.reply, 200) || (bad ? "Couldn't undo all of it." : "Undone.") };
+  delete r.undo;
+}
+
+/**
+ * May this be asked again? One that never got a whole answer may: it keeps its id, so the server does nothing twice.
+ * A finished one only when the server said it changed nothing.
+ */
+export function canRetry(mine: Msg, reply?: Msg): boolean {
+  if (!reply || reply.status !== "done") return true;
+  if (mine.answered) return false;
+  return reply.changed === false && !reply.chosen;
+}
+
+/**
+ * An answer ("the second one") to a "which one?" that is no longer the open one: Kern would read it against the newer
+ * list, so it is never sent again. "Check" may still look.
+ */
+function answersOld(mine: Msg): boolean {
+  const of = kern.chats.find((c) => c.messages.includes(mine))?.messages ?? [];
+  const asked = of.slice(0, of.indexOf(mine)).findLast((m) => m.who === "kern" && m.choices?.some((c) => c.send === mine.text));
+  return !!asked && openQuestion() !== asked;
+}
+
+/** The button under an ask that got no answer, and what it does. None = only the sentence: nothing safe to offer. */
+export function failedButton(mine: Msg, reply?: Msg): "Try again" | "Send again" | "Check" | null {
+  // Refused = the server said no before running anything.
+  if (reply?.refused || reply?.unknown) return answersOld(mine) ? null : reply.refused ? "Try again" : "Send again";
+  return kern.replay && mine.turnId ? "Check" : null;
+}
+
+const checking = new Set<string>();
+
+/** "Check": look, and never do. The server is asked first whether it still knows how to only look. */
+export async function check(mine: Msg): Promise<void> {
+  const to = chat();
+  if (!to || !canSend() || !mine.turnId || checking.has(mine.id)) return;
+  checking.add(mine.id);
+  try {
+    const looked = await checkStatus();
+    const at = to.messages.indexOf(mine);
+    const reply = to.messages[at + 1]?.who === "kern" ? to.messages[at + 1] : undefined;
+    if (at < 0 || reply?.status === "done") return;
+    if (!looked) return say("Couldn't reach Gemmy.");
+    if (!kern.replay || !canSend()) return;
+    if (reply) to.messages.splice(at + 1, 1);
+    await ask(to, mine, false, true);
+  } finally {
+    checking.delete(mine.id);
+  }
+}
+
+/** Ask a message again, in its place. This runs it: every button that calls this says so. */
+export async function retry(mine: Msg, useApi = false): Promise<void> {
+  const to = chat();
+  if (!to || !canSend()) return;
+  const at = to.messages.indexOf(mine);
+  if (at < 0 || answersOld(mine)) return;
+  const reply = to.messages[at + 1]?.who === "kern" ? to.messages[at + 1] : undefined;
+  if (!useApi && !canRetry(mine, reply)) return;
+  if (!mine.turnId || (!useApi && reply?.status === "done")) mine.turnId = newId();
+  if (reply) to.messages.splice(at + 1, 1);
+  await ask(to, mine, useApi);
+}
+
+/** Say an ask differently. The old one only makes way when it's known to have changed nothing: the log mustn't lie. */
+export async function resend(mine: Msg, words: string): Promise<void> {
+  const to = chat();
+  if (!to || !words.trim() || !canSend()) return;
+  const e = exchanges(to.messages).find((x) => x.mine.id === mine.id);
+  const harmless = !!e && !e.conts.length && (e.reply?.refused || (e.reply?.status === "done" && e.reply.changed === false));
+  if (e && harmless) to.messages = to.messages.filter((m) => m !== e.mine && m !== e.reply);
+  else if (e && words.trim() === mine.text && e.reply?.status !== "done") return retry(mine);
+  await send(words);
+}
+
+/** Stop waiting for a chat's reply. The server isn't told: what it had already started may still finish. */
+export function stop(id = kern.open): void {
+  const on = live.get(id);
+  if (!on) return;
+  on.stopped = true;
+  on.abort.abort();
+}
+
+async function ask(to: Chat, mine: Msg, useApi = false, replayOnly = false): Promise<void> {
+  // A looked-up answer is as old as its ask: an old "which one?" fetched now must not become the open one.
+  const reply: Msg = { id: newId(), who: "kern", text: "", at: replayOnly ? mine.at : Date.now(), status: "waiting" };
+  const abort = new AbortController();
+  const on = { abort, reply, stopped: false };
+  live.set(to.id, on);
+  to.messages.splice(to.messages.indexOf(mine) + 1, 0, reply);
+  to.at = Date.now();
+  changed();
+  say("Gemmy is working on it");
 
   const body = {
-    message,
-    turnId: newId(),
-    conversationId: kern.conversation,
-    history: past,
+    message: mine.text,
+    turnId: mine.turnId,
+    conversationId: to.id,
     stream: true,
-    ...(confirm?.msg.confirm ? { confirmation: { token: confirm.msg.confirm.token, answer: confirm.answer } } : {}),
+    ...(mine.answered ? { confirmation: mine.answered } : {}),
+    ...(useApi ? { useApi: true } : {}),
+    ...(replayOnly ? { replayOnly: true } : {}),
   };
-  const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), 90_000);
+  let timer = 0;
+  const heard = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => abort.abort(), SILENCE_MS) as unknown as number;
+  };
+  heard();
   try {
     const res = await fetch(kern.origin + "/v1/chat", {
       method: "POST",
       headers: { ...headers(), Accept: "text/event-stream, application/json" },
       body: JSON.stringify(body),
-      signal: stop.signal,
+      signal: abort.signal,
       cache: "no-store",
     });
     if (!res.ok) {
       const said = (await res.json().catch(() => ({}))) as ChatReply;
-      if (res.status === 503 && said.code === "kill_switch") kern.off = said.detail || "Switched off.";
+      if (res.status === 503 && said.code === "kill_switch") kern.off = said.detail || "Switched off";
       reply.status = "error";
-      reply.text = failure(res.status, said);
-      return;
-    }
-    if (!(res.headers.get("content-type") ?? "").includes("text/event-stream") || !res.body) {
-      finish(reply, (await res.json()) as ChatReply); // the non-streaming fallback
-      return;
-    }
-    await stream(res.body, reply);
+      Object.assign(reply, failure(res.status, said));
+      if (replayOnly) delete reply.refused; // a refused look says nothing about the send: no button that runs it
+    } else if (!(res.headers.get("content-type") ?? "").includes("text/event-stream") || !res.body) {
+      const said = (await res.json()) as ChatReply; // the non-streaming fallback
+      if (on.stopped) return;
+      if (replayOnly && said.turnState === "unknown") Object.assign(reply, { status: "error", text: CANT_TELL, unknown: true });
+      else finish(reply, said);
+    } else await stream(res.body, reply, abort.signal, heard);
   } catch {
-    reply.status = "error";
-    reply.text = reply.text ? reply.text + "\n\n*That got cut off.*" : "Couldn't reach Kern.";
+    if (!on.stopped) {
+      reply.status = reply.text ? "cut" : "error";
+      reply.text ||= LOST;
+    }
   } finally {
     clearTimeout(timer);
-    kern.busy = false;
+    if (on.stopped) reply.status = "stopped";
+    reply.doing = undefined;
+    live.delete(to.id);
     changed();
+    if (kern.open === to.id) say(on.stopped ? "Stopped. It may still finish." : "Gemmy: " + heardWords(reply));
   }
 }
 
-async function stream(body: ReadableStream<Uint8Array>, reply: Msg): Promise<void> {
+async function stream(body: ReadableStream<Uint8Array>, reply: Msg, signal: AbortSignal, heard: () => void): Promise<void> {
   const reader = body.getReader();
-  const text = new TextDecoder();
+  const words = new TextDecoder();
   const sse = new SseParser();
   const handle = (events: ReturnType<SseParser["push"]>): boolean => {
     for (const ev of events) {
@@ -287,15 +574,17 @@ async function stream(body: ReadableStream<Uint8Array>, reply: Msg): Promise<voi
         reply.doing = undefined;
         paint(reply);
       } else if (ev.event === "status") {
-        reply.doing = typeof data.label === "string" ? data.label : undefined;
+        reply.doing = text(data.label) || undefined;
         paint(reply);
       } else if (ev.event === "done") {
         finish(reply, data as ChatReply);
         return true;
       } else if (ev.event === "error") {
-        if (data.code === "kill_switch") kern.off = (data.detail as string) || "Switched off.";
+        if (data.code === "kill_switch") kern.off = (data.detail as string) || "Switched off";
+        const why = failure(503, data as ChatReply);
         reply.status = "error";
-        reply.text = (reply.text ? reply.text + "\n\n" : "") + failure(503, data as ChatReply);
+        reply.text = (reply.text ? reply.text + "\n\n" : "") + why.text;
+        reply.refused = why.refused;
         return true;
       }
     }
@@ -303,117 +592,19 @@ async function stream(body: ReadableStream<Uint8Array>, reply: Msg): Promise<voi
   };
   for (;;) {
     const { done, value } = await reader.read();
+    if (signal.aborted) throw new DOMException("stopped", "AbortError");
     if (done) break;
-    if (handle(sse.push(text.decode(value, { stream: true })))) return void reader.cancel().catch(() => {});
+    heard();
+    if (handle(sse.push(words.decode(value, { stream: true })))) return void reader.cancel().catch(() => {});
   }
   if (handle(sse.end())) return;
-  // Ended with no "done": keep what came, and say it stopped.
-  reply.status = reply.text ? "done" : "error";
-  if (!reply.text) reply.text = "Kern didn't answer.";
+  // Ended with no "done": keep what came, and say it stopped short.
+  reply.status = reply.text ? "cut" : "error";
+  reply.text ||= LOST;
 }
 
-// ---- drawing ----------------------------------------------------------------
-
-const drawn = new Map<string, HTMLElement>();
-
-/** Redraw one reply in place while it streams (no full redraw per word). */
-function paint(msg: Msg): void {
-  const node = drawn.get(msg.id);
-  if (node?.isConnected) node.replaceWith(message(msg));
-  else redraw();
+/** What a screen reader hears when a reply lands: the outcome or the answer, and any question. */
+function heardWords(reply: Msg): string {
+  const said = reply.results?.map(outcomeLine).filter(Boolean).join(" ");
+  return [said || plain(reply.text), reply.confirm?.question].filter(Boolean).join(" ");
 }
-
-const time = (at: number): string => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
-/** "Remember this": the words go in the box, for the person to send as their own. */
-export function rememberDraft(msg: Msg): string {
-  const words = msg.who === "kern" ? plain(msg.text) : msg.text;
-  return ("Remember that " + words.replace(/^remember (that )?/i, "")).slice(0, MAX_MESSAGE);
-}
-
-let fillBox: (text: string) => void = () => {};
-export function onFill(fn: (text: string) => void): void {
-  fillBox = fn;
-}
-
-function message(msg: Msg): HTMLElement {
-  const said = el("div", { className: "said" });
-  if (msg.who === "me") said.textContent = msg.text;
-  else if (msg.status === "waiting" && !msg.text) {
-    // Skeleton lines (they show only after 250 ms, like the lists' first load).
-    for (const w of [72, 88, 54]) {
-      const bar = el("i", { className: "skel-line" });
-      bar.style.width = w + "%"; // CSSOM, not a style attribute: the CSP allows it
-      said.append(bar);
-    }
-  } else said.append(markdown(msg.text));
-
-  const actions = msg.status === "waiting" || msg.status === "streaming"
-    ? []
-    : [
-        moreButton(msg.who === "me" ? "your message" : "Kern's reply", () => [
-          { label: "Remember this", act: () => fillBox(rememberDraft(msg)) },
-          { label: "Copy", act: () => void navigator.clipboard?.writeText(msg.who === "kern" ? plain(msg.text) : msg.text).catch(() => {}) },
-        ]),
-      ];
-  const head = el("p", { className: "who" }, el("span", {}, (msg.who === "me" ? "You" : "Kern") + " · " + time(msg.at)), ...actions);
-  const parts: Node[] = [head, said];
-  if (msg.doing) parts.push(el("p", { className: "count late" }, msg.doing));
-  else if (msg.status === "waiting") parts.push(el("p", { className: "count late" }, "Thinking"));
-  if (msg.degraded?.length) parts.push(el("p", { className: "count" }, msg.degraded.includes("kitchen") ? "Couldn't reach the kitchen list" : "Answered without the model"));
-  if (msg.confirm) parts.push(confirmation(msg));
-  const node = el("div", { className: `msg ${msg.who}` + (msg.status === "error" ? " error" : "") }, ...parts);
-  drawn.set(msg.id, node);
-  return node;
-}
-
-/** The server's question about a held write, and Yes / No that send its token. */
-function confirmation(msg: Msg): HTMLElement {
-  const c = msg.confirm!;
-  const box = el("div", { className: "confirm" }, el("p", {}, c.question));
-  if (c.answer) {
-    box.append(el("p", { className: "count" }, c.answer === "expired" ? "Not done: it lapsed" : c.answer === "yes" ? "You said yes" : "You said no"));
-    return box;
-  }
-  const answer = (a: "yes" | "no") => (): void => void send(a === "yes" ? "Yes" : "No", { msg, answer: a });
-  const yes = button("accent", answer("yes"), "Yes", "Yes: " + c.question);
-  const no = button("wide", answer("no"), "No", "No: " + c.question);
-  for (const b of [yes, no]) b.disabled = kern.busy || !!kern.off;
-  box.append(el("div", { className: "yesno" }, yes, no));
-  return box;
-}
-
-/** What the tab shows, newest exchange first under the box at the top. */
-export function kernView(): Node[] {
-  drawn.clear();
-  if (!kern.origin) return [empty("Kern isn't set up on this Kitchen Brain.")];
-  if (!kern.token) return [pairingForm()];
-  const out: Node[] = [];
-  if (kern.off) out.push(lead("Kern is off · " + kern.off, undefined, "off"));
-  else if (!state.online) out.push(lead("Offline. Kern needs a connection."));
-  const turns: Msg[][] = [];
-  for (const m of kern.messages) {
-    if (m.who === "me" || !turns.length) turns.push([m]);
-    else turns[turns.length - 1]!.push(m);
-  }
-  if (!turns.length) out.push(empty("Ask about the kitchen, or say remember…"));
-  for (const turn of turns.reverse()) out.push(el("section", { className: "turn" }, ...turn.map(message)));
-  if (turns.length) out.push(lead("", button("link", clearConversation, "Clear this conversation"), "foot"));
-  return out;
-}
-
-/** Paste the pairing code from the QR (or open the QR's link on this phone). */
-export function pairingForm(): HTMLElement {
-  const code = el("input", { type: "password", placeholder: "Pairing code", autocomplete: "off", autocapitalize: "none", enterKeyHint: "done", ariaLabel: "Kern pairing code" });
-  const said = el("p", { className: "count" });
-  const go = el("button", { type: "submit", className: "wide accent" }, "Pair");
-  const form = el("form", { className: "pairing" }, el("p", { className: "review" }, "Pair this phone with Kern."), el("div", { className: "newaisle" }, code), go, said);
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    if (!pair(code.value)) said.textContent = "That doesn't look like a pairing code.";
-  };
-  return form;
-}
-
-/** The composer's state: on only when Kern can take a message. */
-export const canSend = (): boolean => !!kern.origin && !!kern.token && !kern.off && state.online && !kern.busy;

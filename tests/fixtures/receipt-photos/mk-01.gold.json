@@ -1,0 +1,50 @@
+{
+  "id": "mk-01",
+  "retailer": "sunrise_farm_stand",
+  "purchasedAt": "2026-12-05",
+  "time": null,
+  "receiptId": null,
+  "subtotalCents": null,
+  "totalCents": 2800,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "Tomatoes",
+      "qty": 1,
+      "size": "2lb",
+      "priceCents": 700,
+      "code": null,
+      "item": "Tomato",
+      "itemCertain": true
+    },
+    {
+      "name": "Eggs doz",
+      "qty": 1,
+      "size": "",
+      "priceCents": 600,
+      "code": null,
+      "item": "Eggs",
+      "itemCertain": false
+    },
+    {
+      "name": "Honey",
+      "qty": 1,
+      "size": "",
+      "priceCents": 1200,
+      "code": null,
+      "item": "Honey",
+      "itemCertain": true
+    },
+    {
+      "name": "Kale bunch",
+      "qty": 1,
+      "size": "",
+      "priceCents": 300,
+      "code": null,
+      "item": "Kale",
+      "itemCertain": false
+    }
+  ]
+}

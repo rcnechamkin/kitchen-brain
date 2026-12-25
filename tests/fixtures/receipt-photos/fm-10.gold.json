@@ -1,0 +1,41 @@
+{
+  "id": "fm-10",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-17",
+  "time": "08:02",
+  "receiptId": "4821009311774001",
+  "subtotalCents": 749,
+  "totalCents": 749,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "MILK",
+      "qty": 1,
+      "size": "1 GAL",
+      "priceCents": 349,
+      "code": null,
+      "item": "Milk",
+      "itemCertain": true
+    },
+    {
+      "name": "EGGS",
+      "qty": 1,
+      "size": "12 CT",
+      "priceCents": 329,
+      "code": null,
+      "item": "Eggs",
+      "itemCertain": true
+    },
+    {
+      "name": "BANANAS",
+      "qty": 1,
+      "size": "1.20 lb",
+      "priceCents": 71,
+      "code": null,
+      "item": "Banana",
+      "itemCertain": true
+    }
+  ]
+}

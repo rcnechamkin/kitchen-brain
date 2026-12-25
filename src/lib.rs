@@ -1,19 +1,32 @@
+pub mod diet;
+pub mod enrich;
 pub mod error;
+mod idem;
+pub mod jobs;
+pub mod keys;
 pub mod kroger;
 pub mod names;
+pub mod ocr;
 pub mod products;
+pub mod receipts;
 pub mod recipes;
+pub mod reconcile;
+pub mod replenish;
+pub mod scan;
 pub mod store;
+pub mod substitutes;
 pub mod voice;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
+use axum::Extension;
 use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
@@ -41,7 +54,15 @@ pub struct Config {
     /// The Kroger app's keys (secrets/kroger.env). None keeps the Kroger integration off:
     /// its routes say 404 and the phone app shows nothing of it.
     pub kroger: Option<kroger::Settings>,
+    /// The household's IANA time zone (`KB_TZ`), used to read a receipt time that carries no offset.
+    pub tz: String,
 }
+
+/// Largest request body, with or without `X-Request-Id` (axum's own default, written down so `idem` can't drift from it).
+pub const BODY_LIMIT: usize = 2 * 1024 * 1024;
+
+/// Where the household is, unless `KB_TZ` says otherwise.
+pub const DEFAULT_TZ: &str = "America/Los_Angeles";
 
 #[derive(Clone)]
 pub(crate) struct App {
@@ -49,6 +70,11 @@ pub(crate) struct App {
     pub(crate) cfg: Arc<Config>,
     csp: HeaderValue,
     pub(crate) kroger: Option<Arc<kroger::Kroger>>,
+    pub(crate) keys: Arc<keys::KeyRing>,
+    /// Takes turns per `X-Request-Id`: the same id waits for the first, different ids never wait for each other (see `idem`).
+    pub(crate) idem_turn: Arc<idem::KeyedLocks>,
+    /// Photo receipts: where photos live, tesseract, the optional job runner.
+    pub(crate) scan: Arc<scan::ScanCfg>,
 }
 
 /// The inline style in index.html (paints the background before style.css loads).
@@ -69,8 +95,13 @@ pub fn content_security_policy(kern_origin: Option<&str>) -> String {
 /// A Kern origin is only scheme://host[:port]: anything else would widen the CSP.
 pub fn valid_origin(raw: &str) -> Option<String> {
     let url = reqwest::Url::parse(raw.trim()).ok()?;
-    let bare = matches!(url.scheme(), "https" | "http") && url.host_str().is_some() && url.path() == "/" && url.query().is_none()
-        && url.fragment().is_none() && url.username().is_empty() && url.password().is_none();
+    let bare = matches!(url.scheme(), "https" | "http")
+        && url.host_str().is_some()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none();
     bare.then(|| url.origin().ascii_serialization())
 }
 
@@ -80,6 +111,19 @@ struct AddBody {
     item: String,
     list: Option<String>,
     quantity: Option<i32>,
+    /// Set by Home Assistant for sentences that carry no list word ("out of X", "we need X"): such a
+    /// sentence may be ordinary talk ("out of curiosity"), so it never creates a new item.
+    #[serde(default)]
+    strict: Option<Value>,
+}
+
+/// "yes", "true" or true: how HA's template and a JSON client both say it.
+fn is_strict(v: &Option<Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => matches!(s.trim().to_lowercase().as_str(), "yes" | "true" | "1"),
+        _ => false,
+    }
 }
 
 #[derive(Deserialize)]
@@ -142,12 +186,22 @@ struct StockReq {
     state: StockBody,
 }
 
-pub fn router(db: PgPool, mut cfg: Config) -> Router {
-    let web = ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true);
+pub fn router(db: PgPool, cfg: Config) -> Router {
+    router_with_keys(db, cfg, keys::KeyRing::default())
+}
+
+/// `router` plus scoped keys (`keys.rs`). With an empty ring it is the same router.
+pub fn router_with_keys(db: PgPool, cfg: Config, keys: keys::KeyRing) -> Router {
+    router_full(db, cfg, keys, Arc::new(scan::ScanCfg::from_env()))
+}
+
+/// Everything configurable, including the photo pipeline (tests pass their own).
+pub fn router_full(db: PgPool, mut cfg: Config, keys: keys::KeyRing, scan: Arc<scan::ScanCfg>) -> Router {
+    let web = Router::new().fallback_service(ServeDir::new(&cfg.web_dir).append_index_html_on_directories(true)).layer(middleware::from_fn(revalidated));
     cfg.kern_origin = cfg.kern_origin.as_deref().and_then(valid_origin);
     let csp = HeaderValue::from_str(&content_security_policy(cfg.kern_origin.as_deref())).expect("csp is ascii");
     let kroger = cfg.kroger.clone().map(|s| Arc::new(kroger::Kroger::new(s)));
-    let app = App { db, cfg: Arc::new(cfg), csp, kroger };
+    let app = App { db, cfg: Arc::new(cfg), csp, kroger, keys: Arc::new(keys), idem_turn: Arc::default(), scan };
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/lists", get(lists).post(create_list))
@@ -184,6 +238,7 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
         .route("/api/v1/shopping", get(shopping).delete(done_shopping))
         .route("/api/v1/export", get(export))
         .route("/api/v1/inventory", get(inventory_look).post(inventory_change))
+        .route("/api/v1/inventory/undo", post(inventory_undo))
         .route("/api/v1/recipes", get(recipe_list).post(recipe_create))
         .route("/api/v1/recipes/examples", post(recipe_examples))
         .route("/api/v1/recipes/makeable", get(makeable))
@@ -196,16 +251,83 @@ pub fn router(db: PgPool, mut cfg: Config) -> Router {
         .route("/api/v1/kern", get(kern_config))
         .merge(kroger::routes())
         .merge(products::routes())
+        .merge(substitutes::routes())
+        .merge(diet::routes())
+        .merge(receipts::routes())
+        .merge(scan::routes())
+        .merge(replenish::routes())
         .fallback_service(web)
+        .layer(axum::extract::DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(middleware::from_fn_with_state(app.clone(), idem::replay))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }
 
+/// The app's own files. Each load asks whether they changed (`no-cache` and an ETag of the bytes), so a phone never runs
+/// an old file after a deploy; only the font, which never changes under its name, is kept. No `Last-Modified`: from a date
+/// alone a browser guesses how long not to ask.
+async fn revalidated(mut req: Request, next: Next) -> Response {
+    let method = req.method().clone();
+    if method != Method::GET && method != Method::HEAD {
+        return next.run(req).await;
+    }
+    let font = req.uri().path().ends_with(".woff2");
+    let held = req.headers().get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).map(str::to_string);
+    // Only the ETag counts; and the whole file is read, to make it.
+    for name in [header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE, header::IF_UNMODIFIED_SINCE, header::IF_MATCH, header::IF_RANGE, header::RANGE] {
+        req.headers_mut().remove(name);
+    }
+    *req.method_mut() = Method::GET;
+    let res = next.run(req).await;
+    let (mut parts, body) = res.into_parts();
+    if parts.status != StatusCode::OK {
+        return Response::from_parts(parts, Body::new(body));
+    }
+    let Ok(bytes) = axum::body::to_bytes(Body::new(body), usize::MAX).await else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hasher::write(&mut hash, &bytes);
+    let tag = format!("\"{:016x}-{:x}\"", std::hash::Hasher::finish(&hash), bytes.len());
+    parts.headers.remove(header::LAST_MODIFIED);
+    parts.headers.remove(header::ACCEPT_RANGES);
+    parts.headers.insert(header::ETAG, HeaderValue::from_str(&tag).expect("an etag is ascii"));
+    let keep = if font { "public, max-age=31536000, immutable" } else { "no-cache" };
+    parts.headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(keep));
+    if held.is_some_and(|h| h.split(',').any(|t| t.trim().trim_start_matches("W/") == tag)) {
+        parts.status = StatusCode::NOT_MODIFIED;
+        parts.headers.remove(header::CONTENT_LENGTH);
+        return Response::from_parts(parts, Body::empty());
+    }
+    parts.headers.insert(header::CONTENT_LENGTH, HeaderValue::from(bytes.len()));
+    Response::from_parts(parts, if method == Method::HEAD { Body::empty() } else { Body::from(bytes) })
+}
+
+/// The schema, brought up to date. A database a newer build has migrated is left as it is rather than refused, so this
+/// build can be gone back to. (Builds before 0041 do refuse: delete that row first, see its file.)
+pub async fn migrate(db: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    let mut m = sqlx::migrate!("./migrations");
+    m.set_ignore_missing(true);
+    m.run(db).await
+}
+
 /// Every response: the key check for /api/, and the page's security headers.
-async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
+async fn guard(State(app): State<App>, mut req: Request, next: Next) -> Response {
     if req.uri().path().starts_with("/api/") {
-        if let Err(refused) = authorize(&app, req.headers()) {
-            return refused.into_response();
+        match identify(&app, req.headers()) {
+            Err(refused) => return refused.into_response(),
+            Ok(Some(k)) => {
+                if k.scope == keys::Scope::Read && !keys::is_read_request(req.method(), req.uri().path()) {
+                    return (StatusCode::FORBIDDEN, Json(json!({ "detail": "this key can only read" }))).into_response();
+                }
+                if k.scope == keys::Scope::Read {
+                    req.extensions_mut().insert(keys::HideWho);
+                }
+                if k.scope == keys::Scope::Person {
+                    if let Ok(v) = HeaderValue::from_str(&k.name) {
+                        req.headers_mut().insert("x-who", v);
+                    }
+                }
+            }
+            Ok(None) => {}
         }
     }
     let mut res = next.run(req).await;
@@ -261,14 +383,26 @@ pub(crate) fn same_key(given: &[u8], expected: &[u8]) -> bool {
     given.len() == expected.len() && given.iter().zip(expected).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
-fn authorize(app: &App, headers: &HeaderMap) -> AppResult<()> {
-    match &app.cfg.api_key {
-        Some(expected) => {
-            let given = headers.get("x-api-key").map(|v| v.as_bytes()).unwrap_or_default();
-            if same_key(given, expected.as_bytes()) { Ok(()) } else { Err(AppError::Unauthorized) }
+/// Who is calling: `Ok(None)` for the household key or an open API, `Ok(Some(entry))` for a scoped key.
+fn identify<'a>(app: &'a App, headers: &HeaderMap) -> AppResult<Option<&'a keys::KeyEntry>> {
+    let given = headers.get("x-api-key").map(|v| v.as_bytes()).unwrap_or_default();
+    if let Some(expected) = &app.cfg.api_key {
+        if same_key(given, expected.as_bytes()) {
+            return Ok(None);
         }
-        None => Ok(()),
     }
+    if let Some(k) = app.keys.find(given) {
+        return Ok(Some(k));
+    }
+    if app.cfg.api_key.is_none() && app.keys.is_empty() {
+        Ok(None)
+    } else {
+        Err(AppError::Unauthorized)
+    }
+}
+
+fn authorize(app: &App, headers: &HeaderMap) -> AppResult<()> {
+    identify(app, headers).map(|_| ())
 }
 
 /// The list a voice command named, if it named one. Spoken names are loose
@@ -305,13 +439,95 @@ async fn default_list(app: &App) -> AppResult<store::ListSummary> {
 /// The reply includes `speech`, the sentence to say back.
 async fn voice_add(State(app): State<App>, headers: HeaderMap, Json(body): Json<AddBody>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
+    let asked = clean(&body.item)?;
+    // A bare "out of X" naming nothing the catalog knows is probably not about groceries: say so, write nothing.
+    let whole_known = store::heard_known(&app.db, asked).await?;
+    if !whole_known {
+        match plan_add(&app, asked, is_strict(&body.strict)).await? {
+            AddPlan::Many(parts) => return voice_add_many(&app, &headers, &body, parts).await,
+            AddPlan::Unclear => return Ok(Json(json!({ "result": "unclear", "known": false, "speech": voice::unclear_add(asked) }))),
+            AddPlan::One => {}
+        }
+    }
+    if is_strict(&body.strict) && !whole_known {
+        return Ok(Json(json!({ "result": "unknown", "known": false, "speech": voice::not_known_add(asked) })));
+    }
     let named = named_list(&app, body.list.as_deref()).await?;
     let fallback = default_list(&app).await?;
-    let added = store::add(&app.db, named.as_ref(), &fallback, clean(&body.item)?, body.quantity, Source::Voice, &who(&headers)).await?;
+    let added = store::add(&app.db, named.as_ref(), &fallback, asked, body.quantity, Source::Voice, &who(&headers)).await?;
     let speech = voice::added(&added.item.name, &added.list, added.result == "already_on_list", added.known);
     let mut reply = serde_json::to_value(&added).unwrap_or_else(|_| json!({}));
     reply["speech"] = json!(speech);
     Ok(Json(reply))
+}
+
+enum AddPlan {
+    /// The phrase is one item (a name, a product said with an "and", or a known name).
+    One,
+    /// Several items, each its own name.
+    Many(Vec<String>),
+    /// A list that cannot be told apart safely: nothing is written, the reply asks again.
+    Unclear,
+}
+
+/// Is "add X" one item or several, for a phrase that is not itself a known item? Never guesses its way into junk:
+///   1. every part (split at commas and "and", an Oxford comma counts once) is a known item -> several ("salt and pepper",
+///      "eggs, and milk");
+///   2. else a product said with an "and" stays whole ("half and half", "mac and cheese", "salt and vinegar chips");
+///   3. a broken list ("eggs and and milk", a trailing "and", more than eight parts) -> unclear;
+///   4. a bare sentence (strict) goes on to `voice_add_many`, which writes only when every part is known;
+///   5. an explicit "add ... to the list" makes a new item only from a part that is plausibly one (`names::plausible_new_item`:
+///      not a fragment, not a run of known items with nothing between them like "eggs milk"); otherwise -> unclear.
+async fn plan_add(app: &App, asked: &str, strict: bool) -> AppResult<AddPlan> {
+    let loose = names::split_spoken(asked);
+    if loose.len() > 1 && all_known(app, &loose).await? {
+        return Ok(AddPlan::Many(loose));
+    }
+    let parts = names::split_spoken_whole_products(asked);
+    if parts.len() < 2 {
+        return Ok(if names::looks_like_list(asked, true) { AddPlan::Unclear } else { AddPlan::One });
+    }
+    if strict || all_known(app, &parts).await? {
+        return Ok(AddPlan::Many(parts));
+    }
+    let words = store::item_keys(&app.db).await?;
+    let known_word = |w: &str| names::variants(w).iter().any(|v| words.contains(v));
+    for p in &parts {
+        if !store::heard_known(&app.db, p).await? && !names::plausible_new_item(p, &known_word) {
+            return Ok(AddPlan::Unclear);
+        }
+    }
+    Ok(AddPlan::Many(parts))
+}
+
+async fn all_known(app: &App, parts: &[String]) -> AppResult<bool> {
+    for p in parts {
+        if !store::heard_known(&app.db, p).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// "Add eggs and milk to the list": each name is its own item. Only when the whole phrase is not itself a
+/// known item ("mac and cheese"). A bare sentence (strict) adds only items the catalog already knows.
+async fn voice_add_many(app: &App, headers: &HeaderMap, body: &AddBody, parts: Vec<String>) -> AppResult<Json<Value>> {
+    if is_strict(&body.strict) {
+        for p in &parts {
+            if !store::heard_known(&app.db, p).await? {
+                return Ok(Json(json!({ "result": "unknown", "known": false, "speech": voice::not_known_add(p) })));
+            }
+        }
+    }
+    let named = named_list(app, body.list.as_deref()).await?;
+    let fallback = default_list(app).await?;
+    let mut done: Vec<store::Added> = vec![];
+    for p in &parts {
+        done.push(store::add(&app.db, named.as_ref(), &fallback, p, body.quantity, Source::Voice, &who(headers)).await?);
+    }
+    let said: Vec<voice::AddedOne> =
+        done.iter().map(|a| voice::AddedOne { item: &a.item.name, list: &a.list, already: a.result == "already_on_list", known: a.known }).collect();
+    Ok(Json(json!({ "result": "added", "items": done, "speech": voice::added_many(&said) })))
 }
 
 /// Voice: "we have X".
@@ -379,8 +595,7 @@ async fn voice_list(State(app): State<App>, headers: HeaderMap, Json(body): Json
     };
     let detail = store::list(&app.db, target.id).await?;
     // What can be bought there: its own lines, then ones on other lists that any store (or this one) sells.
-    let open: Vec<String> =
-        detail.items.into_iter().filter(|e| !e.checked).chain(detail.also_here).map(|e| e.name).collect();
+    let open: Vec<String> = detail.items.into_iter().filter(|e| !e.checked).chain(detail.also_here).map(|e| e.name).collect();
     Ok(Json(json!({ "list": detail.name, "items": open, "speech": voice::read_list(&detail.name, &open) })))
 }
 
@@ -413,9 +628,16 @@ async fn lists(State(app): State<App>) -> AppResult<Json<Vec<store::ListSummary>
 
 /// One list, by id (the phones) or by store name (other programs: Kern's
 /// `kitchen_list_get`). `main`, `shopping`, `grocery` mean the main store's list.
-async fn list(State(app): State<App>, Path(id): Path<String>) -> AppResult<Json<store::ListDetail>> {
+async fn list(State(app): State<App>, hide: Option<Extension<keys::HideWho>>, Path(id): Path<String>) -> AppResult<Json<store::ListDetail>> {
     let id = resolve_list(&app, &id).await?;
-    Ok(Json(store::list(&app.db, id).await?))
+    let mut detail = store::list(&app.db, id).await?;
+    if hide.is_some() {
+        for e in detail.items.iter_mut().chain(detail.also_here.iter_mut()) {
+            e.added_by.clear();
+            e.checked_by.clear();
+        }
+    }
+    Ok(Json(detail))
 }
 
 /// A list id, or a store name matched the way voice matches spoken store names.
@@ -449,8 +671,7 @@ struct RemoveBody {
 /// key when one is set. See `store::remove_from_list`.
 async fn list_remove(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Json(raw): Json<Value>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
-    let body: RemoveBody =
-        serde_json::from_value(raw.clone()).map_err(|_| AppError::Invalid("body must be {requestId, items: [names]}"))?;
+    let body: RemoveBody = serde_json::from_value(raw.clone()).map_err(|_| AppError::Invalid("body must be {requestId, items: [names]}"))?;
     let rid = request_id(&body.request_id)?;
     if body.items.is_empty() || body.items.len() > store::MAX_REMOVE {
         return Err(AppError::Invalid("items must hold 1-20 names"));
@@ -463,23 +684,13 @@ async fn list_remove(State(app): State<App>, headers: HeaderMap, Path(id): Path<
     Ok(Json(store::remove_from_list(&app.db, rid, &request, list_id, &items, &who(&headers)).await?))
 }
 
-async fn add_to_list(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-    Json(body): Json<AddBody>,
-) -> AppResult<Json<store::Added>> {
+async fn add_to_list(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<AddBody>) -> AppResult<Json<store::Added>> {
     let detail = store::list(&app.db, id).await?;
     let target = store::ListSummary { id: detail.id, name: detail.name, main: false };
     Ok(Json(store::add(&app.db, Some(&target), &target, clean(&body.item)?, body.quantity, Source::App, &who(&headers)).await?))
 }
 
-async fn update_entry(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-    Json(body): Json<EntryBody>,
-) -> AppResult<Json<Value>> {
+async fn update_entry(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<EntryBody>) -> AppResult<Json<Value>> {
     if body.quantity.is_some() || body.note.is_some() || body.list_id.is_some() {
         store::update_entry(&app.db, id, body.quantity, body.note.as_deref(), body.list_id).await?;
     }
@@ -601,12 +812,7 @@ async fn keep(State(app): State<App>, Json(body): Json<AddBody>) -> AppResult<Js
     Ok(Json(store::keep(&app.db, clean(&body.item)?).await?))
 }
 
-async fn set_stock(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-    Json(body): Json<StockReq>,
-) -> AppResult<Json<Value>> {
+async fn set_stock(State(app): State<App>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<StockReq>) -> AppResult<Json<Value>> {
     let who = who(&headers);
     let state = match body.state {
         StockBody::Unknown => Stock::Unknown,
@@ -631,8 +837,12 @@ async fn rhythm(State(app): State<App>) -> AppResult<Json<store::Rhythm>> {
     Ok(Json(store::rhythm(&app.db).await?))
 }
 
-async fn events(State(app): State<App>, Query(q): Query<EventsQuery>) -> AppResult<Json<Vec<store::Event>>> {
-    Ok(Json(store::events(&app.db, q.limit.unwrap_or(200).clamp(1, 5000)).await?))
+async fn events(State(app): State<App>, hide: Option<Extension<keys::HideWho>>, Query(q): Query<EventsQuery>) -> AppResult<Json<Vec<store::Event>>> {
+    let mut events = store::events(&app.db, q.limit.unwrap_or(200).clamp(1, 5000)).await?;
+    if hide.is_some() {
+        events.iter_mut().for_each(|e| e.who.clear());
+    }
+    Ok(Json(events))
 }
 
 async fn sets(State(app): State<App>) -> AppResult<Json<Vec<store::Set>>> {
@@ -660,10 +870,7 @@ async fn done_shopping(State(app): State<App>, headers: HeaderMap) -> AppResult<
 /// A full copy as JSON, downloaded from the app.
 async fn export(State(app): State<App>) -> AppResult<impl IntoResponse> {
     Ok((
-        [
-            (header::CONTENT_TYPE, "application/json"),
-            (header::CONTENT_DISPOSITION, "attachment; filename=\"kitchen-export.json\""),
-        ],
+        [(header::CONTENT_TYPE, "application/json"), (header::CONTENT_DISPOSITION, "attachment; filename=\"kitchen-export.json\"")],
         store::export(&app.db).await?,
     ))
 }
@@ -691,16 +898,19 @@ struct LookQuery {
 /// A request id: 8-100 letters, digits and `-_.:` (a UUID is fine).
 fn request_id(raw: &str) -> AppResult<&str> {
     let ok = (8..=100).contains(&raw.len()) && raw.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c));
-    if ok { Ok(raw) } else { Err(AppError::Invalid("requestId must be 8-100 letters, digits or -_.:")) }
+    if ok {
+        Ok(raw)
+    } else {
+        Err(AppError::Invalid("requestId must be 8-100 letters, digits or -_.:"))
+    }
 }
 
 /// For other programs (Kern's assistant): "we're out of / low on / have / bought X",
 /// once per request id. Needs the API key when one is set. See `store::apply_change`.
 async fn inventory_change(State(app): State<App>, headers: HeaderMap, Json(raw): Json<Value>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
-    let body: ChangeBody = serde_json::from_value(raw.clone()).map_err(|_| {
-        AppError::Invalid("body must be {requestId, action: out|low|have|bought, item or itemId, list?, quantity?, create?}")
-    })?;
+    let body: ChangeBody = serde_json::from_value(raw.clone())
+        .map_err(|_| AppError::Invalid("body must be {requestId, action: out|low|have|bought, item or itemId, list?, quantity?, create?}"))?;
     let id = request_id(&body.request_id)?;
     // Exactly one of item / itemId, checked before anything is claimed or looked up.
     match (&body.item, &body.item_id) {
@@ -740,6 +950,23 @@ async fn inventory_change(State(app): State<App>, headers: HeaderMap, Json(raw):
         who: &who,
     };
     Ok(Json(store::apply_change(&app.db, change).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UndoAddBody {
+    request_id: String,
+    /// The request id of the add to take back.
+    of: String,
+}
+
+/// For other programs (Kern's Undo): take back one add they made, by its request id, only if nothing has touched the
+/// line since. See `store::undo_add_request`.
+async fn inventory_undo(State(app): State<App>, headers: HeaderMap, Json(raw): Json<Value>) -> AppResult<Json<Value>> {
+    authorize(&app, &headers)?;
+    let body: UndoAddBody = serde_json::from_value(raw.clone()).map_err(|_| AppError::Invalid("body must be {requestId, of}"))?;
+    let (id, of) = (request_id(&body.request_id)?, request_id(&body.of)?);
+    Ok(Json(store::undo_add_request(&app.db, id, &raw, of).await?))
 }
 
 /// For other programs: where one item stands, by `item` (name) or `itemId`. Changes nothing.
@@ -834,11 +1061,19 @@ fn day_of(raw: Option<&str>) -> AppResult<chrono::NaiveDate> {
     }
 }
 
+/// Every recipe ranked for Tonight, voice and Kern: the deterministic order of `recipes::rank`,
+/// with one tie-breaker from the buying rhythm (`replenish::shaky`): between recipes level on
+/// everything else, the one leaning on fewer Haves that are overdue by their rhythm comes first.
+async fn ranked_recipes(app: &App, catalog: &recipes::Catalog) -> AppResult<Vec<recipes::RecipeView>> {
+    let shaky = replenish::shaky(&store::stats(&app.db).await?);
+    Ok(recipes::rank_with(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, catalog)).collect(), &shaky))
+}
+
 /// Tonight's pick (if any) and "what can we make": every recipe, best first,
 /// from what the Pantry says. No model: see `recipes::rank`.
 async fn tonight_for(app: &App, day: chrono::NaiveDate) -> AppResult<Value> {
     let catalog = store::catalog(&app.db).await?;
-    let ranked = recipes::rank(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect());
+    let ranked = ranked_recipes(app, &catalog).await?;
     let pick = store::tonight(&app.db, day).await?;
     let picked = pick.and_then(|id| ranked.iter().find(|r| r.id == id).cloned());
     Ok(json!({ "day": day, "pick": picked, "canMake": ranked }))
@@ -871,9 +1106,10 @@ async fn tonight_clear(State(app): State<App>, Query(q): Query<DayQuery>) -> App
 /// last 10 minutes comes back off. No model, no name needed.
 async fn undo_last_add(State(app): State<App>, headers: HeaderMap) -> AppResult<Json<Value>> {
     let undone = store::undo_last_add(&app.db, &who(&headers)).await?;
-    let speech = voice::undone(undone.as_ref().map(|(n, l)| (n.as_str(), l.as_str())));
-    let undone = undone.map(|(name, list)| json!({ "name": name, "list": list }));
-    Ok(Json(json!({ "undone": undone, "speech": speech })))
+    let speech = voice::undone_many(&undone);
+    // "undone" stays the newest one (what callers already read); "all" has every line taken back.
+    let all: Vec<Value> = undone.iter().map(|(name, list)| json!({ "name": name, "list": list })).collect();
+    Ok(Json(json!({ "undone": all.first(), "all": all, "speech": speech })))
 }
 
 #[derive(Deserialize)]
@@ -889,7 +1125,7 @@ struct MakeableQuery {
 async fn makeable(State(app): State<App>, headers: HeaderMap, Query(q): Query<MakeableQuery>) -> AppResult<Json<Value>> {
     authorize(&app, &headers)?;
     let catalog = store::catalog(&app.db).await?;
-    let ranked = recipes::rank(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect());
+    let ranked = ranked_recipes(&app, &catalog).await?;
     let limit = q.limit.unwrap_or(5).clamp(1, 20);
     let hint = q.hint.as_deref().map(str::trim).filter(|h| !h.is_empty());
     if hint.is_some_and(|h| h.chars().count() > 60 || h.chars().any(char::is_control)) {
@@ -901,11 +1137,12 @@ async fn makeable(State(app): State<App>, headers: HeaderMap, Query(q): Query<Ma
 /// Voice: "what can we make tonight?" Changes nothing.
 async fn voice_tonight(State(app): State<App>) -> AppResult<Json<Value>> {
     let catalog = store::catalog(&app.db).await?;
-    let ranked = recipes::rank(store::recipes(&app.db).await?.iter().map(|r| recipes::view(r, &catalog)).collect());
+    let ranked = ranked_recipes(&app, &catalog).await?;
     Ok(Json(json!({ "speech": voice::can_make(&ranked) })))
 }
 
 /// Where the Kern tab should send chat (the CSP allows only this origin).
 async fn kern_config(State(app): State<App>) -> Json<Value> {
-    Json(json!({ "origin": app.cfg.kern_origin }))
+    // `tz`: the household's time zone (KB_TZ), so the phone words a receipt's day the way the server read it.
+    Json(json!({ "origin": app.cfg.kern_origin, "tz": app.cfg.tz }))
 }

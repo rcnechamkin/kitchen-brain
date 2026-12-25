@@ -1,0 +1,59 @@
+{
+  "id": "fm-11",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-10",
+  "time": "23:03",
+  "receiptId": "4821009311771422",
+  "subtotalCents": 2055,
+  "totalCents": 2055,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "ICE CREAM",
+      "qty": 1,
+      "size": "48 OZ",
+      "priceCents": 599,
+      "code": null,
+      "item": "Ice cream",
+      "itemCertain": true
+    },
+    {
+      "name": "FROZEN PIZZA",
+      "qty": 1,
+      "size": "",
+      "priceCents": 749,
+      "code": null,
+      "item": null,
+      "itemCertain": false
+    },
+    {
+      "name": "HOT DOGS",
+      "qty": 1,
+      "size": "8 CT",
+      "priceCents": 349,
+      "code": null,
+      "item": "Hot dog",
+      "itemCertain": true
+    },
+    {
+      "name": "KETCHUP",
+      "qty": 1,
+      "size": "20 OZ",
+      "priceCents": 229,
+      "code": null,
+      "item": "Ketchup",
+      "itemCertain": true
+    },
+    {
+      "name": "YELLOW MUSTARD",
+      "qty": 1,
+      "size": "8 OZ",
+      "priceCents": 129,
+      "code": null,
+      "item": "Yellow Mustard",
+      "itemCertain": true
+    }
+  ]
+}

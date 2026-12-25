@@ -3,10 +3,14 @@ import {
   addItem, addSet, cartHere, find, keepInPantry, sortPantry, parseQuantity, bought, clearCart, haveTheRest, moveEntry, pickUp, removeEntry,
   setStock, show, showOnly, tapStaple, toggle,
 } from "./actions";
+import { chatView, openEarlier } from "./chat";
+import { arrive, drawComposer, wireComposer } from "./composer";
 import { button, el, icon } from "./dom";
 import { exact, score } from "./find";
 import { dueHere, keepsRunningOut, listed } from "./insight";
-import { canSend, kern, kernView, onFill, send } from "./kern";
+import { kern } from "./kern";
+import { openGemmy } from "./me";
+import { closePanel, onPanel, panel, panels } from "./panel";
 import { cartLead, isKrogerList, krogerNotes } from "./kroger";
 import { busy, holdable, moreButton, openMenu, type MenuAction } from "./menu";
 import { askSetName, openAisles, openCategories, openEntrySheet, openKitchen, openReview, openSettings, openStapleSheet } from "./sheet";
@@ -34,8 +38,15 @@ const finder = $<HTMLFormElement>("find");
 const query = $<HTMLInputElement>("q");
 const clearQuery = $("clear");
 const aisleBar = $("aisles");
-const ask = $<HTMLFormElement>("ask");
-const say = $<HTMLInputElement>("say");
+// Gemmy's header is words, not icons.
+const back = $("back");
+const fresh = $("fresh");
+const words = [$("earlier"), $("gemmyset")] as const;
+words[0].onclick = openEarlier;
+words[1].onclick = openGemmy;
+back.onclick = () => panel()?.goBack();
+fresh.onclick = () => panel()?.action?.act();
+onPanel(() => render());
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const EASE = "cubic-bezier(.23, 1, .32, 1)";
 
@@ -382,7 +393,7 @@ function tabs(label: string, items: { name: string; count?: number; on: boolean;
 
 function title(): Node {
   if (state.view === "tonight") return el("h1", {}, "Tonight");
-  if (state.view === "kern") return el("h1", {}, "Kern");
+  if (state.view === "kern") return el("h1", {}, panel()?.title ?? "Gemmy");
   if (!state.lists.length) return el("i", { className: "skel-title" });
   if (state.view === "list") {
     const open = (id: string): number => (state.entries[id] ?? []).filter((e) => !e.checked).length + alsoHere(state.entries, state.lists, id).length;
@@ -397,10 +408,12 @@ function title(): Node {
   ]);
 }
 
-const VIEWS: Record<View, () => Node[]> = { list: listView, pantry: pantryView, tonight: tonightView, kern: kernView };
+const VIEWS: Record<View, () => Node[]> = { list: listView, pantry: pantryView, tonight: tonightView, kern: chatView };
+/** What each place is called. The assistant's place keeps its old internal name in the code. */
+const PLACE: Record<View, string> = { list: "List", pantry: "Pantry", tonight: "Tonight", kern: "Gemmy" };
 const places = (Object.keys(VIEWS) as View[]).map((v) => {
-  const place = button("", () => show(v), icon(v));
-  place.append(v.charAt(0).toUpperCase() + v.slice(1));
+  const place = button("", () => (closePanel(), show(v)), icon(v));
+  place.append(PLACE[v]);
   $("places").append(place);
   return [v, place] as const;
 });
@@ -422,13 +435,20 @@ function draw(): void {
   if (query.value !== state.find) query.value = state.find;
   clearQuery.hidden = !state.find;
   const talking = state.view === "kern" && !!kern.origin && !!kern.token;
-  ask.hidden = !talking;
-  say.disabled = !canSend() && !kern.busy;
-  say.placeholder = kern.off ? "Kern is off" : !state.online ? "Offline" : "Ask Kern";
+  const sub = state.view === "kern" ? panel() : null;
+  kitchen.hidden = settingsButton.hidden = talking || !!sub; // Gemmy's header has words instead
+  for (const b of words) b.hidden = !talking || !!sub;
+  back.hidden = !sub;
+  back.textContent = sub?.back ?? "";
+  fresh.hidden = !sub?.action;
+  fresh.textContent = sub?.action?.label ?? "";
   const loading = state.locked ? [empty("This phone needs the household key."), button("wide accent", openSettings, "Enter it in Settings")]
     : state.online ? skeleton() : [empty("Offline. Open this once at home first.")];
-  const ready = state.lists.length || state.view === "kern";
-  view.replaceChildren(...(ready && !state.locked ? VIEWS[state.view]() : loading));
+  // Gemmy has its own pairing, so it works without the household key too.
+  const nodes = sub ? [sub.body] : state.view === "kern" || (state.lists.length && !state.locked) ? VIEWS[state.view]() : loading;
+  // The chat is one node that updates itself: putting it back would lose its scrolling and the keyboard.
+  if (nodes.length !== 1 || view.firstChild !== nodes[0] || view.childNodes.length !== 1) view.replaceChildren(...nodes);
+  drawComposer();
   drawAisleBar();
   for (const [v, place] of places) {
     place.ariaCurrent = v === state.view ? "page" : null;
@@ -439,7 +459,13 @@ function draw(): void {
   status.className = state.online && !state.locked ? "late" : ""; // "Saving" only shows if it takes a while
   placeNotice();
   notice.hidden = !state.notice;
-  if (state.notice) notice.replaceChildren(state.notice.text, ...(state.notice.undo ? [button("link", state.notice.undo, state.notice.label ?? "Undo")] : []));
+  if (state.notice) {
+    const acts = [
+      ...(state.notice.undo ? [button("link", state.notice.undo, state.notice.label ?? "Undo")] : []),
+      ...(state.notice.more ? [button("link", state.notice.more.act, state.notice.more.label)] : []),
+    ];
+    notice.replaceChildren(state.notice.text, ...(acts.length > 1 ? [el("span", { className: "acts" }, ...acts)] : acts));
+  }
   badge();
 }
 
@@ -485,10 +511,10 @@ export function render(): void {
     return;
   }
   const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, state.kroger, kern.rev, kern.busy]);
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, state.kroger, kern.rev, panels.rev]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
-  const here = `${place} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort}`;
+  const here = `${place} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort} ${place === "kern" ? `${kern.open} ${panel()?.title ?? ""}` : ""}`;
   if (here === scope && state.find !== foundFor) {
     // Typing in the find box: show the matches at once, from the top, no motion.
     foundFor = state.find;
@@ -497,8 +523,14 @@ export function render(): void {
   }
   if (here === scope) return glide();
   foundFor = state.find;
+  const wasChat = scope.startsWith("kern ");
   scope = here;
   draw();
+  if (place === "kern") {
+    if (panel()) view.scrollTop = 0;
+    else arrive();
+    if (wasChat) return; // the first words of a new chat aren't a change of place
+  }
   if (!still.matches) view.animate([{ opacity: 0, transform: "translateY(6px)" }, {}], { duration: 180, easing: EASE });
 }
 
@@ -557,27 +589,9 @@ function wireFind(): void {
   view.addEventListener("touchmove", () => document.activeElement === query && query.blur(), { passive: true });
 }
 
-/** The box at the top of the Kern tab: where the keyboard never covers it, like the add box. */
-function wireAsk(): void {
-  ask.onsubmit = (event) => {
-    event.preventDefault();
-    const text = say.value;
-    if (!text.trim() || !canSend()) return;
-    say.value = "";
-    void send(text);
-  };
-  // "Remember this" puts the words here, to be read over and sent as the person's own.
-  onFill((text) => {
-    if (state.view !== "kern") show("kern");
-    say.value = text;
-    say.focus();
-    say.setSelectionRange(text.length, text.length);
-  });
-}
-
 export function wireAddBox(): void {
   wireFind();
-  wireAsk();
+  wireComposer(() => show("kern"));
   form.onsubmit = (event) => {
     event.preventDefault();
     add(input.value);

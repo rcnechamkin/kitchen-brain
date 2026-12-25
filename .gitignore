@@ -7,3 +7,6 @@ fixtures/costco/*.json
 fixtures/receipts/*.jpg
 fixtures/receipts/*.png
 fixtures/receipts/*.pdf
+__pycache__/
+*.pyc
+prof.out

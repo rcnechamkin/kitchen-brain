@@ -1,0 +1,59 @@
+{
+  "id": "tg-06",
+  "retailer": "target",
+  "purchasedAt": "2026-12-13",
+  "time": "09:58",
+  "receiptId": "102030720",
+  "subtotalCents": 2715,
+  "totalCents": 2939,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "DISH SOAP",
+      "qty": 1,
+      "size": "19OZ",
+      "priceCents": 369,
+      "code": "249-03-1002",
+      "item": "Dishwashing Soap",
+      "itemCertain": true
+    },
+    {
+      "name": "HAND SOAP",
+      "qty": 1,
+      "size": "11OZ",
+      "priceCents": 299,
+      "code": "249-03-1040",
+      "item": "Hand Soap",
+      "itemCertain": true
+    },
+    {
+      "name": "CLOROX WIPES",
+      "qty": 1,
+      "size": "75CT",
+      "priceCents": 449,
+      "code": "249-03-2201",
+      "item": "Clorox Wipes",
+      "itemCertain": true
+    },
+    {
+      "name": "GLASS CLEANER",
+      "qty": 1,
+      "size": "23OZ",
+      "priceCents": 299,
+      "code": "249-03-2211",
+      "item": "Glass Cleaner",
+      "itemCertain": true
+    },
+    {
+      "name": "RAZORS",
+      "qty": 1,
+      "size": "4CT",
+      "priceCents": 1299,
+      "code": "250-05-0066",
+      "item": "Razors",
+      "itemCertain": true
+    }
+  ]
+}

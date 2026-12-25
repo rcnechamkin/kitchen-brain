@@ -17,11 +17,12 @@ audio format: warmed files played since (hits) and files made on demand since (m
 
 Runs inside the home-assistant container (it has aiohttp); tts-warm.sh feeds it:
 stdin line 1 = HA token, line 2 = last run's state JSON (or {}), line 3 = Kitchen Brain
-API key (may be empty). Writes the new state to --state-out and a short report to stdout.
+API key (may be empty; no key set on the server = nothing is sent). A refused or missing key is
+fatal (exit 2, ERROR on stderr, nothing rendered, state untouched). Writes the new state to --state-out and a short report to stdout.
 """
 import argparse, asyncio, datetime as dt, hashlib, json, os, sys, time
 
-import aiohttp
+import kbauth
 
 HA = os.environ.get("HA_URL", "http://127.0.0.1:8123")
 KB = os.environ.get("KB_URL", "http://127.0.0.1:8600")
@@ -70,44 +71,57 @@ def timers():
     return [f"Timer set for {m} minutes" for m in list(range(1, 61)) + [90, 120]]
 
 
-async def kitchen(s, key, top):
-    """Kitchen Brain's sentences (src/voice.rs) for the stock items and the most-used ones."""
-    h = {"x-api-key": key} if key else {}
-    async with s.get(f"{KB}/api/v1/stock", headers=h) as r:
-        stock = await r.json()
-    async with s.get(f"{KB}/api/v1/lists", headers=h) as r:
-        lists = await r.json()
-    async with s.get(f"{KB}/api/v1/events", params={"limit": "5000"}, headers=h) as r:
-        events = await r.json()
+def kitchen(key, top):
+    """Kitchen Brain's sentences (src/voice.rs) for the stock items and the most-used ones.
+
+    Blocking (stdlib HTTP); main() runs it in a thread. Raises kbauth.KBError; a refused key
+    raises kbauth.KBAuthError on the first call, so nothing else is asked.
+    Returns (sentences, item count, number of "what does it say now" reads that failed)."""
+    stock = kbauth.expect_list(kbauth.get_json(f"{KB}/api/v1/stock", key), "stock", dict)
+    lists = kbauth.expect_list(kbauth.get_json(f"{KB}/api/v1/lists", key), "lists", dict)
+    events = kbauth.expect_list(kbauth.get_json(f"{KB}/api/v1/events", key, params={"limit": "5000"}), "events", dict)
     names = {l["id"]: l["name"] for l in lists}
     main = next((l["name"] for l in lists if l.get("main")), lists[0]["name"] if lists else None)
     count = {}
     for e in events:
         count[e["name"]] = count.get(e["name"], 0) + 1
     items = {i["name"]: [names[x] for x in i.get("usualListIds") or [] if x in names] for i in stock}
-    for n, _ in sorted(count.items(), key=lambda kv: -kv[1])[:top]:
+    busiest = {n for n, _ in sorted(count.items(), key=lambda kv: -kv[1])[:top]}
+    for n in busiest:
         items.setdefault(n, [])
     out = []
+    failed_reads = 0
+
+    def read(path, body):
+        """One of Kitchen Brain's "changes nothing" voice reads; a refused key stops the job."""
+        nonlocal failed_reads
+        try:
+            return kbauth.post_json(f"{KB}/api/v1/voice/{path}", body, key)["speech"]
+        except kbauth.KBAuthError:
+            raise
+        except (kbauth.KBError, KeyError, TypeError):
+            failed_reads += 1
+            return None
+
     for name, usual in sorted(items.items()):
         n = name.lower()
         out += [f"Yes, we have {n}.", f"We're running low on {n}.", f"No, we're out of {n}.",
                 f"Not sure. Nobody has marked {n} yet.", f"Okay, we have {n}.",
                 f"Okay, marked {n} as running low.", f"Okay, logged {n} as bought."]
-        for l in usual or ([main] if main else []):
+        # Usual stores for every item; for the most-used ones also every other store, because "add X to
+        # the Target list" names a store the item doesn't usually go to, and undo has its own wording.
+        stores = usual or ([main] if main else [])
+        if name in busiest:
+            stores = list(dict.fromkeys(stores + [l["name"] for l in lists]))
+        for l in stores:
             out += [f"Okay, added {n} to the {l} list.", f"You've already got {n} on the {l} list.",
-                    f"Okay, took {n} off the {l} list."]
+                    f"Okay, took {n} off the {l} list.", f"Okay, took {n} back off the {l} list."]
         # What "do we have X?" says right now (includes " Already on the Y list.").
-        async with s.post(f"{KB}/api/v1/voice/check", json={"item": name}, headers=h) as r:
-            if r.status == 200:
-                out.append((await r.json())["speech"])
-    async with s.post(f"{KB}/api/v1/voice/running-low", json={}, headers=h) as r:
-        if r.status == 200:
-            out.append((await r.json())["speech"])
+        out.append(read("check", {"item": name}))
+    out.append(read("running-low", {}))
     for l in lists:
-        async with s.post(f"{KB}/api/v1/voice/list", json={"item": "", "list": l["name"]}, headers=h) as r:
-            if r.status == 200:
-                out.append((await r.json())["speech"])
-    return out, len(items)
+        out.append(read("list", {"item": "", "list": l["name"]}))
+    return [x for x in out if x], len(items), failed_reads
 
 
 async def pipeline_tts(s, tok, pid):
@@ -115,7 +129,8 @@ async def pipeline_tts(s, tok, pid):
         await ws.receive_json()
         await ws.send_json({"type": "auth", "access_token": tok})
         if (await ws.receive_json())["type"] != "auth_ok":
-            sys.exit("HA token refused")
+            kbauth.log("Home Assistant refused the token")
+            sys.exit(kbauth.EXIT_HA)
         await ws.send_json({"id": 1, "type": "assist_pipeline/pipeline/get", "pipeline_id": pid})
         r = await ws.receive_json()
     if not r.get("success"):
@@ -152,14 +167,22 @@ async def main():
     tok = sys.stdin.readline().strip()
     state = json.loads(sys.stdin.readline() or "{}")
     key = sys.stdin.readline().strip()
+    key = kbauth.split_key_line(key) if key.startswith(kbauth.KEY_PREFIX) else key
+    if not tok:
+        kbauth.log("no Home Assistant token on stdin (is ~/.config/ha-ops/token empty?)")
+        sys.exit(kbauth.EXIT_HA)
 
+    import aiohttp
     async with aiohttp.ClientSession() as s:
         engine, language, voice = await pipeline_tts(s, tok, a.pipeline)
         options = dict(PUCK, **({"voice": voice} if voice else {}))
         oh = options_hash(options)
         before = hit_rate(state, oh, engine)
 
-        kitchen_lines, n_items = await kitchen(s, key, a.top)
+        try:
+            kitchen_lines, n_items, kb_failed = await asyncio.to_thread(kitchen, key, a.top)
+        except kbauth.KBError as e:
+            kbauth.die(e)
         sentences = list(dict.fromkeys(
             s_.strip() for s_ in FIXED + timers() + kitchen_lines + ([] if a.no_clock else clock()) if s_.strip()))
         if a.dry_run:
@@ -207,6 +230,8 @@ async def main():
              f"Engine {engine}, voice {voice}, language {language}, puck format (options {oh}).",
              f"{len(sentences)} sentences ({n_items} items): {made} rendered, {cached} already cached, "
              f"{failed} failed; {len(files)} files, {size:.1f} MB."]
+    if kb_failed:
+        lines.append(f"{kb_failed} Kitchen Brain voice reads failed, so those replies were not warmed.")
     if took:
         took.sort()
         lines.append(f"Render time per new sentence: median {1000 * took[len(took) // 2]:.0f} ms, "

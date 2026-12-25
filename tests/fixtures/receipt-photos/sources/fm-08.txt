@@ -1,0 +1,15 @@
+FRED MEYER
+Store 123  Made-Up Plaza
+Portland OR
+
+12/04/2026 09:40 AM
+TC# 4821 0093 1176 7302
+
+PASTA SAUCE 24 OZ                 2.99 F
+SPAGHETTI 16 OZ                   1.49 F
+PARMESAN CHEESE 5 OZ              4.59 F
+GARLIC                            0.69 F
+SUBTOTAL                            8.26
+TOTAL                               8.26
+VISA                                8.26
+THANK YOU FOR SHOPPING

@@ -1,0 +1,15 @@
+TARGET
+Store T-1234  Made-Up Mall
+Order # 102030998
+12/05/2026 03:20 PM
+
+249-06-1220 UP&UP PAPER TOWELS 6 ROLL 6.99 T
+249-06-1288 UP&UP TOILET PAPER 12 ROLL 10.99 T
+249-11-0031 TRASH BAGS 30 CT      8.49 T
+249-04-0912 LAUNDRY DETERGENT 92 OZ 13.99 T
+REDcard 5% Off                     -2.02
+Subtotal                           38.44
+Tax                                 3.34
+Total                              41.78
+REDCARD DEBIT                      41.78
+THANK YOU FOR SHOPPING

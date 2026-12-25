@@ -140,7 +140,7 @@ export interface EntryPatch {
 }
 
 /** A change made on this phone that the server has not confirmed yet. */
-export type Op =
+type OpBody =
   | { op: "add"; tmp: string; listId: string; item: string; quantity?: number }
   | { op: "check"; id: string; checked: boolean; at?: string }
   | { op: "del"; id: string }
@@ -165,6 +165,9 @@ export type Op =
   | { op: "recipe"; tmp?: string; id?: string; body: RecipeDraft }
   | { op: "recipeDel"; id: string }
   | { op: "examples" };
+
+/** A queued change. `rid` is chosen when it is queued and sent as X-Request-Id on every try, so a replay after a lost answer is recognised by the server. */
+export type Op = OpBody & { rid?: string };
 
 /** How one recipe line stands against the Pantry. */
 export type Need = "have" | "low" | "missing" | "check" | "untracked";
@@ -307,4 +310,109 @@ export interface CartReport {
   sent: string[];
   already: string[];
   needPick: string[];
+}
+
+/** A receipt line that waits for a person: what the receipt printed, and items it might mean. */
+export interface ReceiptLine {
+  id: string;
+  receiptId: string;
+  retailer: string;
+  purchasedAt: string;
+  name: string;
+  raw: string;
+  quantity: number;
+  size: string;
+  priceCents: number | null;
+  candidates: { id: string; name: string }[];
+}
+
+/** An answer the receipt review was asked to remember: a product, a store code or a printed name, and the item it means. */
+export interface ReceiptAlias {
+  kind: "gtin" | "code" | "name";
+  key: string;
+  itemId: string | null;
+  itemName: string | null;
+  confirmedBy: string;
+}
+
+export interface ReceiptReview {
+  total: number;
+  lines: ReceiptLine[];
+}
+
+// ---- Photo receipts (docs/receipts-photo-api.md) ----
+
+export type ScanState = "queued" | "reading" | "extracting" | "ready" | "failed" | "confirmed" | "discarded";
+
+export interface ScanItem {
+  id: string;
+  name: string;
+  how?: "name" | "gtin" | "alias";
+}
+
+export interface ScanLine {
+  n: number;
+  raw: string;
+  name: string;
+  quantity: number;
+  size: string;
+  priceCents: number | null;
+  code: string | null;
+  item: ScanItem | null;
+  certain: boolean;
+  candidates: { id: string; name: string }[];
+  flags: ("price" | "name" | "arithmetic" | "model")[];
+  onList: { list: string } | null;
+  ignored: boolean;
+}
+
+export interface ScanProposal {
+  retailer: string | null;
+  purchasedAt: string | null;
+  time: string | null;
+  totalCents: number | null;
+  subtotalCents: number | null;
+  sumCents: number;
+  checks: { store: "ok" | "missing"; date: "ok" | "missing" | "odd"; arithmetic: "ok" | "off" | "unknown" };
+  model: "off" | "used" | "failed" | "skipped";
+  sameTrip: { receiptId: string; retailer: string; purchasedAt: string; lines: number } | null;
+  lines: ScanLine[];
+}
+
+export interface ScanView {
+  id: string;
+  state: ScanState;
+  step: string;
+  createdAt: string;
+  error: string | null;
+  receiptId: string | null;
+  proposal: ScanProposal | null;
+}
+
+export interface CaptureInfo {
+  enabled: boolean;
+  reason: string | null;
+  maxBytes: number;
+}
+
+export type ConfirmLine =
+  | { n: number; action: "item"; itemId: string; name?: string; quantity?: number; priceCents?: number | null; remember?: boolean }
+  | { n: number; action: "ignore"; remember?: boolean }
+  | { n: number; action: "new"; itemName: string; name?: string; quantity?: number; priceCents?: number | null };
+
+export interface ConfirmBody {
+  retailer: string | null;
+  purchasedAt: string | null;
+  time: string | null;
+  totalCents: number | null;
+  lines: ConfirmLine[];
+}
+
+export interface ConfirmResult {
+  receiptId: string;
+  duplicate: boolean;
+  counts: { bought: number; covered: number; ignored: number; created: number };
+  ticked: string[];
+  stocked: string[];
+  lines: { n: number; status: "bought" | "covered" | "ignored"; item: { id: string; name: string } | null }[];
 }

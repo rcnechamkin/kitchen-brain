@@ -1,0 +1,59 @@
+{
+  "id": "mk-02",
+  "retailer": "pike_and_poplar_growers",
+  "purchasedAt": "2026-11-28",
+  "time": null,
+  "receiptId": null,
+  "subtotalCents": null,
+  "totalCents": 1700,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "Squash",
+      "qty": 1,
+      "size": "",
+      "priceCents": 400,
+      "code": null,
+      "item": "Butternut squash",
+      "itemCertain": false
+    },
+    {
+      "name": "Carrots",
+      "qty": 1,
+      "size": "",
+      "priceCents": 300,
+      "code": null,
+      "item": "Carrot",
+      "itemCertain": true
+    },
+    {
+      "name": "Garlic",
+      "qty": 1,
+      "size": "",
+      "priceCents": 200,
+      "code": null,
+      "item": "Garlic",
+      "itemCertain": true
+    },
+    {
+      "name": "Potatoes",
+      "qty": 1,
+      "size": "",
+      "priceCents": 500,
+      "code": null,
+      "item": "Potato",
+      "itemCertain": true
+    },
+    {
+      "name": "Leeks",
+      "qty": 1,
+      "size": "",
+      "priceCents": 300,
+      "code": null,
+      "item": "Leek",
+      "itemCertain": true
+    }
+  ]
+}

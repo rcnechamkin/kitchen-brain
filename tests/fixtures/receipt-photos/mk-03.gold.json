@@ -1,0 +1,50 @@
+{
+  "id": "mk-03",
+  "retailer": "green_hollow_farm",
+  "purchasedAt": "2026-12-12",
+  "time": null,
+  "receiptId": null,
+  "subtotalCents": null,
+  "totalCents": 2400,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 1,
+  "lines": [
+    {
+      "name": "Apples",
+      "qty": 1,
+      "size": "3lb",
+      "priceCents": 600,
+      "code": null,
+      "item": "Apple",
+      "itemCertain": true
+    },
+    {
+      "name": "Pears",
+      "qty": 1,
+      "size": "2lb",
+      "priceCents": 500,
+      "code": null,
+      "item": "Pear",
+      "itemCertain": true
+    },
+    {
+      "name": "Cider",
+      "qty": 1,
+      "size": "",
+      "priceCents": 800,
+      "code": null,
+      "item": null,
+      "itemCertain": false
+    },
+    {
+      "name": "Pumpkin",
+      "qty": 1,
+      "size": "",
+      "priceCents": 500,
+      "code": null,
+      "item": "Pumpkin",
+      "itemCertain": true
+    }
+  ]
+}

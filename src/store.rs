@@ -7,6 +7,7 @@
 //!   * listing something and buying it within minutes is a purchase, not a run-out
 //!   * taking something off a list long after listing it means we don't need it after all
 //!   * ticking an item off takes it off the other store's list too
+//!
 //! Every real change of state is also written to `item_events`, which is
 //! what the buying-frequency and run-out numbers are computed from.
 
@@ -281,7 +282,11 @@ const SHOPPING_FOR: &str = "1 hour";
 /// 404 unless the row exists.
 async fn require(tx: &mut PgConnection, table: &str, id: Uuid, missing: &'static str) -> AppResult<()> {
     let found: bool = sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)")).bind(id).fetch_one(tx).await?;
-    if found { Ok(()) } else { Err(AppError::NotFound(missing)) }
+    if found {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(missing))
+    }
 }
 
 pub async fn lists(db: &PgPool) -> AppResult<Vec<ListSummary>> {
@@ -309,14 +314,16 @@ fn store_name(raw: &str) -> AppResult<&str> {
 }
 
 async fn name_free(tx: &mut PgConnection, table: &str, name: &str, except: Option<Uuid>, taken: &'static str) -> AppResult<()> {
-    let found: bool = sqlx::query_scalar(&format!(
-        "SELECT EXISTS (SELECT 1 FROM {table} WHERE lower(name) = lower($1) AND id IS DISTINCT FROM $2)"
-    ))
-    .bind(name)
-    .bind(except)
-    .fetch_one(&mut *tx)
-    .await?;
-    if found { Err(AppError::Invalid(taken)) } else { Ok(()) }
+    let found: bool = sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE lower(name) = lower($1) AND id IS DISTINCT FROM $2)"))
+        .bind(name)
+        .bind(except)
+        .fetch_one(&mut *tx)
+        .await?;
+    if found {
+        Err(AppError::Invalid(taken))
+    } else {
+        Ok(())
+    }
 }
 
 /// Swap a row with the one before (-1) or after (+1) it in `position` order.
@@ -398,11 +405,8 @@ pub struct DeletedList {
 pub async fn delete_list(db: &PgPool, id: Uuid, configured: &str) -> AppResult<DeletedList> {
     let main = main_list(db, configured).await?;
     let mut tx = db.begin().await?;
-    let (name, position): (String, i32) = sqlx::query_as("SELECT name, position FROM lists WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(AppError::NotFound("no such list"))?;
+    let (name, position): (String, i32) =
+        sqlx::query_as("SELECT name, position FROM lists WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?.ok_or(AppError::NotFound("no such list"))?;
     if main.id == id {
         return Err(AppError::Invalid("the main store can't be deleted; make another store the main one first"));
     }
@@ -450,19 +454,16 @@ pub async fn create_category(db: &PgPool, raw: &str, position: Option<i32>, item
     name_free(&mut tx, "categories", name, None, "there is already a category with that name").await?;
     let at: i32 = match position {
         Some(p) => p,
-        None => sqlx::query_scalar(
-            "SELECT COALESCE((SELECT position FROM categories WHERE name = $1), (SELECT COALESCE(max(position), -1) + 1 FROM categories))",
-        )
-        .bind(OTHER)
-        .fetch_one(&mut *tx)
-        .await?,
+        None => {
+            sqlx::query_scalar("SELECT COALESCE((SELECT position FROM categories WHERE name = $1), (SELECT COALESCE(max(position), -1) + 1 FROM categories))")
+                .bind(OTHER)
+                .fetch_one(&mut *tx)
+                .await?
+        }
     };
     sqlx::query("UPDATE categories SET position = position + 1 WHERE position >= $1").bind(at).execute(&mut *tx).await?;
-    let category: Category = sqlx::query_as("INSERT INTO categories (name, position) VALUES ($1, $2) RETURNING id, name, position")
-        .bind(name)
-        .bind(at)
-        .fetch_one(&mut *tx)
-        .await?;
+    let category: Category =
+        sqlx::query_as("INSERT INTO categories (name, position) VALUES ($1, $2) RETURNING id, name, position").bind(name).bind(at).fetch_one(&mut *tx).await?;
     sqlx::query("UPDATE items SET category_id = $1 WHERE id = ANY($2)").bind(category.id).bind(items).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(category)
@@ -503,12 +504,10 @@ pub async fn delete_category(db: &PgPool, id: Uuid) -> AppResult<Deleted> {
     if gone.name == OTHER {
         return Err(AppError::Invalid("Other can't be deleted"));
     }
-    let moved: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT i.id FROM items i JOIN aisles a ON a.id = i.aisle_id WHERE {EFFECTIVE_CATEGORY} = $1"
-    ))
-    .bind(id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let moved: Vec<Uuid> = sqlx::query_scalar(&format!("SELECT i.id FROM items i JOIN aisles a ON a.id = i.aisle_id WHERE {EFFECTIVE_CATEGORY} = $1"))
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM categories WHERE id = $1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Deleted { name: gone.name, position: gone.position, moved })
@@ -516,27 +515,23 @@ pub async fn delete_category(db: &PgPool, id: Uuid) -> AppResult<Deleted> {
 
 /// Which category an aisle's things are in (None = Other).
 pub async fn set_aisle_category(db: &PgPool, aisle_id: Uuid, category_id: Option<Uuid>) -> AppResult<()> {
-    let set = sqlx::query(
-        "UPDATE aisles SET category_id = $2 WHERE id = $1 AND ($2 IS NULL OR EXISTS (SELECT 1 FROM categories WHERE id = $2))",
-    )
-    .bind(aisle_id)
-    .bind(category_id)
-    .execute(db)
-    .await?
-    .rows_affected();
-    if set == 0 { Err(AppError::NotFound("no such aisle or category")) } else { Ok(()) }
+    let set = sqlx::query("UPDATE aisles SET category_id = $2 WHERE id = $1 AND ($2 IS NULL OR EXISTS (SELECT 1 FROM categories WHERE id = $2))")
+        .bind(aisle_id)
+        .bind(category_id)
+        .execute(db)
+        .await?
+        .rows_affected();
+    if set == 0 {
+        Err(AppError::NotFound("no such aisle or category"))
+    } else {
+        Ok(())
+    }
 }
 
 pub async fn list(db: &PgPool, list_id: Uuid) -> AppResult<ListDetail> {
-    let head: ListSummary = sqlx::query_as("SELECT id, name FROM lists WHERE id = $1")
-        .bind(list_id)
-        .fetch_optional(db)
-        .await?
-        .ok_or(AppError::NotFound("no such list"))?;
-    let items = sqlx::query_as(&format!("{} WHERE e.list_id = $1 ORDER BY e.added_at", entry_sql("e.list_id")))
-        .bind(list_id)
-        .fetch_all(db)
-        .await?;
+    let head: ListSummary =
+        sqlx::query_as("SELECT id, name FROM lists WHERE id = $1").bind(list_id).fetch_optional(db).await?.ok_or(AppError::NotFound("no such list"))?;
+    let items = sqlx::query_as(&format!("{} WHERE e.list_id = $1 ORDER BY e.added_at", entry_sql("e.list_id"))).bind(list_id).fetch_all(db).await?;
     // Waiting on another store's list, buyable here, and not on this list already.
     // One line per item (the first store in tab order), in this store's walk.
     let others: Vec<Entry> = sqlx::query_as(&format!(
@@ -584,7 +579,11 @@ async fn aisle_name_free(tx: &mut PgConnection, name: &str, except: Option<Uuid>
         .bind(except)
         .fetch_one(&mut *tx)
         .await?;
-    if taken { Err(AppError::Invalid("there is already an aisle with that name")) } else { Ok(()) }
+    if taken {
+        Err(AppError::Invalid("there is already an aisle with that name"))
+    } else {
+        Ok(())
+    }
 }
 
 /// A new aisle, just before Other (or at `position`, to put a deleted one back), with
@@ -595,17 +594,16 @@ pub async fn create_aisle(db: &PgPool, raw: &str, position: Option<i32>, items: 
     aisle_name_free(&mut tx, name, None).await?;
     let at: i32 = match position {
         Some(p) => p,
-        None => sqlx::query_scalar("SELECT COALESCE((SELECT position FROM aisles WHERE name = $1), (SELECT COALESCE(max(position), -1) + 1 FROM aisles))")
-            .bind(OTHER)
-            .fetch_one(&mut *tx)
-            .await?,
+        None => {
+            sqlx::query_scalar("SELECT COALESCE((SELECT position FROM aisles WHERE name = $1), (SELECT COALESCE(max(position), -1) + 1 FROM aisles))")
+                .bind(OTHER)
+                .fetch_one(&mut *tx)
+                .await?
+        }
     };
     sqlx::query("UPDATE aisles SET position = position + 1 WHERE position >= $1").bind(at).execute(&mut *tx).await?;
-    let aisle: Aisle = sqlx::query_as("INSERT INTO aisles (name, position) VALUES ($1, $2) RETURNING id, name, position")
-        .bind(name)
-        .bind(at)
-        .fetch_one(&mut *tx)
-        .await?;
+    let aisle: Aisle =
+        sqlx::query_as("INSERT INTO aisles (name, position) VALUES ($1, $2) RETURNING id, name, position").bind(name).bind(at).fetch_one(&mut *tx).await?;
     sqlx::query("UPDATE items SET aisle_id = $1 WHERE id = ANY($2)").bind(aisle.id).bind(items).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(aisle)
@@ -630,12 +628,11 @@ pub async fn update_aisle(db: &PgPool, id: Uuid, name: Option<&str>, shift: Opti
     if let Some(step) = shift.filter(|s| *s != 0) {
         let order = if step < 0 { "DESC" } else { "ASC" };
         let cmp = if step < 0 { "<" } else { ">" };
-        let neighbour: Option<Aisle> = sqlx::query_as(&format!(
-            "SELECT id, name, position FROM aisles WHERE position {cmp} $1 ORDER BY position {order} LIMIT 1"
-        ))
-        .bind(current.position)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let neighbour: Option<Aisle> =
+            sqlx::query_as(&format!("SELECT id, name, position FROM aisles WHERE position {cmp} $1 ORDER BY position {order} LIMIT 1"))
+                .bind(current.position)
+                .fetch_optional(&mut *tx)
+                .await?;
         if let Some(n) = neighbour {
             sqlx::query("UPDATE aisles SET position = $2 WHERE id = $1").bind(n.id).bind(current.position).execute(&mut *tx).await?;
             sqlx::query("UPDATE aisles SET position = $2 WHERE id = $1").bind(id).bind(n.position).execute(&mut *tx).await?;
@@ -666,13 +663,11 @@ pub async fn delete_aisle(db: &PgPool, id: Uuid) -> AppResult<Deleted> {
     if gone.name == OTHER {
         return Err(AppError::Invalid("Other can't be deleted"));
     }
-    let moved: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE items SET aisle_id = (SELECT id FROM aisles WHERE name = $2) WHERE aisle_id = $1 RETURNING id",
-    )
-    .bind(id)
-    .bind(OTHER)
-    .fetch_all(&mut *tx)
-    .await?;
+    let moved: Vec<Uuid> = sqlx::query_scalar("UPDATE items SET aisle_id = (SELECT id FROM aisles WHERE name = $2) WHERE aisle_id = $1 RETURNING id")
+        .bind(id)
+        .bind(OTHER)
+        .fetch_all(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM aisles WHERE id = $1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Deleted { name: gone.name, position: gone.position, moved })
@@ -695,8 +690,7 @@ async fn find_heard(tx: &mut PgConnection, raw: &str) -> AppResult<Option<(Uuid,
     if let Some(found) = find_item(&mut *tx, raw).await? {
         return Ok(Some(found));
     }
-    let all: Vec<(Uuid, String, Option<Uuid>)> =
-        sqlx::query_as("SELECT id, name, usual_list_id FROM items").fetch_all(&mut *tx).await?;
+    let all: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as("SELECT id, name, usual_list_id FROM items").fetch_all(&mut *tx).await?;
     let names: Vec<String> = all.iter().map(|(_, name, _)| name.clone()).collect();
     Ok(names::closest(raw, &names).map(|at| all[at].clone()))
 }
@@ -721,22 +715,17 @@ async fn state_from_log(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()> {
 /// need it after all: it goes back to what it was before (low, or have).
 async fn after_unlisted(tx: &mut PgConnection, item_id: Uuid, who: &str) -> AppResult<()> {
     let still_listed: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM list_entries WHERE item_id = $1 AND NOT checked)")
-            .bind(item_id)
-            .fetch_one(&mut *tx)
-            .await?;
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM list_entries WHERE item_id = $1 AND NOT checked)").bind(item_id).fetch_one(&mut *tx).await?;
     if still_listed {
         return Ok(());
     }
     if forget_fresh_out(tx, item_id).await? {
         return state_from_log(tx, item_id).await;
     }
-    let before: Option<String> = sqlx::query_scalar(
-        "SELECT kind FROM item_events WHERE item_id = $1 AND kind <> 'OUT' ORDER BY at DESC, id DESC LIMIT 1",
-    )
-    .bind(item_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let before: Option<String> = sqlx::query_scalar("SELECT kind FROM item_events WHERE item_id = $1 AND kind <> 'OUT' ORDER BY at DESC, id DESC LIMIT 1")
+        .bind(item_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     let (state, kind) = if before.as_deref() == Some("LOW") { (Stock::Low, "LOW") } else { (Stock::Stocked, "HAVE") };
     if set_state(tx, item_id, state).await? {
         record(tx, item_id, kind, Source::App, None, who).await?;
@@ -747,33 +736,27 @@ async fn after_unlisted(tx: &mut PgConnection, item_id: Uuid, who: &str) -> AppR
 /// Drop the item's newest event if it is a pantry mark (or run-out) from the last few
 /// minutes: a change of mind replaces it rather than adding to the history.
 async fn forget_fresh_mark(tx: &mut PgConnection, item_id: Uuid) -> AppResult<bool> {
-    let forgotten = sqlx::query(&format!(
-        "DELETE FROM item_events WHERE kind IN ('OUT', 'LOW', 'HAVE') AND at > now() - interval '{UNDO_WINDOW}' AND id = {LATEST}"
-    ))
-    .bind(item_id)
-    .execute(tx)
-    .await?
-    .rows_affected();
+    let forgotten =
+        sqlx::query(&format!("DELETE FROM item_events WHERE kind IN ('OUT', 'LOW', 'HAVE') AND at > now() - interval '{UNDO_WINDOW}' AND id = {LATEST}"))
+            .bind(item_id)
+            .execute(tx)
+            .await?
+            .rows_affected();
     Ok(forgotten > 0)
 }
 
 /// Drop the item's newest event if it is an OUT from the last few minutes.
 async fn forget_fresh_out(tx: &mut PgConnection, item_id: Uuid) -> AppResult<bool> {
-    let forgotten = sqlx::query(&format!(
-        "DELETE FROM item_events WHERE kind = 'OUT' AND at > now() - interval '{UNDO_WINDOW}' AND id = {LATEST}"
-    ))
-    .bind(item_id)
-    .execute(tx)
-    .await?
-    .rows_affected();
+    let forgotten = sqlx::query(&format!("DELETE FROM item_events WHERE kind = 'OUT' AND at > now() - interval '{UNDO_WINDOW}' AND id = {LATEST}"))
+        .bind(item_id)
+        .execute(tx)
+        .await?
+        .rows_affected();
     Ok(forgotten > 0)
 }
 
 async fn latest_kind(tx: &mut PgConnection, item_id: Uuid) -> AppResult<Option<String>> {
-    Ok(sqlx::query_scalar("SELECT kind FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1")
-        .bind(item_id)
-        .fetch_optional(tx)
-        .await?)
+    Ok(sqlx::query_scalar("SELECT kind FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1").bind(item_id).fetch_optional(tx).await?)
 }
 
 pub async fn item_names(db: &PgPool) -> AppResult<Vec<String>> {
@@ -815,22 +798,13 @@ async fn record(tx: &mut PgConnection, item_id: Uuid, kind: &str, source: Source
 
 /// Put an item on a list (un-checking it if it was in the cart) and mark it OUT.
 /// A new line gets `quantity`, else the item's usual quantity.
-async fn put_on_list(
-    tx: &mut PgConnection,
-    list_id: Uuid,
-    item_id: Uuid,
-    source: Source,
-    who: &str,
-    quantity: Option<i32>,
-) -> AppResult<(&'static str, Uuid)> {
+async fn put_on_list(tx: &mut PgConnection, list_id: Uuid, item_id: Uuid, source: Source, who: &str, quantity: Option<i32>) -> AppResult<(&'static str, Uuid)> {
     let existing: Option<(Uuid, bool)> =
-        sqlx::query_as("SELECT id, checked FROM list_entries WHERE list_id = $1 AND item_id = $2")
-            .bind(list_id)
-            .bind(item_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+        sqlx::query_as("SELECT id, checked FROM list_entries WHERE list_id = $1 AND item_id = $2").bind(list_id).bind(item_id).fetch_optional(&mut *tx).await?;
     let outcome = match existing {
         Some((id, false)) => {
+            // Someone else asked for it too: a new row version, so an earlier add is no longer "as it was left".
+            sqlx::query("UPDATE list_entries SET quantity = quantity WHERE id = $1").bind(id).execute(&mut *tx).await?;
             if let Some(quantity) = quantity {
                 sqlx::query("UPDATE list_entries SET quantity = $2 WHERE id = $1").bind(id).bind(quantity).execute(&mut *tx).await?;
             }
@@ -850,8 +824,11 @@ async fn put_on_list(
         }
         None => {
             let id: Uuid = sqlx::query_scalar(
+                // Two phones (or a phone and a voice) can add the same thing at the same instant: both see no line, both insert.
+                // The second waits for the first and then lands here, on the line that is now there, instead of failing on the unique key.
                 "INSERT INTO list_entries (list_id, item_id, added_by, quantity)
-                 SELECT $1, $2, $3, COALESCE($4, usual_quantity) FROM items WHERE id = $2 RETURNING id",
+                 SELECT $1, $2, $3, COALESCE($4, usual_quantity) FROM items WHERE id = $2
+                 ON CONFLICT (list_id, item_id) DO UPDATE SET quantity = COALESCE($4, list_entries.quantity) RETURNING id",
             )
             .bind(list_id)
             .bind(item_id)
@@ -885,29 +862,37 @@ pub async fn add(
     let variants = names::variants(raw);
     let mut tx = db.begin().await?;
     let found = if matches!(source, Source::Voice) { find_heard(&mut tx, raw).await? } else { find_item(&mut tx, raw).await? };
-    let known = found.is_some();
+    let mut known = found.is_some();
     let usual: Option<ListSummary> = match (named, &found) {
-        (None, Some((_, _, Some(usual_id)))) => {
-            sqlx::query_as("SELECT id, name FROM lists WHERE id = $1").bind(usual_id).fetch_optional(&mut *tx).await?
-        }
+        (None, Some((_, _, Some(usual_id)))) => sqlx::query_as("SELECT id, name FROM lists WHERE id = $1").bind(usual_id).fetch_optional(&mut *tx).await?,
         _ => None,
     };
     let list = named.or(usual.as_ref()).unwrap_or(fallback);
     let item_id = match found {
         Some((id, _, _)) => id,
-        None => new_item(&mut tx, raw, &variants[0]).await?,
+        None => {
+            let (id, made) = new_item(&mut tx, raw, &variants[0]).await?;
+            // Two requests for the same new name at once: the loser lands on the winner's item, which is not new to it.
+            known |= !made;
+            id
+        }
     };
+    // An Undo may be taking this item's line off right now: wait for it, then add.
+    lock_item(&mut tx, item_id).await?;
     let (result, entry_id) = put_on_list(&mut tx, list.id, item_id, source, who, quantity).await?;
     let item: Entry = sqlx::query_as(&format!("{} WHERE e.id = $1", entry_sql("e.list_id"))).bind(entry_id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Added { result, list: list.name.clone(), item, known })
 }
 
-async fn new_item(tx: &mut PgConnection, raw: &str, key: &str) -> AppResult<Uuid> {
+/// The item for a new name, and whether THIS call made it (`false`: a simultaneous request made it first and this
+/// one found it; xmax is 0 only on a fresh insert).
+async fn new_item(tx: &mut PgConnection, raw: &str, key: &str) -> AppResult<(Uuid, bool)> {
     let aisle = guess_aisle(tx, raw).await?;
-    Ok(sqlx::query_scalar(
+    Ok(sqlx::query_as(
         "INSERT INTO items (name, name_key, aisle_id)
-         VALUES ($1, $2, COALESCE($3, (SELECT id FROM aisles WHERE name = 'Other'))) RETURNING id",
+         VALUES ($1, $2, COALESCE($3, (SELECT id FROM aisles WHERE name = 'Other')))
+         ON CONFLICT (name_key) DO UPDATE SET name_key = EXCLUDED.name_key RETURNING id, (xmax = 0) AS made",
     )
     .bind(names::display(raw))
     .bind(key)
@@ -922,7 +907,7 @@ pub async fn keep(db: &PgPool, raw: &str) -> AppResult<Staple> {
     let mut tx = db.begin().await?;
     let item_id = match find_item(&mut tx, raw).await? {
         Some((id, _, _)) => id,
-        None => new_item(&mut tx, raw, &names::variants(raw)[0]).await?,
+        None => new_item(&mut tx, raw, &names::variants(raw)[0]).await?.0,
     };
     sqlx::query("UPDATE items SET is_staple = true WHERE id = $1").bind(item_id).execute(&mut *tx).await?;
     let staple = sqlx::query_as(&format!("{STAPLE} WHERE i.id = $1")).bind(item_id).fetch_one(&mut *tx).await?;
@@ -976,37 +961,93 @@ async fn teach(tx: &mut PgConnection, name: &str, aisle_id: Uuid) -> AppResult<(
 
 /// Two words that settle it before any single word does.
 const AISLE_PAIRS: &[(&str, &str, &str)] = &[
-    ("cat", "food", "Pets"), ("dog", "food", "Pets"), ("cat", "treat", "Pets"), ("dog", "treat", "Pets"),
-    ("dish", "soap", "Cleaning"), ("hand", "soap", "Personal care"), ("trash", "bag", "Cleaning"),
-    ("paper", "towel", "Paper goods"), ("paper", "plate", "Paper goods"), ("hot", "dog", "Deli"),
+    ("cat", "food", "Pets"),
+    ("dog", "food", "Pets"),
+    ("cat", "treat", "Pets"),
+    ("dog", "treat", "Pets"),
+    ("dish", "soap", "Cleaning"),
+    ("hand", "soap", "Personal care"),
+    ("trash", "bag", "Cleaning"),
+    ("paper", "towel", "Paper goods"),
+    ("paper", "plate", "Paper goods"),
+    ("hot", "dog", "Deli"),
 ];
 
 /// Words that say which aisle a thing belongs in, whatever else its name says.
 /// Checked from the last word back, since the last word is usually what the thing is
 /// ("dish soap" is soap; "frozen" and "canned" up front win outright).
 const AISLE_WORDS: &[(&str, &str)] = &[
-    ("frozen", "Frozen"), ("canned", "Cans & jars"),
-    ("bleach", "Cleaning"), ("cleaner", "Cleaning"), ("disinfectant", "Cleaning"), ("wipe", "Cleaning"),
-    ("sponge", "Cleaning"), ("scrubber", "Cleaning"), ("trash", "Cleaning"), ("garbage", "Cleaning"),
-    ("dish", "Cleaning"), ("dishwasher", "Cleaning"), ("swiffer", "Cleaning"), ("mop", "Cleaning"),
-    ("detergent", "Laundry"), ("softener", "Laundry"), ("laundry", "Laundry"), ("dryer", "Laundry"),
+    ("frozen", "Frozen"),
+    ("canned", "Cans & jars"),
+    ("bleach", "Cleaning"),
+    ("cleaner", "Cleaning"),
+    ("disinfectant", "Cleaning"),
+    ("wipe", "Cleaning"),
+    ("sponge", "Cleaning"),
+    ("scrubber", "Cleaning"),
+    ("trash", "Cleaning"),
+    ("garbage", "Cleaning"),
+    ("dish", "Cleaning"),
+    ("dishwasher", "Cleaning"),
+    ("swiffer", "Cleaning"),
+    ("mop", "Cleaning"),
+    ("detergent", "Laundry"),
+    ("softener", "Laundry"),
+    ("laundry", "Laundry"),
+    ("dryer", "Laundry"),
     ("stain", "Laundry"),
-    ("tissue", "Paper goods"), ("napkin", "Paper goods"), ("towel", "Paper goods"), ("toilet", "Paper goods"),
-    ("foil", "Paper goods"), ("plastic", "Paper goods"), ("ziploc", "Paper goods"), ("parchment", "Paper goods"),
-    ("shampoo", "Personal care"), ("conditioner", "Personal care"), ("soap", "Personal care"),
-    ("deodorant", "Personal care"), ("lotion", "Personal care"), ("toothpaste", "Personal care"),
-    ("toothbrush", "Personal care"), ("floss", "Personal care"), ("mouthwash", "Personal care"),
-    ("razor", "Personal care"), ("sunscreen", "Personal care"), ("tampon", "Personal care"),
-    ("medicine", "Pharmacy"), ("vitamin", "Pharmacy"), ("ibuprofen", "Pharmacy"), ("tylenol", "Pharmacy"),
-    ("advil", "Pharmacy"), ("bandage", "Pharmacy"), ("allergy", "Pharmacy"), ("cough", "Pharmacy"),
-    ("litter", "Pets"), ("kibble", "Pets"),
-    ("dressing", "Condiments"), ("relish", "Condiments"), ("pickle", "Condiments"),
-    ("cereal", "Breakfast & spreads"), ("oatmeal", "Breakfast & spreads"), ("syrup", "Breakfast & spreads"),
-    ("jelly", "Breakfast & spreads"), ("pancake", "Breakfast & spreads"),
-    ("chip", "Snacks"), ("cracker", "Snacks"), ("juice", "Drinks"), ("soda", "Drinks"),
-    ("seltzer", "Drinks"), ("coffee", "Drinks"), ("tea", "Drinks"),
-    ("cheese", "Dairy"), ("yogurt", "Dairy"), ("milk", "Dairy"), ("creamer", "Dairy"),
-    ("sauce", "Sauces"), ("seasoning", "Spices"), ("spice", "Spices"),
+    ("tissue", "Paper goods"),
+    ("napkin", "Paper goods"),
+    ("towel", "Paper goods"),
+    ("toilet", "Paper goods"),
+    ("foil", "Paper goods"),
+    ("plastic", "Paper goods"),
+    ("ziploc", "Paper goods"),
+    ("parchment", "Paper goods"),
+    ("shampoo", "Personal care"),
+    ("conditioner", "Personal care"),
+    ("soap", "Personal care"),
+    ("deodorant", "Personal care"),
+    ("lotion", "Personal care"),
+    ("toothpaste", "Personal care"),
+    ("toothbrush", "Personal care"),
+    ("floss", "Personal care"),
+    ("mouthwash", "Personal care"),
+    ("razor", "Personal care"),
+    ("sunscreen", "Personal care"),
+    ("tampon", "Personal care"),
+    ("medicine", "Pharmacy"),
+    ("vitamin", "Pharmacy"),
+    ("ibuprofen", "Pharmacy"),
+    ("tylenol", "Pharmacy"),
+    ("advil", "Pharmacy"),
+    ("bandage", "Pharmacy"),
+    ("allergy", "Pharmacy"),
+    ("cough", "Pharmacy"),
+    ("litter", "Pets"),
+    ("kibble", "Pets"),
+    ("dressing", "Condiments"),
+    ("relish", "Condiments"),
+    ("pickle", "Condiments"),
+    ("cereal", "Breakfast & spreads"),
+    ("oatmeal", "Breakfast & spreads"),
+    ("syrup", "Breakfast & spreads"),
+    ("jelly", "Breakfast & spreads"),
+    ("pancake", "Breakfast & spreads"),
+    ("chip", "Snacks"),
+    ("cracker", "Snacks"),
+    ("juice", "Drinks"),
+    ("soda", "Drinks"),
+    ("seltzer", "Drinks"),
+    ("coffee", "Drinks"),
+    ("tea", "Drinks"),
+    ("cheese", "Dairy"),
+    ("yogurt", "Dairy"),
+    ("milk", "Dairy"),
+    ("creamer", "Dairy"),
+    ("sauce", "Sauces"),
+    ("seasoning", "Spices"),
+    ("spice", "Spices"),
 ];
 
 /// A brand-new item's aisle: what moving things by hand has taught it (`teach`), else a telling word in its name (see `AISLE_WORDS`), else the
@@ -1018,23 +1059,17 @@ async fn guess_aisle(tx: &mut PgConnection, raw: &str) -> AppResult<Option<Uuid>
     // What this household taught it comes first.
     let phrases = lesson_phrases(&words);
     if !phrases.is_empty() {
-        let taught: Option<Uuid> = sqlx::query_scalar(
-            "SELECT aisle_id FROM aisle_lessons WHERE phrase = ANY($1) ORDER BY array_position($1, phrase) LIMIT 1",
-        )
-        .bind(&phrases)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let taught: Option<Uuid> = sqlx::query_scalar("SELECT aisle_id FROM aisle_lessons WHERE phrase = ANY($1) ORDER BY array_position($1, phrase) LIMIT 1")
+            .bind(&phrases)
+            .fetch_optional(&mut *tx)
+            .await?;
         if taught.is_some() {
             return Ok(taught);
         }
     }
     let told = |w: &String| AISLE_WORDS.iter().find(|(k, _)| k == w).map(|(_, a)| *a);
     let pair = words.windows(2).rev().find_map(|p| AISLE_PAIRS.iter().find(|(a, b, _)| p[0] == *a && p[1] == *b).map(|(_, _, aisle)| *aisle));
-    let by_word = words
-        .first()
-        .and_then(|w| told(w).filter(|a| *a == "Frozen" || *a == "Cans & jars"))
-        .or(pair)
-        .or_else(|| words.iter().rev().find_map(told));
+    let by_word = words.first().and_then(|w| told(w).filter(|a| *a == "Frozen" || *a == "Cans & jars")).or(pair).or_else(|| words.iter().rev().find_map(told));
     if let Some(aisle) = by_word {
         let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM aisles WHERE name = $1").bind(aisle).fetch_optional(&mut *tx).await?;
         if id.is_some() {
@@ -1062,6 +1097,7 @@ async fn guess_aisle(tx: &mut PgConnection, raw: &str) -> AppResult<Option<Uuid>
 /// put down to that store. The line itself stays on its own list.
 pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, at: Option<Uuid>) -> AppResult<()> {
     let mut tx = db.begin().await?;
+    lock_entry_item(&mut tx, entry_id).await?;
     let changed: Option<(Uuid, Uuid)> = sqlx::query_as(
         "UPDATE list_entries SET checked = $2, checked_at = CASE WHEN $2 THEN now() END, checked_by = CASE WHEN $2 THEN $3 ELSE '' END
          WHERE id = $1 AND checked <> $2 RETURNING item_id, list_id",
@@ -1081,15 +1117,15 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, 
     };
     if checked {
         // Typed in at the store and put straight in the cart: we never ran out of it.
+        // A receipt already logged this very trip (its BOUGHT is the item's newest event, before any fresh run-out is dropped): the tick adds nothing.
+        let covered = receipt_has_it(&mut tx, item_id).await?;
         forget_fresh_out(&mut tx, item_id).await?;
         set_state(&mut tx, item_id, Stock::Stocked).await?;
-        record(&mut tx, item_id, "BOUGHT", Source::App, Some(list_id), who).await?;
+        if !covered {
+            record(&mut tx, item_id, "BOUGHT", Source::App, Some(list_id), who).await?;
+        }
         // Bought here, so it is no longer needed from the other store.
-        sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND id <> $2 AND NOT checked")
-            .bind(item_id)
-            .bind(entry_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND id <> $2 AND NOT checked").bind(item_id).bind(entry_id).execute(&mut *tx).await?;
         if !who.is_empty() {
             sqlx::query(&format!(
                 "INSERT INTO shopping (who, list_id, until) VALUES ($1, $2, now() + interval '{SHOPPING_FOR}')
@@ -1103,7 +1139,8 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, 
         }
     } else {
         // An un-check is an undo, not a new run-out: take the purchase back out of the log.
-        sqlx::query(&format!("DELETE FROM item_events WHERE kind = 'BOUGHT' AND id = {LATEST}"))
+        // (never a receipt's purchase: that one is taken back with the receipt)
+        sqlx::query(&format!("DELETE FROM item_events WHERE kind = 'BOUGHT' AND source <> 'receipt' AND id = {LATEST}"))
             .bind(item_id)
             .execute(&mut *tx)
             .await?;
@@ -1121,11 +1158,9 @@ pub async fn set_checked(db: &PgPool, entry_id: Uuid, checked: bool, who: &str, 
 /// Clearing a bought item just tidies the list; removing an unbought one may be an undo.
 pub async fn delete_entry(db: &PgPool, entry_id: Uuid, who: &str) -> AppResult<()> {
     let mut tx = db.begin().await?;
+    lock_entry_item(&mut tx, entry_id).await?;
     let gone: Option<(Uuid, bool)> =
-        sqlx::query_as("DELETE FROM list_entries WHERE id = $1 RETURNING item_id, checked")
-            .bind(entry_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+        sqlx::query_as("DELETE FROM list_entries WHERE id = $1 RETURNING item_id, checked").bind(entry_id).fetch_optional(&mut *tx).await?;
     if let Some((item_id, false)) = gone {
         after_unlisted(&mut tx, item_id, who).await?;
     }
@@ -1143,15 +1178,13 @@ pub async fn update_entry(db: &PgPool, entry_id: Uuid, quantity: Option<i32>, no
         return Err(AppError::Invalid("note must be 80 characters or fewer"));
     }
     let mut tx = db.begin().await?;
-    let found = sqlx::query(
-        "UPDATE list_entries SET quantity = COALESCE($2, quantity), note = COALESCE($3, note) WHERE id = $1",
-    )
-    .bind(entry_id)
-    .bind(quantity)
-    .bind(note.map(str::trim))
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    let found = sqlx::query("UPDATE list_entries SET quantity = COALESCE($2, quantity), note = COALESCE($3, note) WHERE id = $1")
+        .bind(entry_id)
+        .bind(quantity)
+        .bind(note.map(str::trim))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     if found == 0 {
         return Err(AppError::NotFound("no such entry"));
     }
@@ -1167,11 +1200,7 @@ pub async fn update_entry(db: &PgPool, entry_id: Uuid, quantity: Option<i32>, no
         .await?
         .rows_affected();
         if moved == 0 {
-            sqlx::query("DELETE FROM list_entries WHERE id = $1 AND list_id <> $2")
-                .bind(entry_id)
-                .bind(list_id)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query("DELETE FROM list_entries WHERE id = $1 AND list_id <> $2").bind(entry_id).bind(list_id).execute(&mut *tx).await?;
         }
     }
     tx.commit().await?;
@@ -1187,20 +1216,12 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
             return Err(AppError::Invalid("item must be 1-120 characters"));
         }
         let key = names::key(name);
-        let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM items WHERE name_key = $1 AND id <> $2)")
-            .bind(&key)
-            .bind(item_id)
-            .fetch_one(&mut *tx)
-            .await?;
+        let taken: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM items WHERE name_key = $1 AND id <> $2)").bind(&key).bind(item_id).fetch_one(&mut *tx).await?;
         if taken {
             return Err(AppError::Invalid("there is already an item with that name"));
         }
-        sqlx::query("UPDATE items SET name = $2, name_key = $3 WHERE id = $1")
-            .bind(item_id)
-            .bind(name)
-            .bind(&key)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query("UPDATE items SET name = $2, name_key = $3 WHERE id = $1").bind(item_id).bind(name).bind(&key).execute(&mut *tx).await?;
     }
     if let Some(aisle_id) = patch.aisle_id {
         let moved = sqlx::query("UPDATE items SET aisle_id = $2 WHERE id = $1 AND EXISTS (SELECT 1 FROM aisles WHERE id = $2)")
@@ -1231,14 +1252,12 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
             .await?;
     }
     if let Some(category) = patch.category_id {
-        let set = sqlx::query(
-            "UPDATE items SET category_id = $2 WHERE id = $1 AND ($2 IS NULL OR EXISTS (SELECT 1 FROM categories WHERE id = $2))",
-        )
-        .bind(item_id)
-        .bind(category)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        let set = sqlx::query("UPDATE items SET category_id = $2 WHERE id = $1 AND ($2 IS NULL OR EXISTS (SELECT 1 FROM categories WHERE id = $2))")
+            .bind(item_id)
+            .bind(category)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
         if set == 0 {
             return Err(AppError::NotFound("no such category"));
         }
@@ -1254,20 +1273,14 @@ pub async fn update_item(db: &PgPool, item_id: Uuid, patch: ItemPatch) -> AppRes
         if known as usize != ids.len() {
             return Err(AppError::NotFound("no such list"));
         }
-        sqlx::query("UPDATE items SET usual_list_ids = $2, usual_list_id = ($2::uuid[])[1] WHERE id = $1")
-            .bind(item_id)
-            .bind(&ids)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query("UPDATE items SET usual_list_ids = $2, usual_list_id = ($2::uuid[])[1] WHERE id = $1").bind(item_id).bind(&ids).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(())
 }
 
 pub async fn pantry(db: &PgPool) -> AppResult<Vec<Staple>> {
-    Ok(sqlx::query_as(&format!("{STAPLE} WHERE i.is_staple OR i.stock_state = 'LOW' ORDER BY a.position, i.name"))
-        .fetch_all(db)
-        .await?)
+    Ok(sqlx::query_as(&format!("{STAPLE} WHERE i.is_staple OR i.stock_state = 'LOW' ORDER BY a.position, i.name")).fetch_all(db).await?)
 }
 
 /// Pantry tap. OUT also puts it on its usual list (else `default_list`); the others take it
@@ -1281,11 +1294,11 @@ pub async fn set_stock(db: &PgPool, item_id: Uuid, state: Stock, default_list: &
 }
 
 async fn set_stock_in(tx: &mut PgConnection, item_id: Uuid, state: Stock, default_list: Uuid, source: Source, who: &str) -> AppResult<()> {
-    let found: Option<(Option<Uuid>,)> =
-        sqlx::query_as("SELECT usual_list_id FROM items WHERE id = $1").bind(item_id).fetch_optional(&mut *tx).await?;
+    let found: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT usual_list_id FROM items WHERE id = $1").bind(item_id).fetch_optional(&mut *tx).await?;
     let Some((usual,)) = found else {
         return Err(AppError::NotFound("no such item"));
     };
+    lock_item(&mut *tx, item_id).await?;
     if forget_fresh_mark(&mut *tx, item_id).await? {
         state_from_log(&mut *tx, item_id).await?;
     }
@@ -1320,9 +1333,11 @@ pub async fn restock(db: &PgPool, item_id: Uuid, how: Restock, source: Source, w
 async fn restock_in(tx: &mut PgConnection, item_id: Uuid, how: Restock, source: Source, who: &str) -> AppResult<()> {
     let kind = if how == Restock::Bought { "BOUGHT" } else { "HAVE" };
     require(&mut *tx, "items", item_id, "no such item").await?;
+    lock_item(&mut *tx, item_id).await?;
     sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked").bind(item_id).execute(&mut *tx).await?;
     let repeat: bool = sqlx::query_scalar(&format!(
-        "SELECT COALESCE((SELECT kind = $2 AND at > now() - interval '{UNDO_WINDOW}'
+        "SELECT COALESCE((SELECT (kind = $2 AND at > now() - interval '{UNDO_WINDOW}')
+                                 OR (kind = 'BOUGHT' AND $2 = 'BOUGHT' AND source = 'receipt' AND at > now() - interval '{RECEIPT_WINDOW}')
                           FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1), FALSE)"
     ))
     .bind(item_id)
@@ -1335,6 +1350,164 @@ async fn restock_in(tx: &mut PgConnection, item_id: Uuid, how: Restock, source: 
         record(&mut *tx, item_id, kind, source, None, who).await?;
     }
     Ok(())
+}
+
+/// How far either side of a receipt's time a purchase somebody logged by hand (a list
+/// tick-off, "Bought", voice, the assistant) is taken to be the same purchase. A receipt
+/// with only a date is placed at noon, so the same-day trip is always inside.
+pub const RECEIPT_WINDOW: &str = "1 day";
+
+/// What a receipt line did to the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiptBuy {
+    /// A BOUGHT event was written (its id), and the list line it ticked off, if the item was on a list.
+    Recorded(i64, Option<Uuid>),
+    /// That purchase was already logged by a person (the id of that event): nothing changed.
+    Covered(i64),
+}
+
+/// A purchase read off a receipt, at the receipt's own time. Same rules as every purchase:
+/// BOUGHT in the log, the item STOCKED, its unbought list lines gone. Two differences, because
+/// a receipt arrives after the fact:
+///   * a BOUGHT from a person, or from another receipt (the same trip read twice), within
+///     `RECEIPT_WINDOW` of the receipt is the same purchase, so the receipt adds nothing (no
+///     second BOUGHT, no change of state);
+///   * a receipt older than the item's newest event goes into the history only: a run-out
+///     said since means the stock state is already newer than the receipt.
+///
+/// The caller has matched the item with certainty; this never guesses.
+pub async fn bought_from_receipt(tx: &mut PgConnection, item_id: Uuid, at: DateTime<Utc>, list_id: Option<Uuid>) -> AppResult<ReceiptBuy> {
+    require(&mut *tx, "items", item_id, "no such item").await?;
+    lock_item(&mut *tx, item_id).await?;
+    // A purchase is never in the future (a date-only receipt is read as noon): a later event would be hidden behind it.
+    let at = at.min(Utc::now());
+    let covered: Option<i64> = sqlx::query_scalar(&format!(
+        "SELECT id FROM item_events
+          WHERE item_id = $1 AND kind = 'BOUGHT'
+            AND at BETWEEN $2 - interval '{RECEIPT_WINDOW}' AND $2 + interval '{RECEIPT_WINDOW}'
+          ORDER BY abs(extract(epoch FROM at - $2)), id LIMIT 1"
+    ))
+    .bind(item_id)
+    .bind(at)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = covered {
+        return Ok(ReceiptBuy::Covered(id));
+    }
+    let newest: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT max(at) FROM item_events WHERE item_id = $1").bind(item_id).fetch_one(&mut *tx).await?;
+    let id: i64 =
+        sqlx::query_scalar("INSERT INTO item_events (item_id, kind, source, list_id, who, at) VALUES ($1, 'BOUGHT', 'receipt', $2, '', $3) RETURNING id")
+            .bind(item_id)
+            .bind(list_id)
+            .bind(at)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query("UPDATE items SET last_bought_at = (SELECT max(at) FROM item_events WHERE item_id = $1 AND kind = 'BOUGHT') WHERE id = $1")
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+    let mut ticked = None;
+    if newest.is_none_or(|n| at >= n) {
+        ticked = tick_for_receipt(&mut *tx, item_id, list_id).await?;
+        set_state(&mut *tx, item_id, Stock::Stocked).await?;
+    }
+    Ok(ReceiptBuy::Recorded(id, ticked))
+}
+
+/// One purchase at a time per item: a receipt, a tick-off and a "Bought" that arrive together
+/// (the same trip from two sources, two phones) see each other instead of both writing.
+/// Take it before touching the item's row or its list lines: two callers that take them in a
+/// different order wait for each other, and Postgres ends one of them.
+pub(crate) async fn lock_item(tx: &mut PgConnection, item_id: Uuid) -> AppResult<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 33))").bind(item_id.to_string()).execute(tx).await?;
+    Ok(())
+}
+
+/// `lock_item` for the item a list line is for. A line that is gone locks nothing.
+async fn lock_entry_item(tx: &mut PgConnection, entry_id: Uuid) -> AppResult<()> {
+    let item: Option<Uuid> = sqlx::query_scalar("SELECT item_id FROM list_entries WHERE id = $1").bind(entry_id).fetch_optional(&mut *tx).await?;
+    match item {
+        Some(item) => lock_item(tx, item).await,
+        None => Ok(()),
+    }
+}
+
+/// The item's newest event is a purchase a receipt logged within `RECEIPT_WINDOW`: a tick-off or "Bought" now is that trip.
+async fn receipt_has_it(tx: &mut PgConnection, item_id: Uuid) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT COALESCE((SELECT kind = 'BOUGHT' AND source = 'receipt' AND at > now() - interval '{RECEIPT_WINDOW}'
+                          FROM item_events WHERE item_id = $1 ORDER BY at DESC, id DESC LIMIT 1), FALSE)"
+    ))
+    .bind(item_id)
+    .fetch_one(tx)
+    .await?)
+}
+
+/// A purchase from a receipt ticks the item's list line (the one on the receipt's store first) like a tick-off
+/// does, and drops its unticked twins on other lists. Returns the line it ticked.
+async fn tick_for_receipt(tx: &mut PgConnection, item_id: Uuid, list_id: Option<Uuid>) -> AppResult<Option<Uuid>> {
+    let entry: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM list_entries WHERE item_id = $1 AND NOT checked ORDER BY (list_id IS NOT DISTINCT FROM $2) DESC, added_at LIMIT 1")
+            .bind(item_id)
+            .bind(list_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(entry) = entry else { return Ok(None) };
+    sqlx::query("UPDATE list_entries SET checked = TRUE, checked_at = now() WHERE id = $1").bind(entry).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND id <> $2 AND NOT checked").bind(item_id).bind(entry).execute(&mut *tx).await?;
+    Ok(Some(entry))
+}
+
+/// Take back one purchase a receipt logged: the event goes, the list line it ticked is unticked and the
+/// item's state follows what is left in its history. A line someone else un-ticked or removed meanwhile is left alone.
+/// False when there was nothing to take back (the event is gone, or it was not a receipt's but a person's tick-off).
+pub async fn undo_receipt_purchase(tx: &mut PgConnection, item_id: Uuid, event_id: i64, entry: Option<Uuid>) -> AppResult<bool> {
+    lock_item(&mut *tx, item_id).await?;
+    let gone = sqlx::query("DELETE FROM item_events WHERE id = $1 AND source = 'receipt'").bind(event_id).execute(&mut *tx).await?.rows_affected();
+    if gone == 0 {
+        return Ok(false);
+    }
+    if let Some(entry) = entry {
+        sqlx::query("UPDATE list_entries SET checked = FALSE, checked_at = NULL WHERE id = $1 AND checked").bind(entry).execute(&mut *tx).await?;
+    }
+    state_from_log(&mut *tx, item_id).await?;
+    Ok(true)
+}
+
+/// An item for a name a person typed in the receipt review: the one that exists (exact name or plural), else a new one
+/// with a guessed aisle. Returns its id and whether it was made now.
+pub async fn item_for_receipt(tx: &mut PgConnection, raw: &str) -> AppResult<(Uuid, bool)> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.chars().count() > 120 || raw.chars().any(char::is_control) {
+        return Err(AppError::Invalid("item must be 1-120 characters"));
+    }
+    if let Some((id, _, _)) = find_item(&mut *tx, raw).await? {
+        return Ok((id, false));
+    }
+    let (id, _) = new_item(&mut *tx, raw, &names::variants(raw)[0]).await?;
+    Ok((id, true))
+}
+
+/// Catalog items for the receipt review's "choose an item": names, plurals and prefixes; no query = the most bought.
+pub async fn search_items(db: &PgPool, q: &str) -> AppResult<Vec<(Uuid, String)>> {
+    let key = names::key(q);
+    if key.is_empty() {
+        return Ok(sqlx::query_as(
+            "SELECT i.id, i.name FROM items i LEFT JOIN item_events e ON e.item_id = i.id AND e.kind = 'BOUGHT' GROUP BY i.id ORDER BY count(e.id) DESC, i.name LIMIT 20",
+        )
+        .fetch_all(db)
+        .await?);
+    }
+    let like = format!("%{}%", key.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    Ok(sqlx::query_as(
+        "SELECT id, name FROM items WHERE name_key LIKE $1 OR name_key = ANY($2)
+          ORDER BY (name_key = $3) DESC, (name_key LIKE $3 || '%') DESC, length(name_key), name LIMIT 20",
+    )
+    .bind(like)
+    .bind(names::variants(&key))
+    .bind(&key)
+    .fetch_all(db)
+    .await?)
 }
 
 /// First-time setup: every staple nobody has marked yet is assumed to be in the house.
@@ -1369,6 +1542,17 @@ pub async fn bought_by_name(db: &PgPool, raw: &str) -> AppResult<Option<String>>
     Ok(Some(name))
 }
 
+/// Every item's lookup key (for checking words of a spoken list against the catalog). Read-only.
+pub async fn item_keys(db: &PgPool) -> AppResult<std::collections::HashSet<String>> {
+    let keys: Vec<String> = sqlx::query_scalar("SELECT name_key FROM items").fetch_all(db).await?;
+    Ok(keys.into_iter().collect())
+}
+
+/// Does voice know an item by this heard name? Read-only.
+pub async fn heard_known(db: &PgPool, raw: &str) -> AppResult<bool> {
+    Ok(item_by_name(db, raw).await?.is_some())
+}
+
 async fn item_by_name(db: &PgPool, raw: &str) -> AppResult<Option<(Uuid, String)>> {
     let mut conn = db.acquire().await?;
     Ok(find_heard(&mut conn, raw).await?.map(|(id, name, _)| (id, name)))
@@ -1401,9 +1585,7 @@ pub async fn look_by_name(db: &PgPool, raw: &str) -> AppResult<Option<Look>> {
 /// Voice "what's running low?": names marked Low, and names marked Out, A-Z.
 pub async fn low_and_out(db: &PgPool) -> AppResult<(Vec<String>, Vec<String>)> {
     let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT name, stock_state FROM items WHERE stock_state IN ('LOW', 'OUT') ORDER BY lower(name)")
-            .fetch_all(db)
-            .await?;
+        sqlx::query_as("SELECT name, stock_state FROM items WHERE stock_state IN ('LOW', 'OUT') ORDER BY lower(name)").fetch_all(db).await?;
     let pick = |state: &str| rows.iter().filter(|(_, s)| s == state).map(|(n, _)| n.clone()).collect();
     Ok((pick("LOW"), pick("OUT")))
 }
@@ -1435,15 +1617,12 @@ pub async fn remove_by_name(db: &PgPool, raw: &str, list_id: Option<Uuid>) -> Ap
 /// Not on that list itself, but read out there (on another store's list, and it can be
 /// bought at this one): taking it off "this" list takes that line off.
 async fn remove_shown_here(tx: &mut PgConnection, item_id: Uuid, list_id: Uuid) -> AppResult<u64> {
-    Ok(sqlx::query(&format!(
-        "DELETE FROM list_entries e USING items i WHERE i.id = e.item_id AND e.item_id = $1 AND NOT e.checked AND {}",
-        sold_at(2)
-    ))
-    .bind(item_id)
-    .bind(list_id)
-    .execute(tx)
-    .await?
-    .rows_affected())
+    Ok(sqlx::query(&format!("DELETE FROM list_entries e USING items i WHERE i.id = e.item_id AND e.item_id = $1 AND NOT e.checked AND {}", sold_at(2)))
+        .bind(item_id)
+        .bind(list_id)
+        .execute(tx)
+        .await?
+        .rows_affected())
 }
 
 /// What voice "move X to the Y list" did.
@@ -1476,22 +1655,14 @@ pub async fn move_by_name(db: &PgPool, raw: &str, to: &ListSummary, who: &str) -
         Moved::Already(name)
     } else if let Some((entry, _, from)) = open.first() {
         // A checked line already on the target list would block the move: drop it first.
-        sqlx::query("DELETE FROM list_entries WHERE list_id = $1 AND item_id = $2 AND checked")
-            .bind(to.id)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query("DELETE FROM list_entries WHERE list_id = $1 AND item_id = $2 AND checked").bind(to.id).bind(id).execute(&mut *tx).await?;
         sqlx::query("UPDATE list_entries SET list_id = $2 WHERE id = $1").bind(entry).bind(to.id).execute(&mut *tx).await?;
         Moved::Moved { name, from: from.clone() }
     } else {
         put_on_list(&mut tx, to.id, id, Source::Voice, who, None).await?;
         Moved::Added(name)
     };
-    sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked AND list_id <> $2")
-        .bind(id)
-        .bind(to.id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query("DELETE FROM list_entries WHERE item_id = $1 AND NOT checked AND list_id <> $2").bind(id).bind(to.id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(done)
 }
@@ -1639,21 +1810,16 @@ pub async fn save_set(db: &PgPool, name: &str, items: &[String]) -> AppResult<Se
         return Err(AppError::Invalid("name must be 1-60 characters"));
     }
     let mut tx = db.begin().await?;
-    let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sets (name, name_key) VALUES ($1, $2) ON CONFLICT (name_key) DO UPDATE SET name = EXCLUDED.name RETURNING id",
-    )
-    .bind(name)
-    .bind(names::key(name))
-    .fetch_one(&mut *tx)
-    .await?;
+    let id: Uuid =
+        sqlx::query_scalar("INSERT INTO sets (name, name_key) VALUES ($1, $2) ON CONFLICT (name_key) DO UPDATE SET name = EXCLUDED.name RETURNING id")
+            .bind(name)
+            .bind(names::key(name))
+            .fetch_one(&mut *tx)
+            .await?;
     sqlx::query("DELETE FROM set_items WHERE set_id = $1").bind(id).execute(&mut *tx).await?;
     for raw in items {
         if let Some((item_id, _, _)) = find_item(&mut tx, raw).await? {
-            sqlx::query("INSERT INTO set_items (set_id, item_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-                .bind(id)
-                .bind(item_id)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query("INSERT INTO set_items (set_id, item_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(id).bind(item_id).execute(&mut *tx).await?;
         }
     }
     let set: Set = sqlx::query_as(
@@ -1808,6 +1974,14 @@ async fn match_name(tx: &mut PgConnection, raw: &str) -> AppResult<Found> {
     if picks.is_empty() {
         return Ok(Found::Unknown);
     }
+    // Each statement sees what has been committed by the time it starts. A simultaneous request may have made THIS
+    // very item after the exact lookup above missed it and before the listing was read: the listing then holds it
+    // as a "near" name and Kern would ask the person "did you mean <the name they just said>?". Whatever is in the
+    // listing was committed before the listing was read, so one more exact lookup now finds it (race found by the
+    // sprint 2 loop test `the_loser_of_a_simultaneous_create_does_not_report_created`, ~1 in 5 under CPU load).
+    if let Some((id, _, _)) = find_item(&mut *tx, raw).await? {
+        return Ok(Found::Item(id));
+    }
     let mut out = Vec::with_capacity(picks.len());
     for at in picks {
         out.push(item_now(&mut *tx, all[at].0).await?);
@@ -1870,8 +2044,10 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
         // question first, even with create: "dishwashr pods" must not become a twin
         // of Dishwasher Pods.
         (Found::Unknown, Some(raw)) if c.create && c.action == Action::Out => {
-            created = true;
-            Some(new_item(&mut tx, raw, &names::variants(raw)[0]).await?)
+            let (id, made) = new_item(&mut tx, raw, &names::variants(raw)[0]).await?;
+            // The loser of a simultaneous create did not create it: it reports the winner's item, not "created".
+            created = made;
+            Some(id)
         }
         (Found::Ask(near), _) => {
             let reply = json!({ "requestId": c.request_id, "replayed": false, "outcome": "ask", "action": c.action,
@@ -1889,17 +2065,44 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
     let before = item_now(&mut tx, item_id).await?;
     let logged_before = events_for(&mut tx, item_id).await?;
     let mut list = None;
+    let mut line = None;
     match c.action {
         Action::Out => {
             let usual: Option<ListSummary> = match c.list {
                 Some(_) => None,
-                None => sqlx::query_as("SELECT l.id, l.name FROM lists l JOIN items i ON i.usual_list_id = l.id WHERE i.id = $1")
-                    .bind(item_id)
-                    .fetch_optional(&mut *tx)
-                    .await?,
+                None => {
+                    sqlx::query_as("SELECT l.id, l.name FROM lists l JOIN items i ON i.usual_list_id = l.id WHERE i.id = $1")
+                        .bind(item_id)
+                        .fetch_optional(&mut *tx)
+                        .await?
+                }
             };
             let target = c.list.or(usual.as_ref()).unwrap_or(c.default_list);
-            put_on_list(&mut tx, target.id, item_id, Source::Assistant, c.who, c.quantity).await?;
+            // Serialise with ticks and removals of this item while the line is looked at and written.
+            lock_item(&mut tx, item_id).await?;
+            let was: Option<LineBefore> = sqlx::query_as(
+                "SELECT checked, checked_at, checked_by, added_at, added_by, quantity FROM list_entries WHERE list_id = $1 AND item_id = $2 FOR UPDATE",
+            )
+            .bind(target.id)
+            .bind(item_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let (_, entry_id) = put_on_list(&mut tx, target.id, item_id, Source::Assistant, c.who, c.quantity).await?;
+            let made = match &was {
+                None => "added",
+                Some(w) if w.checked => "unchecked",
+                Some(_) => "already",
+            };
+            line = Some(made);
+            if made != "already" {
+                let version: String = sqlx::query_scalar("SELECT xmin::text FROM list_entries WHERE id = $1").bind(entry_id).fetch_one(&mut *tx).await?;
+                let kept = MadeLine { entry_id, item_id, version, before: before.state.clone(), was };
+                sqlx::query("UPDATE applied_requests SET undo = $2::jsonb WHERE request_id = $1")
+                    .bind(c.request_id)
+                    .bind(serde_json::to_string(&kept).unwrap_or_default())
+                    .execute(&mut *tx)
+                    .await?;
+            }
             list = Some(target.name.clone());
         }
         Action::Low => set_stock_in(&mut tx, item_id, Stock::Low, c.default_list.id, Source::Assistant, c.who).await?,
@@ -1909,19 +2112,114 @@ pub async fn apply_change(db: &PgPool, c: Change<'_>) -> AppResult<Value> {
     let logged = events_for(&mut tx, item_id).await? - logged_before;
     let after = item_now(&mut tx, item_id).await?;
     let changed = created || logged != 0 || after.state != before.state || after.lists != before.lists;
-    let reply = json!({
+    let mut reply = json!({
         "requestId": c.request_id, "replayed": false, "outcome": "applied", "action": c.action,
         "item": after, "before": before.state, "changed": changed, "created": created, "list": list,
         "logged": logged, "candidates": [],
     });
+    // "added" | "unchecked" (it was in the cart) | "already" (someone had it waiting): only the first two can be undone.
+    if let Some(line) = line {
+        reply["line"] = json!(line);
+    }
     keep_reply(tx, c.request_id, reply).await
+}
+
+/// The list line as it was before an add un-ticked it.
+#[derive(Serialize, serde::Deserialize, FromRow)]
+struct LineBefore {
+    checked: bool,
+    checked_at: Option<chrono::DateTime<chrono::Utc>>,
+    checked_by: String,
+    added_at: chrono::DateTime<chrono::Utc>,
+    added_by: String,
+    quantity: i32,
+}
+
+#[derive(Serialize, serde::Deserialize)]
+struct MadeLine {
+    entry_id: Uuid,
+    item_id: Uuid,
+    /// The row's `xmin` right after the add: any later write to the line changes it.
+    version: String,
+    before: String,
+    was: Option<LineBefore>,
+}
+
+/// Takes back one add made under request id `of`, and only while its line is exactly as that add left it:
+///   outcome "undone":  the line is gone (or ticked again, if the add had un-ticked it) and the pantry mark the add
+///                      made is taken back if it is still the item's latest;
+///   outcome "changed": someone edited, ticked or asked for the line since: nothing is touched;
+///   outcome "gone":    the line is already off the list, or `of` made nothing that can be undone;
+///   outcome "expired": more than 10 minutes ago.
+/// Once per `request_id` (the same record as `/inventory`).
+pub async fn undo_add_request(db: &PgPool, request_id: &str, request: &Value, of: &str) -> AppResult<Value> {
+    let mut tx = db.begin().await?;
+    if let Some(reply) = claim_request(&mut tx, request_id, request).await? {
+        return Ok(reply);
+    }
+    let reply = |outcome: &str, item: Option<String>| json!({ "requestId": request_id, "replayed": false, "outcome": outcome, "item": item });
+    let kept: Option<(Option<String>, bool)> =
+        sqlx::query_as(&format!("SELECT undo::text, at > now() - interval '{UNDO_WINDOW}' FROM applied_requests WHERE request_id = $1 FOR UPDATE"))
+            .bind(of)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((Some(made), fresh)) = kept else { return keep_reply(tx, request_id, reply("gone", None)).await };
+    let Ok(made) = serde_json::from_str::<MadeLine>(&made) else { return keep_reply(tx, request_id, reply("gone", None)).await };
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM items WHERE id = $1").bind(made.item_id).fetch_optional(&mut *tx).await?;
+    if !fresh {
+        return keep_reply(tx, request_id, reply("expired", name)).await;
+    }
+    lock_item(&mut tx, made.item_id).await?;
+    let now: Option<(String, chrono::DateTime<chrono::Utc>)> =
+        sqlx::query_as("SELECT xmin::text, added_at FROM list_entries WHERE id = $1 FOR UPDATE").bind(made.entry_id).fetch_optional(&mut *tx).await?;
+    let Some((version, added_at)) = now else { return keep_reply(tx, request_id, reply("gone", name)).await };
+    if version != made.version {
+        return keep_reply(tx, request_id, reply("changed", name)).await;
+    }
+    match &made.was {
+        None => {
+            sqlx::query("DELETE FROM list_entries WHERE id = $1").bind(made.entry_id).execute(&mut *tx).await?;
+        }
+        Some(w) => {
+            sqlx::query("UPDATE list_entries SET checked = $2, checked_at = $3, checked_by = $4, added_at = $5, added_by = $6, quantity = $7 WHERE id = $1")
+                .bind(made.entry_id)
+                .bind(w.checked)
+                .bind(w.checked_at)
+                .bind(&w.checked_by)
+                .bind(w.added_at)
+                .bind(&w.added_by)
+                .bind(w.quantity)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    // The run-out the add logged was written in its transaction, so it carries the line's own time. Take it back only
+    // while it is still the latest thing that happened to the item and nobody else is waiting for it.
+    let still_listed: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM list_entries WHERE item_id = $1 AND NOT checked)").bind(made.item_id).fetch_one(&mut *tx).await?;
+    if !still_listed {
+        let taken = sqlx::query(&format!("DELETE FROM item_events WHERE kind = 'OUT' AND source = 'assistant' AND at = $2 AND id = {LATEST}"))
+            .bind(made.item_id)
+            .bind(added_at)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if taken > 0 {
+            sqlx::query("UPDATE items SET stock_state = $2, state_changed_at = now() WHERE id = $1")
+                .bind(made.item_id)
+                .bind(&made.before)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    keep_reply(tx, request_id, reply("undone", name)).await
 }
 
 /// Claims a request id for this transaction. `Some(reply)` = seen before with the
 /// same body: the first reply, marked `replayed`, and nothing is to change. The same
 /// id with another body is a conflict. A second request with the same id waits here
 /// for the first to finish.
-async fn claim_request(tx: &mut PgConnection, request_id: &str, request: &Value) -> AppResult<Option<Value>> {
+pub(crate) async fn claim_request(tx: &mut PgConnection, request_id: &str, request: &Value) -> AppResult<Option<Value>> {
     sqlx::query("DELETE FROM applied_requests WHERE at < now() - interval '30 days'").execute(&mut *tx).await?;
     let claimed = sqlx::query(
         "INSERT INTO applied_requests (request_id, request, reply) VALUES ($1, $2::jsonb, '{}')
@@ -1937,10 +2235,7 @@ async fn claim_request(tx: &mut PgConnection, request_id: &str, request: &Value)
         return Ok(None);
     }
     let (before, reply): (String, String) =
-        sqlx::query_as("SELECT request::text, reply::text FROM applied_requests WHERE request_id = $1")
-            .bind(request_id)
-            .fetch_one(&mut *tx)
-            .await?;
+        sqlx::query_as("SELECT request::text, reply::text FROM applied_requests WHERE request_id = $1").bind(request_id).fetch_one(&mut *tx).await?;
     let before: Value = serde_json::from_str(&before).unwrap_or(Value::Null);
     if before != *request {
         return Err(AppError::Conflict("request id was already used for a different change"));
@@ -1965,11 +2260,8 @@ pub async fn remove_from_list(db: &PgPool, request_id: &str, request: &Value, li
     if let Some(reply) = claim_request(&mut tx, request_id, request).await? {
         return Ok(reply);
     }
-    let list: ListSummary = sqlx::query_as("SELECT id, name FROM lists WHERE id = $1")
-        .bind(list_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(AppError::NotFound("no such list"))?;
+    let list: ListSummary =
+        sqlx::query_as("SELECT id, name FROM lists WHERE id = $1").bind(list_id).fetch_optional(&mut *tx).await?.ok_or(AppError::NotFound("no such list"))?;
     let (mut removed, mut not_on_list, mut ask, mut unknown) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut seen: Vec<Uuid> = Vec::new();
     for raw in items {
@@ -2006,12 +2298,45 @@ pub async fn remove_from_list(db: &PgPool, request_id: &str, request: &Value, li
     keep_reply(tx, request_id, reply).await
 }
 
-async fn keep_reply(mut tx: sqlx::Transaction<'_, sqlx::Postgres>, request_id: &str, reply: Value) -> AppResult<Value> {
-    sqlx::query("UPDATE applied_requests SET reply = $2::jsonb WHERE request_id = $1")
-        .bind(request_id)
-        .bind(reply.to_string())
-        .execute(&mut *tx)
-        .await?;
+/// For callers that do slow work (a network call) between claiming and answering: the claim is its own short
+/// transaction, committed at once, so no connection or row lock is held meanwhile. The caller must serialise
+/// same-id requests itself (the cart holds `send_turn`). `Some(reply)` is the first answer, as `claim_request`.
+/// A claim with no reply yet, found while the caller holds that turn, can only be left by a crash or a lost
+/// write after the work was done: it is taken over (the work itself skips what it already did).
+pub(crate) async fn claim_for_send(db: &PgPool, request_id: &str, request: &Value) -> AppResult<Option<Value>> {
+    let mut tx = db.begin().await?;
+    match claim_request(&mut tx, request_id, request).await? {
+        Some(first) if first.get("requestId").is_some() => {
+            tx.commit().await?;
+            Ok(Some(first))
+        }
+        Some(_) => {
+            // Same body, no reply kept: take it over.
+            sqlx::query("UPDATE applied_requests SET at = now() WHERE request_id = $1").bind(request_id).execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(None)
+        }
+        None => {
+            tx.commit().await?;
+            Ok(None)
+        }
+    }
+}
+
+/// Records the reply of a claim made by `claim_for_send`.
+pub(crate) async fn finish_request(db: &PgPool, request_id: &str, reply: Value) -> AppResult<()> {
+    sqlx::query("UPDATE applied_requests SET reply = $2::jsonb WHERE request_id = $1").bind(request_id).bind(reply.to_string()).execute(db).await?;
+    Ok(())
+}
+
+/// Forgets a claim whose work failed, so the same id can be tried again. Best effort: a claim left behind is
+/// taken over by the next try (see `claim_for_send`).
+pub(crate) async fn release_request(db: &PgPool, request_id: &str) {
+    let _ = sqlx::query("DELETE FROM applied_requests WHERE request_id = $1 AND reply = '{}'::jsonb").bind(request_id).execute(db).await;
+}
+
+pub(crate) async fn keep_reply(mut tx: sqlx::Transaction<'_, sqlx::Postgres>, request_id: &str, reply: Value) -> AppResult<Value> {
+    sqlx::query("UPDATE applied_requests SET reply = $2::jsonb WHERE request_id = $1").bind(request_id).bind(reply.to_string()).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(reply)
 }
@@ -2101,17 +2426,15 @@ pub async fn save_recipe(db: &PgPool, id: Option<Uuid>, r: RecipeInput<'_>) -> A
     }
     let saved: Option<Uuid> = match id {
         None => Some(
-            sqlx::query_scalar(
-                "INSERT INTO recipes (name, name_key, ingredients, steps, serves, source_url) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-            )
-            .bind(&name)
-            .bind(names::key(&name))
-            .bind(&ingredients)
-            .bind(&steps)
-            .bind(r.serves.trim())
-            .bind(r.source_url.trim())
-            .fetch_one(db)
-            .await?,
+            sqlx::query_scalar("INSERT INTO recipes (name, name_key, ingredients, steps, serves, source_url) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id")
+                .bind(&name)
+                .bind(names::key(&name))
+                .bind(&ingredients)
+                .bind(&steps)
+                .bind(r.serves.trim())
+                .bind(r.source_url.trim())
+                .fetch_one(db)
+                .await?,
         ),
         Some(id) => {
             sqlx::query_scalar(
@@ -2188,16 +2511,24 @@ pub async fn clear_tonight(db: &PgPool, day: chrono::NaiveDate) -> AppResult<()>
 
 /// "Undo that": the newest line put on any list in the last 10 minutes and not yet
 /// ticked comes back off, through the same undo as removing it by hand (the OUT
-/// row goes and the item's state goes back). Returns its name and list.
-pub async fn undo_last_add(db: &PgPool, who: &str) -> AppResult<Option<(String, String)>> {
-    let last: Option<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT e.id, i.name, l.name FROM list_entries e JOIN items i ON i.id = e.item_id JOIN lists l ON l.id = e.list_id
-         WHERE NOT e.checked AND e.added_at > now() - interval '10 minutes'
-         ORDER BY e.added_at DESC, e.id DESC LIMIT 1",
+/// row goes and the item's state goes back). So do the lines put on in the same
+/// breath (within a second: "add eggs and milk" is one thing said, so one undo; spoken requests are never that close).
+/// Returns each name and list, newest first.
+pub async fn undo_last_add(db: &PgPool, who: &str) -> AppResult<Vec<(String, String)>> {
+    let last: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "WITH newest AS (
+           SELECT added_at FROM list_entries WHERE NOT checked AND added_at > now() - interval '10 minutes'
+           ORDER BY added_at DESC, id DESC LIMIT 1)
+         SELECT e.id, i.name, l.name FROM list_entries e JOIN items i ON i.id = e.item_id JOIN lists l ON l.id = e.list_id, newest
+         WHERE NOT e.checked AND e.added_at > now() - interval '10 minutes' AND e.added_at >= newest.added_at - interval '1 second'
+         ORDER BY e.added_at DESC, e.id DESC",
     )
-    .fetch_optional(db)
+    .fetch_all(db)
     .await?;
-    let Some((entry, name, list)) = last else { return Ok(None) };
-    delete_entry(db, entry, who).await?;
-    Ok(Some((name, list)))
+    let mut done = vec![];
+    for (entry, name, list) in last {
+        delete_entry(db, entry, who).await?;
+        done.push((name, list));
+    }
+    Ok(done)
 }

@@ -1,0 +1,50 @@
+{
+  "id": "co-07",
+  "retailer": "costco",
+  "purchasedAt": "2026-11-24",
+  "time": "09:14",
+  "receiptId": "210-866-3-518",
+  "subtotalCents": 6396,
+  "totalCents": 6948,
+  "savingsCents": 300,
+  "arithmeticOff": false,
+  "notItems": 5,
+  "lines": [
+    {
+      "name": "KS TOILET PAPER",
+      "qty": 1,
+      "size": "30 ROLL",
+      "priceCents": 2199,
+      "code": "1850733",
+      "item": "Toilet Paper",
+      "itemCertain": false
+    },
+    {
+      "name": "DISHWASHER PODS",
+      "qty": 1,
+      "size": "115 CT",
+      "priceCents": 1699,
+      "code": "1390001",
+      "item": "Dishwasher Pods",
+      "itemCertain": true
+    },
+    {
+      "name": "HAND SOAP",
+      "qty": 1,
+      "size": "3 CT",
+      "priceCents": 1299,
+      "code": "1381229",
+      "item": "Hand Soap",
+      "itemCertain": true
+    },
+    {
+      "name": "SHAMPOO",
+      "qty": 1,
+      "size": "33 OZ",
+      "priceCents": 1499,
+      "code": "1370045",
+      "item": "Shampoo",
+      "itemCertain": true
+    }
+  ]
+}

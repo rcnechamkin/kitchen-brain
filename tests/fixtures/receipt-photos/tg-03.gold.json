@@ -1,0 +1,59 @@
+{
+  "id": "tg-03",
+  "retailer": "target",
+  "purchasedAt": "2026-12-16",
+  "time": "18:44",
+  "receiptId": "102031550",
+  "subtotalCents": 1335,
+  "totalCents": 1335,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "MARKET PANTRY WHT BREAD",
+      "qty": 1,
+      "size": "20OZ",
+      "priceCents": 199,
+      "code": "071-05-2210",
+      "item": "Bread",
+      "itemCertain": false
+    },
+    {
+      "name": "GOOD GATHER EGGS",
+      "qty": 1,
+      "size": "12CT",
+      "priceCents": 279,
+      "code": "071-04-1180",
+      "item": "Eggs",
+      "itemCertain": false
+    },
+    {
+      "name": "MILK",
+      "qty": 1,
+      "size": "1 GAL",
+      "priceCents": 329,
+      "code": "071-03-0001",
+      "item": "Milk",
+      "itemCertain": true
+    },
+    {
+      "name": "BANANAS",
+      "qty": 1,
+      "size": "",
+      "priceCents": 129,
+      "code": "4011",
+      "item": "Banana",
+      "itemCertain": true
+    },
+    {
+      "name": "GOOD GATHER BUTTER",
+      "qty": 1,
+      "size": "16OZ",
+      "priceCents": 399,
+      "code": "071-03-0212",
+      "item": "Butter",
+      "itemCertain": false
+    }
+  ]
+}

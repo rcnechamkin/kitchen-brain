@@ -1,0 +1,59 @@
+{
+  "id": "fm-04",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-11",
+  "time": "07:15",
+  "receiptId": "4821009311772104",
+  "subtotalCents": 1135,
+  "totalCents": 1135,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "CARROTS",
+      "qty": 1,
+      "size": "2 LB",
+      "priceCents": 199,
+      "code": null,
+      "item": "Carrot",
+      "itemCertain": true
+    },
+    {
+      "name": "ONIONS",
+      "qty": 1,
+      "size": "3 LB",
+      "priceCents": 249,
+      "code": null,
+      "item": "Onion",
+      "itemCertain": true
+    },
+    {
+      "name": "RUSSET POTATOES",
+      "qty": 1,
+      "size": "5 LB",
+      "priceCents": 399,
+      "code": null,
+      "item": "Russet Potatoes",
+      "itemCertain": true
+    },
+    {
+      "name": "BROCCOLI",
+      "qty": 1,
+      "size": "1.05 lb",
+      "priceCents": 209,
+      "code": null,
+      "item": "Broccoli",
+      "itemCertain": true
+    },
+    {
+      "name": "GARLIC",
+      "qty": 1,
+      "size": "",
+      "priceCents": 79,
+      "code": null,
+      "item": "Garlic",
+      "itemCertain": true
+    }
+  ]
+}

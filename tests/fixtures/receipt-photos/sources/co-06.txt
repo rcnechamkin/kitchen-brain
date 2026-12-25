@@ -1,0 +1,18 @@
+COSTCO WHOLESALE
+Portland #999
+Whse: 123 Trn: 458 Reg: 6 Seq: 441
+12/08/2026 17:26
+Member 111222333444
+
+  1189221 RICE 25 LB               14.99 A
+  1417444 OLIVE OIL 2L             18.99 A
+  33211 ONIONS 10 LB                6.99 A
+  11880 GARLIC 3 LB                 5.99 A
+  30101 CARROTS 10 LB               5.49 A
+  1100772 SPAGHETTI 6 CT            8.99 A
+SUBTOTAL                             61.44
+TAX                                   0.00
+**** TOTAL                           61.44
+VISA                                 61.44
+ITEMS SOLD 6
+THANK YOU FOR SHOPPING

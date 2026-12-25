@@ -18,15 +18,25 @@ consumption, scans barcodes or types quantities.
                    and its own SQL (an exception to "all SQL in store.rs"); see `docs/kroger.md`
 - `src/products.rs` product identity: products by GTIN-14, raw retailer ids, item -> products,
                    one normalizer per source, the startup backfill; its own SQL too; see `docs/products.md`
+- `src/receipts.rs` receipts: text and Kroger purchase-history JSON -> lines -> certain matches become BOUGHT
+                   (through `store::bought_from_receipt`), the rest wait in the review queue; its own SQL; see `docs/receipts.md`
+- `src/ocr.rs`     photo -> text: image sniff, preprocess (grayscale, scale, contrast stretch, adaptive threshold, deskew), tesseract
+- `src/scan.rs`    photo receipts: `receipt_scans`, the background reading, the proposal a person checks, confirm / undo /
+                   discard, retention sweep; see `docs/receipts-photo-api.md`
+- `src/jobs.rs`    client of the optional kern-jobs runner (`receipt_extract`) and the validation of everything it says
+- `src/replenish.rs` buying rhythm ("usually every ~N days", how sure) from `store::stats`, and the `shaky` set
+                   that breaks ties in Tonight's ranking; no quantities
 - `src/recipes.rs` recipe lines -> catalog items, "what can we make" ranking, recipe-page import (no model)
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
-  (`tonight.ts` the Tonight place, `kern.ts` the Kern tab, `kroger.ts` the Kroger picker, settings
+  (`tonight.ts` the Tonight place; the Gemmy tab: `kern.ts` pairing, sending and streaming, `chats.ts` the kept chats,
+  `chat.ts` drawing, `words.ts` what an exchange says, `results.ts` what the server says happened, `panel.ts` the Gemmy tab's
+  full-screen pages, `composer.ts` the box, keyboard and scrolling, `me.ts` + `me-api.ts` Settings > Gemmy; `kroger.ts` the Kroger picker, settings
   and Send to cart, `walk.ts` the Kroger store's walking order, `markdown.ts` safe rendering of
   model output, `sse.ts` the stream reader; `web/test` their tests)
-- `docs/kern-tab.md` what the Kern tab assumes about kern-core (chat, streaming, tokens,
-  confirmations, kill switch)
+- `docs/kern-tab.md` what the Gemmy tab assumes about kern-core (chat, streaming, tokens,
+  confirmations, kill switch, settings)
 - `ha/`            Home Assistant voice files (they call POST /api/v1/voice/{add,have,bought,low,remove,list}
                    and speak the `speech` field of the reply) and the phrase-sync script
 - `docs/`         research notes and the Siri Shortcut how-to (`docs/shortcuts.md`)
@@ -106,6 +116,13 @@ consumption, scans barcodes or types quantities.
   retired but kept for rollback: its container is stopped, its HA entry
   disabled and its phrase-file cron commented out; restart all three and set
   the "Kern HQ Local" pipeline's speech-to-text back to speech-to-phrase.
+- The G9 voice jobs that read Kitchen Brain (`ha/parakeet/vocab-refresh.sh` -> `vocab_build.py`,
+  `phrase-report.sh`, `tts-warm.sh`, `kitchen-voice-sync.sh`) find the API key in `ha/kb-key.sh`
+  (`KITCHEN_API_KEY`, `BRAIN_API_KEY`, `KB_API_KEY_FILE`, else `BRAIN_API_KEY=` in
+  `~/kitchen/kitchen-brain/.env`) and the HA token in `~/.config/ha-ops/token`; both go to the job on
+  stdin (`KBKEY=` line), never in arguments. No key = nothing sent. A refused key is exit 2 with an
+  ERROR line and the previous output kept, never an empty vocabulary. Tests: `cd ha && python3 -m
+  unittest test_kb_jobs` (standard library only, runs anywhere).
 - The puck runs custom firmware (`ha/voice-pe`) with a "Hey Jimmy" wake word
   trained on Avrana (`ha/wakeword`). HA's stock firmware update is hidden, since
   it would drop Hey Jimmy; rebuild from `puck.yaml` instead.
@@ -136,8 +153,21 @@ consumption, scans barcodes or types quantities.
   unknown; GET /api/v1/recipes/makeable?hint=&limit= is Tonight's
   deterministic ranking (`recipes::rank`) in a compact shape
   {recipes: [{id, name, status, missing, low, check}], hintMatched, total}.
+- The Kern <-> KB contract is `docs/contract/kern-kb.v1.json` (shapes and example requests/replies for the routes above, with auth and
+  error cases). `tests/contract.rs` runs every case against the router and fails on any drift; Kern keeps a pinned copy
+  (`services/kern-core/tests/contract/`). Changing a route's shape means changing the file, the `CONTRACT_HASH` in both repos' tests,
+  and Kern's copy. CI (`.github/workflows/ci.yml`) runs fmt (`rustfmt.toml`: max_width 160), clippy -D warnings, all tests, the web
+  typecheck/tests/build and the seed guard on every push to main, sprint/** and rc/**.
 - `ops/kb-test/seed.sh` refuses any target but http://127.0.0.1:8611 or
   http://localhost:8611 (`ops/kb-test/seed-guard.test.sh` checks it).
+- Short list-less add sentences ("out of X", "we're out of X", "we need X", "I ran out of X") are HA wildcards and
+  can be ordinary talk ("out of curiosity"). In `ha/custom_sentences/en/kitchen.yaml` they carry `strict: "yes"`
+  and `kitchen_package.yaml` sends it; POST /api/v1/voice/add with `strict` adds only an item the catalog knows,
+  else answers "I don't know X yet, so I didn't add it. To add something new, say add X to the list." and writes
+  nothing. "add X to the list" forms stay unrestricted. `ha/test_sentences.py` (hassil) guards that every
+  list-less add template is strict; `ha/measure_local_share.py` measures the local share on a sanitised phrase list.
+- "add eggs and milk to the list" is two items (`names::split_spoken`) unless the whole phrase is a catalog name
+  ("half and half"); "undo that" takes back every line added within a second of the newest ("all" in the reply).
 - Voice questions change nothing: "do we have X?" (`/voice/check`),
   "what's running low?" (`/voice/running-low`) and "what can we make tonight?"
   (`/voice/tonight`).
@@ -193,10 +223,13 @@ consumption, scans barcodes or types quantities.
 - `ops/kb-test/` is a separate test copy for Kern (compose project `kb-test`,
   port 8611, its own database, made-up data from `seed.sh`). It never holds
   household data. How to run it: kern repo `docs/phase-0.5/kb-test-env.md`.
-- Database backups: `ops/backup-db.sh`, nightly from cron on NetBox at 03:30
-  UTC, to `~/kitchen/backups` and a copy in Avrana's `~/backups/kitchen-brain`,
-  30 days each. Restoring is tested. Each run reports to Home Assistant through
-  a webhook whose URL is in NetBox's `~/kitchen/backups/.ha-webhook` (not in git).
+- Database backups: `ops/backup-db.sh`, nightly from the G9 user crontab at 03:30 UTC (NetBox has no cron).
+  Target `KB_BACKUP_DIR`, default `/srv/kern/backups/kitchen-brain` (LUKS volume; the script falls back to
+  `~/kitchen/backups` with a warning until the owner creates it), files 0600 in a 0700 directory, age-encrypted
+  when `<dir>/.age-recipients` exists, 30 days kept, optional best-effort copy (`KB_BACKUP_COPY_TO`). The
+  encrypted off-site job in the Kern repo (`ops/g9/backup`) also covers this database once the owner enables it.
+  Test: `sh ops/test-backup-db.sh`, `sh ops/test-restore-db.sh`. Owner steps: `docs/OWNER-STEPS.md`. Each run reports to Home Assistant through
+  a webhook whose URL is in `<dir>/.ha-webhook` (or `~/kitchen/backups/.ha-webhook`; not in git).
 - Alerts: `ha/kitchen_alerts.yaml` (HA package) watches:
   - Kitchen Brain's `/healthz`;
   - Parakeet and Piper;
@@ -244,13 +277,61 @@ consumption, scans barcodes or types quantities.
   of `kroger.rs` `keep_products`; a Kroger pick of one product links its item (trigger on
   `kroger_choices`). Registering never fails a Kroger call. Read-only: GET
   /api/v1/products/{gtin}[?source=] and GET /api/v1/items/{id}/products. No scanning.
+- Enrichment (`docs/products.md`, `src/enrich.rs`): `product_facts` holds what Open Food Facts and
+  FoodData Central returned for products an item means, each fact with its source, source id,
+  fetched time and license. Only a background loop fetches (a few products at a time, paced,
+  never on a request path); the routes read the cache; offline, the facts are just absent.
+  Never store a value a source didn't return: missing is unknown, and an empty allergen list is
+  unknown. Enrichment is OFF by default (it sends product barcodes to world.openfoodfacts.org, and to
+  api.nal.usda.gov with a key): it runs only with `ENRICHMENT=on`; FDC also needs `FDC_API_KEY`. No
+  picture is ever fetched (img-src is 'self'). Tests use recorded responses in
+  `tests/data/enrich`, never the network. `src/reconcile.rs` picks a display value when sources
+  disagree (fixed priors, no model). Household exclusions (`diet_exclusions`, default none) are
+  checked by `src/diet.rs` before `src/substitutes.rs` suggests a product.
+- Phone writes that are not idempotent carry `X-Request-Id` (`src/idem.rs`, the phone queue stamps one id per queued
+  change, kept across retries and app restarts): the first 2xx answer is kept in `applied_requests` (`hdr:` prefix) and
+  the same id again gets it back with `X-Replayed: true` and changes nothing; a failed try is forgotten; same id with
+  another method/path/body is 409. New queued ops get this for free; routes with a body `requestId` keep using that.
+- Send to cart takes turns (`Kroger.send_turn`) and accepts an optional `requestId` that makes a
+  retry return the first answer (`applied_requests`, same rules as /inventory).
+- Receipts (`docs/receipts.md`): `POST /api/v1/receipts {text | json, retailer?, purchasedAt?}`. A line becomes a
+  BOUGHT only on a certain match (a person's remembered answer, a GTIN linked to exactly one item, or the line's
+  name exactly an item's name or plural); anything else, or evidence that disagrees, waits in
+  `GET /api/v1/receipts/review` and changes nothing until a person confirms or ignores it. The event is written at
+  the receipt's own time (source `receipt`); a BOUGHT a person logged within `store::RECEIPT_WINDOW` (24 h either
+  side) is the same purchase and is not logged twice. The same receipt (retailer + id, or content) again changes
+  nothing. One BOUGHT per item per receipt; quantities and prices (integer cents) are kept, never used for stock.
+  The synthetic fixtures are `tests/fixtures/receipts`; `fixtures/` is never read.
+- Photo receipts (`docs/receipts-photo-api.md`): `PUT /api/v1/receipts/scans/{uuid}` (a JPEG or PNG, up to 12 MiB, the
+  uuid makes a retry the same scan) reads in the background (preprocess, tesseract, `receipts::parse_text`, optionally the
+  job runner) into a proposal. **Nothing is applied until a person confirms** (`POST .../confirm` with their answer for each
+  line: item / new / ignore); the confirm goes through the same `receipts::ingest_one` with the receipt format `photo`.
+  A receipt purchase **ticks** the list line (it is not deleted); `receipt_lines.entry_id` makes `POST /receipts/{id}/undo`
+  exact. One global advisory lock (`7331001`) serialises receipt writes and `store::lock_item` serialises per item, so the
+  same trip as photo, text and Kroger JSON, and a tick-off before or after, are one purchase in any order. A tick-off
+  or a Pantry "Bought" right after a receipt BOUGHT (newest event, inside `RECEIPT_WINDOW`) adds nothing; un-ticking never
+  deletes a receipt's BOUGHT. Prices go to `price_observations` (item, retailer, day, cents; `GET /items/{id}/prices`).
+  The model, if any, is a suggestion: `jobs::validate` keeps a field only when the OCR text itself shows it.
+  **Retention**: photos live only in `RECEIPT_IMAGE_DIR` (files 0600, dir 0700) and are deleted on confirm or discard; an
+  unconfirmed scan and its photo expire after 7 days (a failed one after 1); the OCR text and the proposal stay with a
+  confirmed receipt.
+  Env: `RECEIPT_IMAGE_DIR` (unset = capture off), `TESSERACT_BIN`, `RECEIPT_OCR_PSM` (6), `RECEIPT_OCR_SECS` (120),
+  `RECEIPT_PREPROCESS=off|light|full` (light), `RECEIPT_MODEL=off|auto|always` (auto), `RECEIPT_MODEL_WAIT_SECS` (90), `KERN_JOBS_URL`,
+  `KERN_JOBS_TOKEN_FILE` (KB's own token, the `kb` client of kern-jobs; never Kern core's file: `docs/jobs-credential.md`). The eval harness is `tests/receipt_eval.rs` with `tools/receipt-eval/`.
+- Buying rhythm (`GET /api/v1/replenish`): usual gap in days, confidence, and "due" (the existing rule). Tonight's
+  ranking has one more key after missing, check and low: fewer Have lines whose item is overdue by its own
+  rhythm (`replenish::shaky`). With no history the order is exactly as before.
 - Never touch the other stacks on the host (`kitchen-prod`, `netbox-lab`,
   `ng-rehearsal`, `ng-core`).
 
 ## Phone app design
-- "Who added / ticked it" shows people only: Kern (voice and the assistant) is a program, so its
+- The assistant is called **Gemmy** everywhere a person reads or hears it (owner, 2026-12-23). "Kern" stays in code, routes,
+  headers, env vars, saved keys (`k2:kernToken`) and `X-Who`. `web/test/copy.test.ts` fails on a "Kern" in the app's words.
+  Its icon is a filled heading with two lines under it; never a sparkle, a burst or a bubble. It must not look like
+  Gemini or Claude.
+- "Who added / ticked it" shows people only: Gemmy (voice and the assistant; "Kern" on the wire) is a program, so its
   name is never shown (`other()` in `web/src/state.ts`; owner, 2026-12-16). It's still stored.
-- Places in the bottom bar: List, Pantry, Tonight, and Kern (only when
+- Places in the bottom bar: List, Pantry, Tonight, and Gemmy (only when
   `KERN_ORIGIN` is set). Stores are text tabs inside
   List (Fred Meyer, Costco, Target, Natural Grocers to start; each phone can
   hide tabs it doesn't use, and a hidden tab still shows while something is
@@ -274,17 +355,18 @@ consumption, scans barcodes or types quantities.
   end of the row opens a small menu of its other actions (Edit, Move to each
   other store, Remove; in the Pantry Out/Have, Low, Bought). A long press
   opens the details. No swiping: the owner asked for ··· instead (2026-12-12).
-- Rows on hairlines, never cards or boxes in boxes. No pills, shadows,
+- Rows on hairlines, never cards or boxes in boxes. No bubbles, pills, shadows,
   gradients, shimmer, emoji or decorative icons. The only floating message is
   the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
   asks "are you sure". Ticks have no undo bar: tapping again is the undo.
   Icons are the inline SVGs in `web/src/dom.ts`.
-- The look is a till roll: the list is the receipt before you shop. Names in
-  the system sans (SF Pro on iPhone); headings, counts, quantities, notes and
-  status words in the system mono (SF Mono). Headings are uppercase with a
-  dashed rule and a count. The add box is dashed. No web fonts.
-- One accent, ballpoint blue: the checked box and the strike-through, the
-  chosen tab's rule, text buttons. Low is amber, Out is red with a dash. Have
+- The look is a till roll: the list is the receipt before you shop. One typeface, Plus Jakarta Sans (owner), in all
+  four tabs: self-hosted variable woff2 (Latin, weights 400 to 700, `web/public`, with its OFL licence), cached by the
+  service worker, over an Arial fallback matched to its metrics. Mono is only for times, counts and prices. Headings
+  are sentence case with a dashed rule and a count. The add box is dashed. Sizes are in rem; "Large text" raises the
+  root size, so everything grows, replies and the box included. Header words and tab labels stop at about 1.3x.
+- One accent, ballpoint blue, and it means one of two things: you can tap it, or it is a pen mark (the checked box and
+  strike-through, the tick on a finished ask, the chosen tab's rule). Low is amber, Out is red with a dash. Have
   shows no word. Status is otherwise always a word.
 - Corners: 2px for things you tap, 4px for the add box, 12px for the sheet.
 - Copy is short and plain; no helper sentence where the layout already says it.
@@ -331,13 +413,33 @@ consumption, scans barcodes or types quantities.
   we make", best first, each with one sentence ("Ready", "Check eggs", "Needs
   milk"). Recipes are saved on the phone first and queued like everything else;
   only importing a link needs a connection.
-- The Kern tab talks to kern-core directly with this phone's device token (it
-  never passes through Kitchen Brain). Its box is at the top like the add box;
-  exchanges newest first, on hairlines. Kern's words go through `markdown.ts`
-  only (text nodes, no images, safe links). A held write shows the server's
-  question with Yes / No, which send its token. The kill switch turns the tab off
-  and nothing else. Messages have ··· with Remember this (puts "Remember that …"
-  in the box to send) and Copy. See `docs/kern-tab.md`.
+- Typing an item shows "Added x" with Undo (one tap; the new row may be below the fold); a brand-new item's notice
+  has Undo and Change. Settings > Gemmy (paired phones): Connections, Avrana, Documents, each person's own cloud and
+  assistant-account switches, what it remembers (own + household, never the other person's), forget one / forget
+  conversations, unpair. It calls kern-core `/api/v1/me/*`, `/memory` and `/knowledge` with this phone's device token and
+  never names a member (`web/src/me-api.ts`; kern-core takes the member from the token). A part the server doesn't have
+  isn't shown.
+- The Gemmy tab talks to kern-core directly with this phone's device token (it never passes through Kitchen Brain). It
+  is a ledger, not a chat: each ask is a tinted band (the words, the time, a tick), and what came of it sits under it in
+  rows. No bubbles, names or avatars.
+  - The tick means simply done. Never on a question, a request still to be met, a failure or part of one, or an answer
+    from a server that can't say.
+  - Say it once: rows that all share a state show no state word; one item has no rows.
+  - One action per result, named for its effect (Undo, Turn back on, Add carrots); it goes when it has expired.
+    A choice is a full-width row and collapses to the one chosen. Yes/no are full-width buttons naming the act.
+  - Everything shown as done comes from the server's `results` and `outcome`, never from the model's words. A server
+    that sends neither gets plain text: no tick, no actions.
+  - A retry never repeats a change: "Try again" only when the server said nothing changed; after a lost connection
+    "Check" asks with the same turn id, and the words never claim nothing happened.
+  - Header: "Gemmy", "Earlier", "Settings", in words. Sheets and pages here have Close at the top left. A new chat starts
+    after 30 quiet minutes and from the top of Earlier. Copy, Try again and Edit are on demand (the band is the button).
+  - The box says "Ask or tell", with "Send" and then "Stop"; on a phone Return adds a line and the keyboard stays up.
+    A strip above it shows only for a question waiting or a failed send.
+  - Motion: rows appear once (160 ms), the tick draws (200 ms), no typing effect; none under Reduce Motion.
+  - The page holds still (`body.chatting`); only `#view` scrolls, newest at the bottom. The thread is one node that
+    updates itself: never rebuild it, or scrolling, focus and screen readers break. Model words go through
+    `markdown.ts` only. The kill switch turns the tab off and nothing else. Chats are kept on the phone only.
+    See `docs/kern-tab.md`.
 
 ## Commands (on the host, in this folder)
 - Tests: `docker compose -f docker-compose.dev.yml run --rm test`
@@ -347,7 +449,7 @@ consumption, scans barcodes or types quantities.
 
 ## Not built yet
 HTTPS and access away from home (and with it Web Push and Siri Shortcuts from
-outside the house), sign-in, database backup, receipts and price history,
+outside the house), sign-in, database backup,
 managing lists from the app, a Mealie
 bridge, and the Home Assistant to-do entity. See
 `docs/research/2026-12-11-next.md`.

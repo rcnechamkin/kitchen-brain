@@ -15,11 +15,16 @@ export type Inline =
 export type Block =
   | { t: "p"; c: Inline[] }
   | { t: "h"; c: Inline[] }
-  | { t: "ul"; items: Inline[][] }
-  | { t: "ol"; start: number; items: Inline[][] }
+  | { t: "ul"; items: Inline[][]; under?: Under }
+  | { t: "ol"; start: number; items: Inline[][]; under?: Under }
+  | { t: "table"; head: Inline[][]; align: Align[]; rows: Inline[][][] }
   | { t: "quote"; c: Inline[] }
   | { t: "pre"; s: string }
   | { t: "hr" };
+
+/** What sits indented under a list item, by the item's place: nested lists, more paragraphs. */
+type Under = Record<number, Block[]>;
+type Align = "left" | "center" | "right";
 
 /** A link we'll follow: http(s) or mailto, no user:password@, else null. */
 export function safeHref(raw: string): string | null {
@@ -64,7 +69,19 @@ function linkAt(s: string, at: number): { text: string; href: string; end: numbe
 const ESCAPABLE = "\\`*_[]()!#>-+.{}|~<";
 const word = (c: string | undefined): boolean => !!c && /[\p{L}\p{N}]/u.test(c);
 
-export function inline(s: string, depth = 0): Inline[] {
+/** A bare address in the text. Its last full stop, comma or unmatched bracket belongs to the sentence. */
+function bareLink(s: string, at: number): string | null {
+  if (at && !/[\s(*_:]/.test(s[at - 1]!)) return null;
+  let url = /^https?:\/\/[^\s<>"`|]+/.exec(s.slice(at, at + 2000))?.[0] ?? "";
+  for (;;) {
+    const end = url.at(-1) ?? "";
+    if (/[.,;:!?'*_\]]/.test(end) || (end === ")" && url.split(")").length > url.split("(").length)) url = url.slice(0, -1);
+    else break;
+  }
+  return url && safeHref(url) ? url : null;
+}
+
+export function inline(s: string, depth = 0, linked = false): Inline[] {
   const out: Inline[] = [];
   let buf = "";
   const flush = (): void => {
@@ -92,7 +109,7 @@ export function inline(s: string, depth = 0): Inline[] {
       const end = s.indexOf(mark, i + 2);
       if (end > i + 2) {
         flush();
-        out.push({ t: "strong", c: inline(s.slice(i + 2, end), depth + 1) });
+        out.push({ t: "strong", c: inline(s.slice(i + 2, end), depth + 1, linked) });
         i = end + 2;
         continue;
       }
@@ -102,7 +119,7 @@ export function inline(s: string, depth = 0): Inline[] {
       while (end > 0 && c === "_" && word(s[end + 1])) end = s.indexOf(c, end + 1);
       if (end > i + 1) {
         flush();
-        out.push({ t: "em", c: inline(s.slice(i + 1, end), depth + 1) });
+        out.push({ t: "em", c: inline(s.slice(i + 1, end), depth + 1, linked) });
         i = end + 1;
         continue;
       }
@@ -121,9 +138,18 @@ export function inline(s: string, depth = 0): Inline[] {
       if (m) {
         const href = safeHref(m.href);
         flush();
-        if (href && depth < 4) out.push({ t: "link", href, c: inline(m.text, depth + 1) });
-        else out.push(...inline(m.text, depth + 1));
+        if (href && depth < 4) out.push({ t: "link", href, c: inline(m.text, depth + 1, true) });
+        else out.push(...inline(m.text, depth + 1, linked));
         i = m.end;
+        continue;
+      }
+    }
+    if (c === "h" && !linked) {
+      const url = bareLink(s, i);
+      if (url) {
+        flush();
+        out.push({ t: "link", href: safeHref(url)!, c: [{ t: "text", s: url }] });
+        i += url.length;
         continue;
       }
     }
@@ -139,7 +165,68 @@ function lines(parts: string[]): Inline[] {
   return parts.flatMap((p, i) => (i ? [{ t: "br" } as Inline, ...inline(p)] : inline(p)));
 }
 
-export function parse(md: string): Block[] {
+/** A table row's cells: split on "|", but not an escaped one or one inside code. */
+function cells(line: string): string[] {
+  const out: string[] = [];
+  let cell = "";
+  let code = false;
+  const t = line.trim().replace(/^\|/, "");
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]!;
+    if (c === "\\" && t[i + 1] === "|") cell += t[++i];
+    else if (c === "|" && !code) {
+      out.push(cell.trim());
+      cell = "";
+    } else {
+      if (c === "`") code = !code;
+      cell += c;
+    }
+  }
+  if (cell.trim()) out.push(cell.trim());
+  return out;
+}
+
+const RULE_ROW = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;
+const BULLET = /^[-*+]\s+(.*)$/;
+const NUMBER = /^(\d{1,9})[.)]\s+(.*)$/;
+const indent = (line: string): number => /^\s*/.exec(line.replace(/\t/g, "    "))![0].length;
+
+/** A list from line `i`: its items, and what's indented under each. Returns the line after it. */
+function listAt(src: string[], from: number, depth: number): { block: Block; end: number } {
+  const first = NUMBER.exec(src[from]!.trim());
+  const marker = first ? NUMBER : BULLET;
+  const base = indent(src[from]!);
+  const items: Inline[][] = [];
+  const under: string[][] = [];
+  let i = from;
+  for (; i < src.length; i++) {
+    const line = src[i]!;
+    const deeper = items.length > 0 && indent(line) >= base + 2;
+    if (!line.trim()) {
+      // A gap ends the list unless the list goes on after it.
+      let next = i + 1;
+      while (next < src.length && !src[next]!.trim()) next++;
+      const after = src[next];
+      if (after === undefined || !(indent(after) >= base + 2 || marker.test(after.trim()))) break;
+      under.at(-1)?.push("");
+      continue;
+    }
+    const m = deeper ? null : marker.exec(line.trim());
+    if (deeper) under.at(-1)!.push(line.replace(/\t/g, "    ").slice(base + 2));
+    else if (m) {
+      items.push(inline(first ? m[2]! : m[1]!));
+      under.push([]);
+    } else break;
+  }
+  const nested: Under = {};
+  under.forEach((lines, n) => {
+    if (lines.some((l) => l.trim())) nested[n] = parse(lines.join("\n"), depth + 1);
+  });
+  const more = Object.keys(nested).length ? { under: nested } : {};
+  return { block: first ? { t: "ol", start: Number(first[1]), items, ...more } : { t: "ul", items, ...more }, end: i };
+}
+
+export function parse(md: string, depth = 0): Block[] {
   const src = md.replace(/\r\n?/g, "\n").split("\n");
   const out: Block[] = [];
   let para: string[] = [];
@@ -181,20 +268,25 @@ export function parse(md: string): Block[] {
       out.push({ t: "quote", c: lines(quoted) });
       continue;
     }
-    const bullet = /^[-*+]\s+(.*)$/;
-    const number = /^(\d{1,9})[.)]\s+(.*)$/;
-    if (bullet.test(trimmed) || number.test(trimmed)) {
+    if (BULLET.test(trimmed) || NUMBER.test(trimmed)) {
       endPara();
-      const ordered = number.exec(trimmed);
-      const items: Inline[][] = [];
-      for (; i < src.length; i++) {
-        const t = src[i]!.trim();
-        const m = ordered ? number.exec(t) : bullet.exec(t);
-        if (!m) break;
-        items.push(inline(ordered ? m[2]! : m[1]!));
+      // Six levels in, a list is drawn flat: nobody nests that far on purpose.
+      const { block, end } = listAt(depth < 6 ? src : src.map((l) => l.trim()), i, depth);
+      out.push(block);
+      i = end - 1;
+      continue;
+    }
+    if (trimmed.includes("|") && src[i + 1]?.includes("|") && RULE_ROW.test(src[i + 1]!.trim())) {
+      endPara();
+      const head = cells(trimmed);
+      const align = cells(src[i + 1]!).map((c): Align => (/^:.*:$/.test(c) ? "center" : c.endsWith(":") ? "right" : "left"));
+      const rows: Inline[][][] = [];
+      for (i += 2; i < src.length && src[i]!.trim() && src[i]!.includes("|"); i++) {
+        const row = cells(src[i]!);
+        rows.push(head.map((_, n) => inline(row[n] ?? "")));
       }
       i--;
-      out.push(ordered ? { t: "ol", start: Number(ordered[1]), items } : { t: "ul", items });
+      out.push({ t: "table", head: head.map((c) => inline(c)), align: head.map((_, n) => align[n] ?? "left"), rows });
       continue;
     }
     para.push(trimmed);
@@ -206,10 +298,23 @@ export function parse(md: string): Block[] {
 /** Plain words of a reply (for "Remember this" and copying). */
 export function plain(md: string): string {
   const text = (c: Inline[]): string => c.map((n) => (n.t === "text" || n.t === "code" ? n.s : n.t === "br" ? "\n" : "c" in n ? text(n.c) : "")).join("");
-  return parse(md)
-    .map((b) => (b.t === "pre" ? b.s : b.t === "hr" ? "" : "items" in b ? b.items.map(text).join("\n") : text(b.c)))
-    .filter(Boolean)
-    .join("\n");
+  const words = (blocks: Block[]): string =>
+    blocks
+      .map((b) => {
+        if (b.t === "pre") return b.s;
+        if (b.t === "hr") return "";
+        if (b.t === "table") return [b.head, ...b.rows].map((r) => r.map(text).join("\t")).join("\n");
+        if (b.t !== "ul" && b.t !== "ol") return text(b.c);
+        return b.items
+          .map((item, n) => {
+            const more = b.under?.[n] ? "\n" + words(b.under[n]).replace(/^/gm, "  ") : "";
+            return (b.t === "ol" ? `${b.start + n}. ` : "- ") + text(item) + more;
+          })
+          .join("\n");
+      })
+      .filter(Boolean)
+      .join("\n");
+  return words(parse(md));
 }
 
 /** The DOM for a reply. Only elements this file makes, only text inside them. */
@@ -231,14 +336,36 @@ export function render(md: string, doc: Document = document): DocumentFragment {
       } else kids(parent.appendChild(doc.createElement(n.t)), n.c);
     }
   };
-  for (const b of parse(md)) {
-    if (b.t === "pre") frag.appendChild(doc.createElement("pre")).appendChild(Object.assign(doc.createElement("code"), { textContent: b.s }));
-    else if (b.t === "hr") frag.appendChild(doc.createElement("hr"));
-    else if (b.t === "ul" || b.t === "ol") {
-      const list = frag.appendChild(doc.createElement(b.t));
-      if (b.t === "ol" && b.start !== 1) (list as HTMLOListElement).start = b.start;
-      for (const item of b.items) kids(list.appendChild(doc.createElement("li")), item);
-    } else kids(frag.appendChild(doc.createElement(b.t === "h" ? "h5" : b.t === "quote" ? "blockquote" : "p")), b.c);
-  }
+  const draw = (into: Node, blocks: Block[]): void => {
+    for (const b of blocks) {
+      if (b.t === "pre") into.appendChild(doc.createElement("pre")).appendChild(Object.assign(doc.createElement("code"), { textContent: b.s }));
+      else if (b.t === "hr") into.appendChild(doc.createElement("hr"));
+      else if (b.t === "table") {
+        // Wider than the screen: the table slides in its own box, never the page.
+        const box = into.appendChild(Object.assign(doc.createElement("div"), { className: "tablebox", tabIndex: 0 }));
+        const table = box.appendChild(doc.createElement("table"));
+        const row = (parent: Node, tag: "th" | "td", line: Inline[][]): void => {
+          const tr = parent.appendChild(doc.createElement("tr"));
+          line.forEach((c, n) => {
+            const cell = tr.appendChild(doc.createElement(tag));
+            if (b.align[n] !== "left") cell.className = b.align[n]!;
+            kids(cell, c);
+          });
+        };
+        row(table.appendChild(doc.createElement("thead")), "th", b.head);
+        const body = table.appendChild(doc.createElement("tbody"));
+        for (const line of b.rows) row(body, "td", line);
+      } else if (b.t === "ul" || b.t === "ol") {
+        const list = into.appendChild(doc.createElement(b.t));
+        if (b.t === "ol" && b.start !== 1) (list as HTMLOListElement).start = b.start;
+        b.items.forEach((item, n) => {
+          const li = list.appendChild(doc.createElement("li"));
+          kids(li, item);
+          if (b.under?.[n]) draw(li, b.under[n]);
+        });
+      } else kids(into.appendChild(doc.createElement(b.t === "h" ? "h5" : b.t === "quote" ? "blockquote" : "p")), b.c);
+    }
+  };
+  draw(frag, parse(md));
   return frag;
 }

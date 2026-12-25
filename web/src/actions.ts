@@ -10,7 +10,13 @@ export function onAction(fn: () => void): void {
   redraw = fn;
 }
 
+/** A stable id for one queued change (8-100 characters the server accepts). Saved with the queue, so it survives the app closing. */
+function newRid(): string {
+  return "q-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+}
+
 export function commit(...ops: Op[]): void {
+  for (const op of ops) op.rid ??= newRid();
   state.queue.push(...ops);
   recategorize();
   save();
@@ -21,7 +27,7 @@ export function commit(...ops: Op[]): void {
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const allEntries = (): Entry[] => Object.values(state.entries).flat();
 const listOf = (entry: Entry): string | undefined => homeOf(state.entries, entry);
-const lower = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1);
+const lower = (name: string): string => name.toLowerCase();
 
 /** Take lines off every list on this phone. */
 function drop(gone: (entry: Entry) => boolean): void {
@@ -129,7 +135,21 @@ export function addTo(listId: string, raw: string, quantity?: number): Entry | u
 export function addItem(raw: string): void {
   if (!state.list) return;
   const { name, quantity } = parseQuantity(raw);
-  addTo(state.list, name, quantity);
+  const listId = state.list;
+  const had = (state.entries[listId] ?? []).find((e) => same(e.name, name));
+  const wasTicked = !!had?.checked; // addTo puts a ticked one back
+  const entry = addTo(listId, name, quantity);
+  if (!entry) return;
+  // Say what happened, and make a wrong one a single tap to take back (the new row may be below the fold).
+  if (!had) notify(`Added ${lower(entry.name)}`, () => undoAdd(listId, entry.name));
+  else if (wasTicked) notify(`Put ${lower(had.name)} back on the list`, () => toggle(had));
+  else notify(`You've already got ${lower(had.name)} on the list`);
+}
+
+/** Take back an add by name: the row may have been swapped for the server's copy since. */
+export function undoAdd(listId: string, name: string): void {
+  const now = (state.entries[listId] ?? []).find((e) => !e.checked && same(e.name, name));
+  if (now) removeEntryQuietly(now);
 }
 
 /** An optional pickup went in the cart: it joins the list, already ticked. */

@@ -1,0 +1,19 @@
+# Plain household questions HA answers itself instead of sending to Kern (measured against the
+# live matcher 2026-12-18: these went to the cloud). Built-in intents, new phrasings only.
+language: en
+intents:
+  HassGetCurrentDate:
+    data:
+      - sentences:
+          - "what day (is it|of the week is it) [today]"
+  HassTimerStatus:
+    data:
+      - sentences:
+          - "what timers do (I|we) have [(running|set)]"
+          - "do (I|we) have any timers [(running|set)]"
+  HassNevermind:
+    data:
+      - sentences:
+          - "forget it"
+          - "never mind [never mind]"
+          - "never mind that"

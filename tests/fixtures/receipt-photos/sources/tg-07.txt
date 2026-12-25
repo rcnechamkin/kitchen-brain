@@ -1,0 +1,14 @@
+TARGET
+Store T-2290  Made-Up Center
+Order # 102031801
+12/17/2026 02:36 PM
+
+4131 APPLES 3LB                   4.99 F
+071-02-0450 YOGURT 32OZ           3.49 F
+071-03-0111 CHEDDAR CHEESE 8OZ    2.99 F
+071-06-0030 CRACKERS 10OZ         2.79 F
+Subtotal                           14.26
+Total                              14.26
+VISA                               14.26
+RETURN BY 01/16/2027
+THANK YOU FOR SHOPPING

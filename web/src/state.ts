@@ -71,7 +71,7 @@ export const state = {
   /** What's typed in the Pantry's find box. */
   find: "",
   /** The message bar, while it is up. */
-  notice: null as { text: string; undo?: () => void; label?: string } | null,
+  notice: null as { text: string; undo?: () => void; label?: string; more?: { label: string; act: () => void } } | null,
 };
 
 const SAVED = [
@@ -96,9 +96,9 @@ export const today = (): string => {
 };
 
 /** Someone else's name, if a row was added or ticked by them. */
-/** Programs that change lists for the household (voice through Kern): not a person, so not
+/** Programs that change lists for the household (voice through Gemmy; "Kern" on the wire): not a person, so not
  *  shown as "who" (the owner, 2026-12-16). */
-const PROGRAMS = ["kern"];
+const PROGRAMS = ["kern", "gemmy"];
 export const other = (who?: string): string =>
   state.settings.showWho && who && who !== state.me && !PROGRAMS.includes(who.trim().toLowerCase()) ? who : "";
 

@@ -5,7 +5,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.sw.json",
     "build": "npm run typecheck && node build.mjs",
-    "test": "node --test test/markdown.test.ts test/csp.test.ts test/stores.test.ts test/walk.test.ts"
+    "test": "node --experimental-transform-types --import ./test/support/register.mjs --test test/markdown.test.ts test/csp.test.ts test/stores.test.ts test/walk.test.ts test/receipts.test.ts test/receipts-api.test.ts test/resilience.test.ts test/sw.test.ts test/scan-queue.test.ts test/scan-review.test.ts test/add-undo.test.ts test/me.test.ts test/kern-note.test.ts test/kern-pair.test.ts test/chats.test.ts test/gemmy.test.ts test/copy.test.ts test/results.test.ts test/review.test.ts test/build.test.ts"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

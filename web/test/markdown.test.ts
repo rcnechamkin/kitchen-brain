@@ -57,3 +57,31 @@ test("server-sent events, however the bytes arrive", () => {
   ]);
   assert.deepEqual(new SseParser().push("data: plain\n\n"), [{ event: "message", data: "plain" }]);
 });
+
+test("tables: cells, sides, escaped bars, short rows", () => {
+  const [t] = parse("| Item | Price |\n|:--|--:|\n| Milk \\| 2% | **$3** |\n| `a|b` |\n\nafter") as any[];
+  assert.equal(t.t, "table");
+  assert.deepEqual(t.align, ["left", "right"]);
+  assert.deepEqual(t.rows[0], [[{ t: "text", s: "Milk | 2%" }], [{ t: "strong", c: [{ t: "text", s: "$3" }] }]]);
+  assert.deepEqual(t.rows[1], [[{ t: "code", s: "a|b" }], []]);
+  assert.equal(parse("a | b\nplain").length, 1, "a bar alone isn't a table");
+  assert.equal(plain("|a|b|\n|-|-|\n|1|2|"), "a\tb\n1\t2");
+});
+
+test("lists inside lists, gaps between items, and a paragraph under one", () => {
+  const [l, ...rest] = parse("1. one\n   - inner\n     - deeper\n\n2. two\n\n   more\n\ndone") as any[];
+  assert.deepEqual([l.t, l.items.length, rest.length], ["ol", 2, 1]);
+  assert.equal(l.under[0][0].t, "ul");
+  assert.equal(l.under[0][0].under[0][0].t, "ul");
+  assert.deepEqual(l.under[1], [{ t: "p", c: [{ t: "text", s: "more" }] }]);
+  assert.equal(plain("- a\n  - b\n- c"), "- a\n  - b\n- c");
+  // Nesting is bounded: a reply can't make it recurse without end.
+  assert.ok(parse(Array.from({ length: 3000 }, (_, n) => " ".repeat(n * 2) + "- x").join("\n")).length >= 1);
+});
+
+test("bare addresses are links, without the sentence's full stop, and never inside another link", () => {
+  assert.deepEqual(inline("See https://example.com/a_(b)."), [{ t: "text", s: "See " }, { t: "link", href: "https://example.com/a_(b)", c: [{ t: "text", s: "https://example.com/a_(b)" }] }, { t: "text", s: "." }]);
+  assert.deepEqual(inline("(https://x.example)")[1], { t: "link", href: "https://x.example/", c: [{ t: "text", s: "https://x.example" }] });
+  assert.deepEqual(inline("[https://a.example](https://b.example)"), [{ t: "link", href: "https://b.example/", c: [{ t: "text", s: "https://a.example" }] }]);
+  assert.deepEqual(inline("https://u:p@evil.example"), [{ t: "text", s: "https://u:p@evil.example" }]);
+});

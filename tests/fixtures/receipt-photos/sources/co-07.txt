@@ -1,0 +1,17 @@
+COSTCO WHOLESALE
+Portland #999
+Whse: 210 Trn: 866 Reg: 3 Seq: 518
+11/24/2026 09:14
+Member 111222333444
+
+E 1850733 KS TOILET PAPER 30 ROLL  21.99 T
+  1390001 DISHWASHER PODS 115 CT   16.99 T
+  1381229 HAND SOAP 3 CT           12.99 T
+  1370045 SHAMPOO 33 OZ            14.99 T
+  /1390001                           3.00-
+SUBTOTAL                             63.96
+TAX                                   5.52
+**** TOTAL                           69.48
+VISA                                 69.48
+ITEMS SOLD 4
+THANK YOU FOR SHOPPING

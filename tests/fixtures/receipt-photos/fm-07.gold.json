@@ -1,0 +1,68 @@
+{
+  "id": "fm-07",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-15",
+  "time": "19:12",
+  "receiptId": "4821009311773010",
+  "subtotalCents": 3243,
+  "totalCents": 3317,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "KRO PAPER TWL",
+      "qty": 1,
+      "size": "6 ROLL",
+      "priceCents": 899,
+      "code": null,
+      "item": "Paper Towels",
+      "itemCertain": false
+    },
+    {
+      "name": "SIG SEL OAT MLK",
+      "qty": 1,
+      "size": "64OZ",
+      "priceCents": 449,
+      "code": null,
+      "item": "Oat Milk",
+      "itemCertain": false
+    },
+    {
+      "name": "PRIV SEL BRD WHT",
+      "qty": 1,
+      "size": "20OZ",
+      "priceCents": 219,
+      "code": null,
+      "item": "Bread",
+      "itemCertain": false
+    },
+    {
+      "name": "FM 2% MILK",
+      "qty": 1,
+      "size": "1 GAL",
+      "priceCents": 349,
+      "code": "0001111041550",
+      "item": "Milk",
+      "itemCertain": false
+    },
+    {
+      "name": "SWANSON CHICKEN BROTH",
+      "qty": 1,
+      "size": "32 OZ",
+      "priceCents": 279,
+      "code": null,
+      "item": "Chicken broth",
+      "itemCertain": false
+    },
+    {
+      "name": "KRO CHKN BRST",
+      "qty": 1,
+      "size": "2.1 lb",
+      "priceCents": 1048,
+      "code": null,
+      "item": "Chicken breast",
+      "itemCertain": false
+    }
+  ]
+}

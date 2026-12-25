@@ -14,11 +14,16 @@ suggested-sentences.yaml (+ .json checks) next to the report; nothing is applied
 The owner applies them with ha/apply-learned-phrases.sh.
 
 Runs inside the home-assistant container (it has aiohttp, yaml and hassil); phrase-report.sh
-feeds it: stdin line 1 = an HA token, then the heard.jsonl lines. Report on stdout.
+feeds it: stdin line 1 = an HA token, optional line 2 = `KBKEY=<Kitchen Brain API key>`
+(only when the server has one), then the heard.jsonl lines. Report on stdout.
+
+Auth failures are loud: if Kitchen Brain refuses (or wants) the key the job exits 2 with an
+ERROR line on stderr and writes no report, instead of a report whose suggestions are silently
+empty. Kitchen Brain merely being down only costs the suggestions (the report says so).
 """
 import argparse, asyncio, collections, datetime as dt, glob, json, os, re, sys
 
-import aiohttp
+import kbauth
 
 HA = os.environ.get("HA_URL", "http://127.0.0.1:8123")
 KB = os.environ.get("KB_URL", "http://127.0.0.1:8600")
@@ -62,11 +67,13 @@ def load(raw, days, windows):
 
 
 async def classify(tok, sentences):
+    import aiohttp
     async with aiohttp.ClientSession() as s, s.ws_connect(f"{HA}/api/websocket") as ws:
         await ws.receive_json()
         await ws.send_json({"type": "auth", "access_token": tok})
         if (await ws.receive_json())["type"] != "auth_ok":
-            sys.exit("HA token refused")
+            kbauth.log("Home Assistant refused the token")
+            sys.exit(kbauth.EXIT_HA)
         await ws.send_json({"id": 1, "type": "conversation/agent/homeassistant/debug",
                             "sentences": sentences, "language": "en"})
         while True:
@@ -82,16 +89,19 @@ async def classify(tok, sentences):
     return out
 
 
-async def kb_names():
+def kb_names(key):
+    """(items, stores, problem): problem is "" or why the suggestions have nothing to work with.
+
+    A refused key raises kbauth.KBAuthError (fatal); an unreachable server is only a problem note."""
     try:
-        async with aiohttp.ClientSession() as s:
-            async with s.get(f"{KB}/api/v1/items", timeout=10) as r:
-                items = await r.json()
-            async with s.get(f"{KB}/api/v1/lists", timeout=10) as r:
-                stores = [l["name"] for l in await r.json()]
-        return items, stores
-    except Exception:
-        return [], []
+        items = kbauth.expect_list(kbauth.get_json(f"{KB}/api/v1/items", key), "items", str)
+        lists = kbauth.expect_list(kbauth.get_json(f"{KB}/api/v1/lists", key), "lists", dict)
+    except kbauth.KBAuthError:
+        raise
+    except kbauth.KBError as e:
+        kbauth.log(f"{e}; the report goes on without phrase suggestions")
+        return [], [], str(e)
+    return items, [l["name"] for l in lists if l.get("name")], ""
 
 
 # ---------------------------------------------------------------- phrase suggestions
@@ -278,17 +288,22 @@ def main():
     ap.add_argument("--include-tests", action="store_true", help="also count known test runs")
     ap.add_argument("--out-dir", default="", help="where to write suggested-sentences.{yaml,json}")
     a = ap.parse_args()
-    tok = sys.stdin.readline().strip()
+    tok, key, heard = kbauth.read_token_and_key(sys.stdin)
     windows = [] if a.include_tests else load_windows(a.test_windows)
-    rows, skipped, fixes = load(sys.stdin.read(), a.days, windows)
+    rows, skipped, fixes = load(heard, a.days, windows)
     count = collections.Counter(n for _, n, _ in rows)
     last = {n: t for t, n, _ in sorted(rows)}
     example = {n: raw for _, n, raw in rows}
     intents = asyncio.run(classify(tok, list(count))) if count else {}
     local = sum(c for n, c in count.items() if intents.get(n))
     total = sum(count.values())
-    items, stores = asyncio.run(kb_names())
+    try:
+        items, stores, kb_problem = kb_names(key)
+    except kbauth.KBAuthError as e:
+        kbauth.die(e)
     kept, notes = suggest(count, intents, items, stores) if count else ([], "")
+    if kb_problem:
+        notes = f"Kitchen Brain was not reachable ({kb_problem}), so no phrase was checked." + (f" {notes}" if notes else "")
     write_patch(kept, a.out_dir)
     lines = [f"# Voice requests, last {a.days} days ({dt.date.today()})", "",
              f"{total} requests, {len(count)} different. Fixed phrases handled "

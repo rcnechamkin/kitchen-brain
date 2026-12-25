@@ -1,0 +1,50 @@
+{
+  "id": "tg-02",
+  "retailer": "target",
+  "purchasedAt": "2026-12-05",
+  "time": "15:20",
+  "receiptId": "102030998",
+  "subtotalCents": 3844,
+  "totalCents": 4178,
+  "savingsCents": 202,
+  "arithmeticOff": false,
+  "notItems": 5,
+  "lines": [
+    {
+      "name": "UP&UP PAPER TOWELS",
+      "qty": 1,
+      "size": "6 ROLL",
+      "priceCents": 699,
+      "code": "249-06-1220",
+      "item": "Paper Towels",
+      "itemCertain": false
+    },
+    {
+      "name": "UP&UP TOILET PAPER",
+      "qty": 1,
+      "size": "12 ROLL",
+      "priceCents": 1099,
+      "code": "249-06-1288",
+      "item": "Toilet Paper",
+      "itemCertain": false
+    },
+    {
+      "name": "TRASH BAGS",
+      "qty": 1,
+      "size": "30 CT",
+      "priceCents": 849,
+      "code": "249-11-0031",
+      "item": "Trash bags",
+      "itemCertain": true
+    },
+    {
+      "name": "LAUNDRY DETERGENT",
+      "qty": 1,
+      "size": "92 OZ",
+      "priceCents": 1399,
+      "code": "249-04-0912",
+      "item": "Laundry Detergent",
+      "itemCertain": true
+    }
+  ]
+}

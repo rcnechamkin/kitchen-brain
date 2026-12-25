@@ -1,0 +1,174 @@
+# group<TAB>sentence that must come through unchanged (synthetic)
+# unknown: real items that are NOT in vocab_synth.json but sound like something that is
+unknown	Add farina to the list
+unknown	Add polenta to the shopping list
+unknown	We need more pancakes
+unknown	Add pancake mix to the Costco list
+unknown	Do we have any coriander seeds left
+unknown	We're out of cardamom pods
+unknown	Add shallots to the list
+unknown	Add scallions to the Target list
+unknown	Add celery to the shopping list
+unknown	We ran out of cheddar crackers
+unknown	Add pesto to the list
+unknown	Add pasta sauce to the Costco list
+unknown	Do we have any sesame seeds
+unknown	We're running low on sea salt
+unknown	Add hummus to the shopping list
+unknown	Add falafel mix to the list
+unknown	Add soba noodles to the list
+unknown	We need more udon
+unknown	Add ramen to the Trader Joe's list
+unknown	Add tofu to the list
+unknown	We're out of tempeh
+unknown	Add seitan to the list
+unknown	Add granola bars to the Costco list
+unknown	Add cheese sticks to the list
+unknown	Do we have any cottage cheese
+unknown	We need more ricotta
+unknown	Add gouda to the list
+unknown	Add brie to the shopping list
+unknown	We're out of provolone
+unknown	Add pickles to the list
+unknown	Add relish to the shopping list
+unknown	We need more barbecue sauce
+unknown	Add teriyaki sauce to the Costco list
+unknown	Add rice vinegar to the list
+unknown	We're out of tomato paste
+unknown	Add green onions to the list
+unknown	Add red onions to the Target list
+unknown	We need more cucumbers
+unknown	Do we have any zucchini
+unknown	Add asparagus to the list
+unknown	Add radishes to the shopping list
+unknown	Add pomegranate to the list
+unknown	We ran out of dish sponges
+unknown	Add aluminum foil to the Costco list
+unknown	Add parchment paper to the list
+unknown	We need more sandwich bags
+unknown	Add cat treats to the Target list
+unknown	We're low on lightbulbs
+unknown	Add batteries to the list
+unknown	Add pita chips to the shopping list
+unknown	We need more tortilla chips
+unknown	Add salsa to the Costco list
+unknown	Add guacamole to the list
+unknown	Add pepperoni to the list
+unknown	We're out of hot sauce
+unknown	Add croutons to the shopping list
+unknown	Add oregano to the list
+unknown	Add basil to the Trader Joe's list
+unknown	We need more thyme
+unknown	Add rosemary to the list
+unknown	Add nutmeg to the list
+unknown	We ran out of cinnamon
+unknown	Add clove to the list
+unknown	Add vinegar to the shopping list
+unknown	Do we have any canola oil
+unknown	We're almost out of vegetable oil
+unknown	Add whipping cream to the list
+unknown	We need more half and half
+unknown	Add buttermilk to the Costco list
+unknown	Add yogurt to the list
+unknown	We're out of chicken breasts
+unknown	Add turkey to the Costco list
+unknown	Add steak to the list
+unknown	Add shrimp to the shopping list
+unknown	We need more tuna
+unknown	Add sardines to the list
+unknown	Add anchovies to the list
+unknown	Add dates to the list
+unknown	Add raisins to the Costco list
+unknown	We need more walnuts
+unknown	Add pistachios to the shopping list
+unknown	We're out of cashews
+unknown	Add oatmeal to the list
+unknown	Add pancake syrup to the list
+unknown	Add jelly to the shopping list
+known	Add oat milk to the shopping list
+known	Do we have any quinoa left
+known	We're running low on tahini
+known	Move harissa to the Costco list
+known	We ran out of miso
+known	I bought more kimchi
+known	Take sriracha off the list
+known	Add gochujang to the Target list
+known	Add tamari to the list
+known	Do we have any cilantro
+known	We need more arugula
+known	We're out of bok choy
+known	Add naan to the list
+known	Add focaccia to the Trader Joe's list
+known	Do we have any couscous
+known	We need more farro
+known	Add orzo to the list
+known	We ran out of bulgur
+known	Add panko to the Costco list
+known	We're low on ghee
+known	Add paneer to the list
+known	We need more prosciutto
+known	Add pancetta to the shopping list
+known	Do we have any chorizo
+known	We ran out of kielbasa
+known	Add worcestershire sauce to the list
+known	Add mirin to the list
+known	We're out of za'atar
+known	We need more sumac
+known	Add turmeric to the list
+known	Do we have any cumin left
+known	We're out of cardamom
+known	Add saffron to the Costco list
+known	We need more nutella
+known	Add cheerios to the list
+known	We ran out of lacroix
+known	Add kombucha to the Natural Grocers list
+known	Do we have any pellegrino
+known	Add Kirkland paper towels to the Costco list
+known	Add Tillamook cheese to the list
+known	Add Kerrygold butter to the Fred Meyer list
+known	What's on the Costco list
+known	What's on the Natural Grocers list
+known	Add paper towels to the Target list
+known	Move spaghetti to the Safeway list
+known	We're out of eggs
+known	We're low on paprika
+known	Add olive oil to the list
+known	Add dave's killer bread to the Trader Joe's list
+other	What time is it
+other	What's the weather like
+other	What's the temperature outside
+other	Set a timer for ten minutes
+other	Cancel the timer
+other	How much time is left on the timer
+other	Turn on the kitchen lights
+other	Turn off the library lamp
+other	Turn off the corner lamp
+other	Turn on the desk light
+other	Turn on the bedroom fan
+other	Turn off the living room TV
+other	Never mind
+other	Thanks
+other	Remind me to call the dentist tomorrow
+other	How long do I boil an egg for a soft yolk
+other	What's a good substitute for buttermilk in pancakes
+other	Is it too late to start the slow cooker for dinner
+other	What should we make for dinner tonight
+other	How many ounces are in a pound
+other	Play some jazz in the kitchen
+other	What's on my calendar today
+other	Is the garage door closed
+other	Lock the front door
+other	Who won the game last night
+other	Tell me a joke
+other	What are we running low on
+other	Undo that
+other	Can you turn up the volume
+other	Good morning
+other	Add a note that the dentist moved to Thursday
+other	Is it going to rain this weekend
+other	Do I need a jacket today
+other	What is the capital of France
+other	Convert two cups to milliliters
+other	Skip this song
+other	Where did I leave my keys
+other	Set an alarm for seven

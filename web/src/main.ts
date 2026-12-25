@@ -1,13 +1,26 @@
 // Kitchen: offline-first shopping list and pantry.
-import { keyFromAddress, markSeen, onAction, whenShown } from "./actions";
-import { checkStatus, loadOrigin, onKernChange, pairFromAddress } from "./kern";
+import { keyFromAddress, markSeen, onAction, undoAdd, whenShown } from "./actions";
+import { announce, paintReply } from "./chat";
+import { checkStatus, loadOrigin, onKernChange, pairFromAddress, pairOffered } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
+import { flushScans } from "./scan";
 import { askWho, openAislePicker } from "./sheet";
 import { state } from "./state";
 import { notify } from "./notice";
 import { loadNames, onGuessed, onSyncChange, sync } from "./sync";
+
+/** How much bigger than standard the iPhone's Text Size is set; 1 anywhere else. */
+function phoneTextScale(): number {
+  if (typeof CSS === "undefined" || !CSS.supports("-webkit-touch-callout", "none")) return 1;
+  const probe = document.createElement("span");
+  probe.style.font = "-apple-system-body"; // 17px at the standard setting
+  document.body.append(probe);
+  const px = parseFloat(getComputedStyle(probe).fontSize);
+  probe.remove();
+  return px > 17 ? Math.min(2, px / 17) : 1;
+}
 
 /** Theme and text size from Settings; the screen stays on only if asked. */
 function applySettings(): void {
@@ -17,6 +30,9 @@ function applySettings(): void {
   else root.dataset.theme = theme;
   if (textSize === "large") root.dataset.text = "large";
   else delete root.dataset.text;
+  // Type is in rem, so this grows all of it: the phone's own Text Size, on top of Large.
+  const scale = phoneTextScale();
+  root.style.fontSize = scale > 1 ? scale * (textSize === "large" ? 125 : 100) + "%" : "";
   if (awake) void keepAwake();
   else void lock?.release().catch(() => {});
 }
@@ -26,7 +42,7 @@ onAction(() => {
   render();
 });
 onNotice(render);
-onKernChange(render);
+onKernChange(render, paintReply, announce);
 onKrogerChange(render);
 whenShown((view) => view === "kern" && void checkStatus());
 onSyncChange(() => {
@@ -37,9 +53,13 @@ onSyncChange(() => {
 });
 wireAddBox();
 // A new thing's aisle was a guess: say where it went, and let it be changed in a tap.
-onGuessed((itemId, name, aisle) =>
-  notify(`${name} went in ${aisle}`, () => openAislePicker({ itemId, name, aisle, aislePos: 0 }), undefined, "Change"),
-);
+onGuessed((itemId, name, aisle) => {
+  // The row may already have been taken back (Undo) before the server answered.
+  const here = state.list && (state.entries[state.list] ?? []).some((e) => !e.checked && e.name.toLowerCase() === name.toLowerCase());
+  if (!here) return;
+  const listId = state.list!;
+  notify(`${name} went in ${aisle}`, () => undoAdd(listId, name), undefined, "Undo", { label: "Change", act: () => openAislePicker({ itemId, name, aisle, aislePos: 0 }) });
+});
 
 // Keep the screen on while the list is open in the store.
 let lock: WakeLockSentinel | null = null;
@@ -56,10 +76,12 @@ async function keepAwake(): Promise<void> {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return markSeen();
   void keepAwake();
+  applySettings(); // the phone's Text Size may have changed meanwhile
   void sync();
+  flushScans();
   if (state.view === "kern") void checkStatus();
 });
-addEventListener("online", () => void sync());
+addEventListener("online", () => (void sync(), flushScans()));
 addEventListener("offline", () => {
   state.online = false;
   render();
@@ -73,11 +95,15 @@ setInterval(() => {
 }, 5_000);
 
 // A hairline under the header once the page has scrolled beneath it.
-addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 4), { passive: true });
+addEventListener("scroll", () => state.view !== "kern" && document.body.classList.toggle("scrolled", scrollY > 4), { passive: true });
 // iOS only shows :active styles when something listens for touches.
 addEventListener("touchstart", () => {}, { passive: true });
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
+  // The app is often resumed rather than opened: look for a new build then too, so the next open has it.
+  addEventListener("visibilitychange", () => document.visibilityState === "visible" && void navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {}));
+}
 
 // Ask the phone not to throw the saved list away when it is short on space.
 void navigator.storage?.persist?.();
@@ -87,5 +113,6 @@ keyFromAddress();
 pairFromAddress();
 render();
 void sync();
+flushScans();
 void loadNames();
-void loadOrigin().then(checkStatus);
+void loadOrigin().then(pairOffered).then(checkStatus);

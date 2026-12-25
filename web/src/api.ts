@@ -1,5 +1,5 @@
 import { state } from "./state";
-import type { Added, Aisle, CartReport, Category, Entry, KInfo, KLocation, KProduct, KrogerStatus, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, Recipe, RecipeDraft, Rhythm, Shopper, Staple, StockChange, Tonight } from "./types";
+import type { Added, Aisle, CaptureInfo, CartReport, Category, ConfirmBody, ConfirmResult, Entry, KInfo, KLocation, KProduct, KrogerStatus, EntryPatch, ItemPatch, ItemSet, ItemStats, ListSummary, ReceiptAlias, ReceiptReview, Recipe, RecipeDraft, Rhythm, ScanView, Shopper, Staple, StockChange, Tonight } from "./types";
 
 export class HttpError extends Error {
   constructor(
@@ -16,15 +16,47 @@ function headers(): Record<string, string> {
   return h;
 }
 
+/** A request still unanswered after this long is given up. Without it a hung connection (a tunnel, a captive
+ *  portal) would keep the one running sync waiting for minutes and nothing queued would be sent meanwhile.
+ *  The change stays in the queue and is tried again, with the same effect as any lost answer. */
+export const limits = { timeoutMs: 20_000 };
+
+/** The id the next call sends as X-Request-Id; taken (and cleared) by the very next call, synchronously. */
+let nextRid: string | undefined;
+export function useRid(rid: string | undefined): void {
+  nextRid = rid;
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers_ = headers();
+  const rid = nextRid;
+  nextRid = undefined;
+  if (rid && method !== "GET") headers_["X-Request-Id"] = rid;
   if (body !== undefined) headers_["Content-Type"] = "application/json";
-  const res = await fetch("/api/v1" + path, { method, headers: headers_, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (!res.ok) {
-    const said = (await res.json().catch(() => ({}))) as { detail?: string };
-    throw new HttpError(res.status, said.detail ?? "");
+  const cut = new AbortController();
+  const timer = setTimeout(() => cut.abort(), limits.timeoutMs);
+  try {
+    const res = await fetch("/api/v1" + path, { method, headers: headers_, body: body === undefined ? undefined : JSON.stringify(body), signal: cut.signal });
+    if (!res.ok) {
+      const said = (await res.json().catch(() => ({}))) as { detail?: string };
+      throw new HttpError(res.status, said.detail ?? "");
+    }
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
   }
-  return (await res.json()) as T;
+}
+
+export function authHeaders(): Record<string, string> {
+  return headers();
+}
+
+/** The one cart send in flight (or lost): taps while it is unanswered reuse its id, so a double tap or a retry after a
+ *  timeout is one add on the server (`requestId` replays). Cleared when the server answers; a new tap then gets a new id. */
+let cartTry: { id: string; again: boolean; at: number } | null = null;
+const CART_TRY_MS = 5 * 60_000;
+function newCartId(): string {
+  return "cart-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
 }
 
 export const api = {
@@ -67,7 +99,7 @@ export const api = {
   deleteRecipe: (id: string) => call<unknown>("DELETE", `/recipes/${id}`),
   examples: () => call<{ added: number }>("POST", "/recipes/examples"),
   importRecipe: (url: string) => call<RecipeDraft>("POST", "/recipes/import", { url }),
-  kern: () => call<{ origin: string | null }>("GET", "/kern"),
+  kern: () => call<{ origin: string | null; tz?: string }>("GET", "/kern"),
   kroger: () => call<KrogerStatus>("GET", "/kroger"),
   krogerItems: () => call<{ listId: string | null; items: Record<string, KInfo> }>("GET", "/kroger/items"),
   krogerSearch: (q: string) => call<{ products: KProduct[] }>("GET", `/kroger/search?q=${encodeURIComponent(q)}`),
@@ -78,7 +110,34 @@ export const api = {
   setKrogerStore: (change: { locationId?: string; listId?: string }) => call<KrogerStatus>("PUT", "/kroger/store", change),
   krogerDisconnect: () => call<unknown>("DELETE", "/kroger/account"),
   /** Adds to the household's Kroger cart only; checkout stays in Kroger's app. */
-  krogerCart: (again = false) => call<CartReport>("POST", "/kroger/cart", { again }),
+  krogerCart: async (again = false): Promise<CartReport> => {
+    if (!cartTry || cartTry.again !== again || Date.now() - cartTry.at > CART_TRY_MS) cartTry = { id: newCartId(), again, at: Date.now() };
+    try {
+      const report = await call<CartReport>("POST", "/kroger/cart", { again, requestId: cartTry.id });
+      cartTry = null;
+      return report;
+    } catch (e) {
+      // The server answered (an error): that attempt is over. No answer at all (timeout, offline): the next tap is the same one.
+      if (e instanceof HttpError) cartTry = null;
+      throw e;
+    }
+  },
+  /** Receipt lines waiting for a person. */
+  receiptReview: () => call<ReceiptReview>("GET", "/receipts/review"),
+  /** `remember`: save the answer for the same product, code and printed name. Off unless the person ticks it. */
+  confirmReceiptLine: (id: string, itemId: string, remember = false) => call<unknown>("POST", `/receipts/lines/${id}/confirm`, { itemId, remember }),
+  receiptAliases: () => call<{ aliases: ReceiptAlias[] }>("GET", "/receipts/aliases"),
+  forgetReceiptAlias: (a: { kind: string; key: string }) => call<unknown>("DELETE", `/receipts/aliases?kind=${encodeURIComponent(a.kind)}&key=${encodeURIComponent(a.key)}`),
+  ignoreReceiptLine: (id: string) => call<unknown>("POST", `/receipts/lines/${id}/ignore`, {}),
+  /** Photo receipts (docs/receipts-photo-api.md). */
+  capture: () => call<CaptureInfo>("GET", "/receipts/capture"),
+  scans: () => call<{ scans: ScanView[] }>("GET", "/receipts/scans"),
+  scan: (id: string) => call<ScanView>("GET", `/receipts/scans/${id}`),
+  receiptItems: (q: string) => call<{ items: { id: string; name: string }[] }>("GET", `/receipts/items?q=${encodeURIComponent(q)}`),
+  confirmScan: (id: string, body: ConfirmBody) => call<ConfirmResult>("POST", `/receipts/scans/${id}/confirm`, body),
+  discardScan: (id: string) => call<unknown>("POST", `/receipts/scans/${id}/discard`, {}),
+  undoReceipt: (id: string) => call<unknown>("POST", `/receipts/${id}/undo`, {}),
+  itemPrices: (id: string) => call<{ prices: { retailer: string; day: string; cents: number; quantity: number; size: string }[] }>("GET", `/items/${id}/prices`),
   /** The export, fetched with the key (a plain link can't send it). */
   exportFile: async (): Promise<Blob> => {
     const res = await fetch("/api/v1/export", { headers: headers() });

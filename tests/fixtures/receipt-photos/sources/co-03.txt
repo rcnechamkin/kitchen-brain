@@ -1,0 +1,18 @@
+COSTCO WHOLESALE
+Portland #999
+Whse: 123 Trn: 460 Reg: 2 Seq: 115
+12/03/2026 16:47
+Member 111222333444
+
+  1713461 PAPER TOWELS 12 CT       22.99 T
+  1021333 KS TRASH BAGS 200 CT     21.99 T
+  1330112 LAUNDRY DETERGENT 200 OZ 24.99 T
+  1600884 BATTERIES AA 48 CT       19.99 T
+  /1713461                           4.00-
+  /1330112                           5.00-
+SUBTOTAL                             80.96
+TAX                                   7.42
+**** TOTAL                           88.38
+AMEX                                 88.38
+ITEMS SOLD 4
+THANK YOU FOR SHOPPING

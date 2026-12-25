@@ -1,0 +1,59 @@
+{
+  "id": "co-09",
+  "retailer": "costco",
+  "purchasedAt": "2026-12-14",
+  "time": "13:09",
+  "receiptId": "210-884-8-016",
+  "subtotalCents": 3595,
+  "totalCents": 3595,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 4,
+  "lines": [
+    {
+      "name": "TORTILLA CHIPS",
+      "qty": 1,
+      "size": "36 OZ",
+      "priceCents": 649,
+      "code": "1190443",
+      "item": "Tortilla chip",
+      "itemCertain": true
+    },
+    {
+      "name": "SALSA",
+      "qty": 1,
+      "size": "38 OZ",
+      "priceCents": 599,
+      "code": "1190551",
+      "item": "Salsa",
+      "itemCertain": true
+    },
+    {
+      "name": "AVOCADOS",
+      "qty": 1,
+      "size": "6 CT",
+      "priceCents": 699,
+      "code": "27711",
+      "item": "Avocado",
+      "itemCertain": true
+    },
+    {
+      "name": "LIMES",
+      "qty": 1,
+      "size": "3 LB",
+      "priceCents": 549,
+      "code": "27730",
+      "item": "Lime",
+      "itemCertain": true
+    },
+    {
+      "name": "KS SPARKLING WATER",
+      "qty": 1,
+      "size": "35 CT",
+      "priceCents": 1099,
+      "code": "1244990",
+      "item": "Sparkling water",
+      "itemCertain": false
+    }
+  ]
+}

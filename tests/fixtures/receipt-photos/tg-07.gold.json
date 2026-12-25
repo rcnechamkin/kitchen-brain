@@ -1,0 +1,50 @@
+{
+  "id": "tg-07",
+  "retailer": "target",
+  "purchasedAt": "2026-12-17",
+  "time": "14:36",
+  "receiptId": "102031801",
+  "subtotalCents": 1426,
+  "totalCents": 1426,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "APPLES",
+      "qty": 1,
+      "size": "3LB",
+      "priceCents": 499,
+      "code": "4131",
+      "item": "Apple",
+      "itemCertain": true
+    },
+    {
+      "name": "YOGURT",
+      "qty": 1,
+      "size": "32OZ",
+      "priceCents": 349,
+      "code": "071-02-0450",
+      "item": "Yogurt",
+      "itemCertain": true
+    },
+    {
+      "name": "CHEDDAR CHEESE",
+      "qty": 1,
+      "size": "8OZ",
+      "priceCents": 299,
+      "code": "071-03-0111",
+      "item": "Cheddar cheese",
+      "itemCertain": true
+    },
+    {
+      "name": "CRACKERS",
+      "qty": 1,
+      "size": "10OZ",
+      "priceCents": 279,
+      "code": "071-06-0030",
+      "item": "Cracker",
+      "itemCertain": true
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "_about": "Canonical kern-jobs job view (GET /v1/jobs/{id}, items of GET /v1/jobs, 202 of POST /v1/jobs/{id}/retry). kern-jobs' own test asserts the REAL serialized view has exactly these keys with these JSON types; kern-core's tasks mapping consumes this same file. Change it only together with docs/phase1/kern-jobs.md. 'types' lists the allowed JSON types per key (a | b = either).",
+  "types": {
+    "id": "string",
+    "kind": "string",
+    "state": "string",
+    "result": "object|null",
+    "error": "string|null",
+    "errorCode": "string|null",
+    "attempts": "number",
+    "chunksDone": "number|null",
+    "owner": "string|null",
+    "priority": "string",
+    "limits": "object",
+    "progress": "object|null",
+    "model": "string|null",
+    "runtimeMs": "number",
+    "waiting": "string|null",
+    "waitingDetail": "string|null",
+    "createdAt": "string",
+    "updatedAt": "string",
+    "updatedAtMs": "number",
+    "deadlineAt": "string",
+    "completedAt": "string|null",
+    "completedAtMs": "number|null",
+    "retryCount": "number"
+  },
+  "nested": {
+    "limits": { "maxRuntimeSecs": "number|null", "maxAttempts": "number|null" },
+    "progress": { "done": "number", "total": "number", "note": "string" }
+  },
+  "values": {
+    "state": ["queued", "running", "suspended", "done", "failed", "cancelled"],
+    "priority": ["background", "normal", "interactive"],
+    "waiting": ["voice", "window", "backoff", "memory", "model_unhealthy", "model_verifying", "no_approved_model", "draining", "queue"],
+    "errorCode": [
+      "deadline_exceeded", "runtime_limit_exceeded", "attempts_exhausted", "model_timeout", "model_load_timeout", "model_crashed",
+      "memory_kill", "sim_failure", "no_approved_model", "model_start_failed", "cancelled", "failed"
+    ]
+  },
+  "example": {
+    "id": "3f2c1c3e-5a58-4a52-9f63-0d3a8c1d9e11",
+    "kind": "sim_task",
+    "state": "failed",
+    "result": null,
+    "error": "sim_task failed at step 2 (failAtStep)",
+    "errorCode": "sim_failure",
+    "attempts": 0,
+    "chunksDone": null,
+    "owner": "member:alice",
+    "priority": "normal",
+    "limits": { "maxRuntimeSecs": 60, "maxAttempts": null },
+    "progress": { "done": 1, "total": 3, "note": "sim: step 1/3" },
+    "model": null,
+    "runtimeMs": 0,
+    "waiting": null,
+    "waitingDetail": null,
+    "createdAt": "2026-12-19T10:00:00Z",
+    "updatedAt": "2026-12-19T10:00:05Z",
+    "updatedAtMs": 1766138405000,
+    "deadlineAt": "2026-12-19T11:00:00Z",
+    "completedAt": "2026-12-19T10:00:05Z",
+    "completedAtMs": 1766138405000,
+    "retryCount": 0
+  }
+}

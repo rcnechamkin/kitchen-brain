@@ -25,6 +25,51 @@ pub fn added(item: &str, list: &str, already: bool, known: bool) -> String {
     }
 }
 
+/// A short "out of X" / "we need X" whose X is not in the catalog: nothing was added.
+pub fn not_known_add(asked: &str) -> String {
+    format!("I don't know {asked} yet, so I didn't add it. To add something new, say add {asked} to the list.")
+}
+
+/// "add eggs milk and bread": a list that cannot be told apart safely. Nothing was added.
+pub fn unclear_add(asked: &str) -> String {
+    format!("I heard {asked}, but I can't tell where one item ends and the next begins, so I didn't add anything. Say each item on its own, like add eggs to the list.")
+}
+
+/// One name from "add eggs and milk to the list".
+pub struct AddedOne<'a> {
+    pub item: &'a str,
+    pub list: &'a str,
+    pub already: bool,
+    pub known: bool,
+}
+
+/// "Okay, added eggs and milk to the Fred Meyer list." Grouped by list; names already there and new
+/// names are said once each, in as few words as it takes.
+pub fn added_many(all: &[AddedOne]) -> String {
+    let mut lists: Vec<&str> = vec![];
+    for a in all.iter().filter(|a| !a.already) {
+        if !lists.contains(&a.list) {
+            lists.push(a.list);
+        }
+    }
+    let out: Vec<String> = lists
+        .iter()
+        .map(|l| {
+            let names: Vec<String> = all.iter().filter(|a| !a.already && a.list == *l).map(|a| a.item.to_lowercase()).collect();
+            format!("{} to the {l} list", join(&names))
+        })
+        .collect();
+    let said = if out.is_empty() { String::new() } else { format!("Okay, added {}.", join(&out)) };
+    let already: Vec<String> = all.iter().filter(|a| a.already).map(|a| a.item.to_lowercase()).collect();
+    let on_it = if already.is_empty() { String::new() } else { format!(" You've already got {} on the list.", join(&already)) };
+    let new: Vec<String> = all.iter().filter(|a| !a.already && !a.known).map(|a| a.item.to_lowercase()).collect();
+    let fresh = match new.len() {
+        0 => String::new(),
+        1 => " That's a new one, so give it an aisle in the app.".to_string(),
+        _ => " Those are new, so give them an aisle in the app.".to_string(),
+    };
+    format!("{said}{on_it}{fresh}").trim().to_string()
+}
 pub fn have(item: Option<&str>, asked: &str) -> String {
     match item {
         Some(name) => format!("Okay, we have {}.", name.to_lowercase()),
@@ -120,7 +165,11 @@ pub fn running_low(low: &[String], out: &[String]) -> String {
     let say = |names: &[String]| {
         let words: Vec<String> = names.iter().take(MOST).map(|n| n.to_lowercase()).collect();
         let more = names.len().saturating_sub(MOST);
-        if more > 0 { format!("{}, and {more} more", words.join(", ")) } else { join(&words) }
+        if more > 0 {
+            format!("{}, and {more} more", words.join(", "))
+        } else {
+            join(&words)
+        }
     };
     match (low.is_empty(), out.is_empty()) {
         (true, true) => "Nothing's marked as running low.".to_string(),
@@ -144,6 +193,30 @@ pub fn undone(found: Option<(&str, &str)>) -> String {
     match found {
         Some((name, list)) => format!("Okay, took {} back off the {list} list.", name.to_lowercase()),
         None => "Nothing was added in the last ten minutes, so there's nothing to undo.".to_string(),
+    }
+}
+
+/// "Undo that" after one or several lines went on: "took eggs and milk back off the Fred Meyer list."
+pub fn undone_many(all: &[(String, String)]) -> String {
+    match all {
+        [] => undone(None),
+        [(name, list)] => undone(Some((name, list))),
+        _ => {
+            let mut lists: Vec<&str> = vec![];
+            for (_, l) in all {
+                if !lists.contains(&l.as_str()) {
+                    lists.push(l);
+                }
+            }
+            let parts: Vec<String> = lists
+                .iter()
+                .map(|l| {
+                    let names: Vec<String> = all.iter().filter(|(_, x)| x == l).map(|(n, _)| n.to_lowercase()).collect();
+                    format!("{} off the {l} list", join(&names))
+                })
+                .collect();
+            format!("Okay, took {} back.", join(&parts))
+        }
     }
 }
 
@@ -177,11 +250,20 @@ pub enum CartSaid<'a> {
     NotConnected,
     /// Kroger didn't answer, or turned it down.
     Trouble,
-    Done { list: &'a str, sent: usize, already: usize, pick: usize },
+    Done {
+        list: &'a str,
+        sent: usize,
+        already: usize,
+        pick: usize,
+    },
 }
 
 fn things(n: usize) -> String {
-    if n == 1 { "one thing".to_string() } else { format!("{n} things") }
+    if n == 1 {
+        "one thing".to_string()
+    } else {
+        format!("{n} things")
+    }
 }
 
 /// "Send the Fred Meyer list to my cart": how many went in, and how many still need a
@@ -279,7 +361,20 @@ intents:
           - "what are (we|I) (running|getting) low on"
           - "(undo|take back) [that|the last] [add|one|thing]"
           - "what can (we|I) (make|cook|have) [for dinner] [tonight]"
+          - "what should (we|I) (make|cook|have) [for dinner] [tonight]"
           - "(send|add|put) [the|my] {{shop_list}} list (to|in|into) [my] [kroger] cart"
+          - "out of {{shop_item}}"
+          - "(running|getting) low on {{shop_item}}"
+          - "low on {{shop_item}}"
+          - "(I'm|I am|we're|we are) (nearly|pretty much) out of {{shop_item}}"
+          - "mark {{shop_item}} as (bought|purchased)"
+          - "got any {{shop_item}} [left]"
+          - "any {{shop_item}} left"
+          - "(is|are) [the] {{shop_item}} on [the|my] list"
+          - "(are|am) (we|I) (low|running low|almost out|nearly out) (on|of) {{shop_item}}"
+          - "read [me] [the|my] {{shop_list}} list"
+          - "read [me] [the|my] list"
+          - "what do (I|we) need to (buy|get) [(from|at) [the] {{shop_list}}]"
 lists:
   shop_list:
     values:
@@ -306,7 +401,10 @@ mod tests {
         assert_eq!(removed(Some(("Eggs", true)), "eggs", None), "Okay, took eggs off the list.");
         let moved_eggs = crate::store::Moved::Moved { name: "Eggs".into(), from: "Fred Meyer".into() };
         assert_eq!(moved(&moved_eggs, "eggs", "Costco"), "Okay, moved eggs from Fred Meyer to Costco.");
-        assert_eq!(cleared("Costco", &names(&["Eggs", "Milk"])), "Okay, cleared 2 things off the Costco list. They're saved in the app as Cleared from Costco.");
+        assert_eq!(
+            cleared("Costco", &names(&["Eggs", "Milk"])),
+            "Okay, cleared 2 things off the Costco list. They're saved in the app as Cleared from Costco."
+        );
         assert_eq!(no_store(""), "Which list? Say the store, like clear the Costco list.");
         assert_eq!(check(Some(("Eggs", "STOCKED", None)), "eggs"), "Yes, we have eggs.");
         assert_eq!(check(Some(("Eggs", "OUT", Some("Costco"))), "eggs"), "No, we're out of eggs. Already on the Costco list.");
@@ -331,5 +429,31 @@ mod tests {
         assert!(yaml.contains("in: \"zaatar\"\n        out: \"Za'atar\""));
         assert_eq!(yaml.matches("in: \"eggs\"").count(), 1);
         assert!(yaml.contains("out of {shop_item}"));
+    }
+
+    /// AGENTS.md: a new voice sentence goes in both the Home Assistant file and this generated one.
+    /// These phrasings were seen going to the cloud (2026-12-18); each must be in both.
+    #[test]
+    fn newer_phrasings_are_in_both_sentence_files() {
+        let ha = include_str!("../ha/custom_sentences/en/kitchen.yaml");
+        let generated = sentences_yaml(&[], &[]);
+        for template in [
+            "out of {shop_item}",
+            "(running|getting) low on {shop_item}",
+            "low on {shop_item}",
+            "(I'm|I am|we're|we are) (nearly|pretty much) out of {shop_item}",
+            "mark {shop_item} as (bought|purchased)",
+            "got any {shop_item} [left]",
+            "any {shop_item} left",
+            "(is|are) [the] {shop_item} on [the|my] list",
+            "(are|am) (we|I) (low|running low|almost out|nearly out) (on|of) {shop_item}",
+            "read [me] [the|my] {shop_list} list",
+            "read [me] [the|my] list",
+            "what should (we|I) (make|cook|have) [for dinner] [tonight]",
+        ] {
+            assert!(ha.contains(template), "missing from ha/custom_sentences/en/kitchen.yaml: {template}");
+            // the generated file doubles braces only inside format!, the output has single ones
+            assert!(generated.contains(template), "missing from sentences_yaml: {template}");
+        }
     }
 }

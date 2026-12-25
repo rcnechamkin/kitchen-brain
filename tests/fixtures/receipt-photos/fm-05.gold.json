@@ -1,0 +1,59 @@
+{
+  "id": "fm-05",
+  "retailer": "fred_meyer",
+  "purchasedAt": "2026-12-02",
+  "time": "16:30",
+  "receiptId": "4821009311768821",
+  "subtotalCents": 2975,
+  "totalCents": 2975,
+  "savingsCents": 0,
+  "arithmeticOff": false,
+  "notItems": 3,
+  "lines": [
+    {
+      "name": "ORGANIC VALLEY WHOLE MILK",
+      "qty": 1,
+      "size": "1 GAL",
+      "priceCents": 649,
+      "code": null,
+      "item": "Milk",
+      "itemCertain": false
+    },
+    {
+      "name": "CAGE FREE LARGE EGGS",
+      "qty": 1,
+      "size": "18 CT",
+      "priceCents": 599,
+      "code": null,
+      "item": "Eggs",
+      "itemCertain": false
+    },
+    {
+      "name": "SIMPLE TRUTH ORG PEANUT BUTTER",
+      "qty": 1,
+      "size": "16OZ",
+      "priceCents": 479,
+      "code": null,
+      "item": "Peanut Butter",
+      "itemCertain": false
+    },
+    {
+      "name": "HONEY",
+      "qty": 1,
+      "size": "12 OZ",
+      "priceCents": 749,
+      "code": null,
+      "item": "Honey",
+      "itemCertain": true
+    },
+    {
+      "name": "OATLY OAT MILK",
+      "qty": 1,
+      "size": "64OZ",
+      "priceCents": 499,
+      "code": "0019064664101",
+      "item": "Oat Milk",
+      "itemCertain": false
+    }
+  ]
+}
