@@ -28,6 +28,8 @@ struct Mock {
     refresh: String,
     user_access: String,
     rotations: u32,
+    /// What the token address answers a refresh with, instead of a token.
+    refresh_says: Option<(u16, Value)>,
     /// Product and location calls (the ones under the daily limit).
     calls: usize,
     carts: Vec<Value>,
@@ -68,6 +70,9 @@ async fn token(State(m): State<Shared>, headers: HeaderMap, Form(f): Form<HashMa
     }
     let mut m = m.lock().unwrap();
     let field = |k: &str| f.get(k).map(String::as_str);
+    if let (Some("refresh_token"), Some((status, body))) = (field("grant_type"), m.refresh_says.clone()) {
+        return (StatusCode::from_u16(status).unwrap(), Json(body)).into_response();
+    }
     match field("grant_type") {
         Some("client_credentials") if field("scope") == Some("product.compact") => {
             Json(json!({ "access_token": "app-token", "expires_in": 1800, "token_type": "bearer" })).into_response()
@@ -415,6 +420,40 @@ async fn connect(app: &Router) {
     let done =
         raw(app, "GET", &format!("/kroger/callback?code=good-code&state={state}"), &[("cookie", format!("kb_kroger_state={state}").as_str())], None).await;
     assert_eq!(done.status, StatusCode::OK);
+}
+
+/// Only `invalid_grant` means the household's token is gone. Any other refusal (our keys, a
+/// malformed request, a proxy's page) leaves the account connected, to work again later.
+#[sqlx::test]
+async fn only_a_refused_token_disconnects_the_account(pool: PgPool) {
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    add(&app, "Oat Milk").await;
+    connect(&app).await;
+    mock.lock().unwrap().user_access = "u-dropped".into(); // so the next send has to refresh
+    let send = || async { call(&app, "POST", "/api/v1/kroger/cart", Some(json!({ "again": true }))).await.0 };
+    let connected = || async { call(&app, "GET", "/api/v1/kroger", None).await.1["connected"].clone() };
+
+    for (status, body) in [
+        (401, json!({ "error": "invalid_client" })),
+        (400, json!({ "error": "invalid_request" })),
+        (400, json!("bad gateway page")),
+        (403, json!({ "error": "access_denied" })),
+        (429, json!({})),
+    ] {
+        mock.lock().unwrap().refresh_says = Some((status, body.clone()));
+        assert_eq!(send().await, StatusCode::BAD_GATEWAY, "{status} {body}");
+        assert_eq!(connected().await, json!(true), "{status} {body}");
+    }
+    // Kroger is itself again: the same token still works, nobody had to sign in.
+    mock.lock().unwrap().refresh_says = None;
+    assert_eq!(send().await, StatusCode::OK);
+
+    mock.lock().unwrap().user_access = "u-dropped".into();
+    mock.lock().unwrap().refresh_says = Some((400, json!({ "error": "invalid_grant" })));
+    assert_eq!(send().await, StatusCode::CONFLICT);
+    assert_eq!(connected().await, json!(false));
 }
 
 #[sqlx::test]
