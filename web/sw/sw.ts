@@ -36,6 +36,23 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(serve(request, url.pathname));
 });
 
+// A timer alert (kern-core src/push.rs). Every push must show something, or the phone stops allowing them.
+self.addEventListener("push", (event) => {
+  let what: { title?: string; tag?: string } = {};
+  try {
+    what = event.data?.json() ?? {};
+  } catch {
+    // shown as below
+  }
+  event.waitUntil(self.registration.showNotification(what.title || "Timer's done", { tag: what.tag || "timer", icon: "/icon-192.png" }));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window" }).then((open) => (open[0] ? open[0].focus() : self.clients.openWindow("/"))),
+  );
+});
+
 /** One build per page load: the page and its files come from the cache that install filled, online or not. A new build
  * arrives as a new service worker, and is what the next load gets. */
 async function serve(request: Request, path: string): Promise<Response> {

@@ -7,7 +7,10 @@ import { canSend, chat, kern, MAX_MESSAGE, replying, resend, send, stop } from "
 import { busy, closeMenu } from "./menu";
 import { closePanel, panel } from "./panel";
 import { state } from "./state";
+import { dropIt, finish, listen, mic, micWorks, onMic } from "./mic";
+import { notify } from "./notice";
 import { openTalk, talk } from "./talk";
+import { clockface } from "./timers";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const view = $("view");
@@ -20,6 +23,10 @@ const go = $<HTMLButtonElement>("send");
 const latest = $<HTMLButtonElement>("latest");
 const note = $("asknote");
 const strip = $<HTMLButtonElement>("stillopen");
+const micButton = $<HTMLButtonElement>("mic");
+const hearing = $("hearing");
+const heard = $("heard");
+const loud = $("loud").firstElementChild as HTMLElement;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 /** A real keyboard: Enter sends. On a phone it's a new line, and the button sends. */
 const desk = matchMedia("(hover: hover) and (pointer: fine)");
@@ -126,16 +133,20 @@ const editedMsg = () => chat()?.messages.find((m) => m.id === editing);
 export function drawComposer(): void {
   const paired = !!kern.origin && !!kern.token;
   document.body.classList.toggle("chatting", paired && (state.view === "kern" || talk.open));
-  form.hidden = !paired || (state.view === "kern" ? !!panel() : kern.refused);
-  if (form.hidden) return fit();
+  form.hidden = !paired || (state.view === "kern" ? !!panel() : kern.refused || !talk.open);
+  if (form.hidden) return (dropIt(), fit());
   const stopping = replying();
   const does = stopping ? "stop" : "send";
   if (go.dataset.does !== does) {
     go.dataset.does = does;
     go.textContent = stopping ? "Stop" : "Send";
   }
-  go.disabled = !stopping && !canSend();
-  go.hidden = !stopping && !say.value.trim();
+  const listening = mic.state !== "off";
+  say.hidden = listening;
+  hearing.hidden = !listening;
+  micButton.hidden = listening || stopping || !!say.value.trim() || !micWorks() || !canSend();
+  go.disabled = !stopping && (!canSend() || (listening && mic.state !== "on"));
+  go.hidden = !stopping && !listening && !say.value.trim();
   if (editing && !editedMsg()) editing = ""; // another chat, or it went
   const left = MAX_MESSAGE - say.value.length;
   const words = kern.off ? "Gemmy is off · " + kern.off : !state.online ? "Offline. Gemmy needs a connection." : editing ? "Editing" : left < 200 ? `${left} characters left` : "";
@@ -158,6 +169,30 @@ function put(text: string): void {
   drawComposer();
 }
 
+/** The mic's own line: how long it's been listening, and that it hears you. Often redrawn, so it's not part of the page's drawing. */
+function drawMic(): void {
+  const words = mic.state === "writing" ? "Writing it down" : mic.state === "on" ? clockface(Math.floor((Date.now() - mic.since) / 1000)) : "Starting the mic";
+  if (heard.textContent !== words) heard.textContent = words;
+  loud.style.transform = `scaleX(${mic.level.toFixed(2)})`;
+}
+
+/** Done talking. `sends` is false when time ran out: the words land in the box to finish by hand. */
+async function said(sends: boolean): Promise<void> {
+  const got = await finish();
+  if (!got) return;
+  if ("said" in got) return void notify(got.said);
+  put(got.words);
+  if (sends) submit();
+}
+
+/** The + in the bottom bar. The box is shown before this returns, so an iPhone lets it take the keyboard. */
+export function askGemmy(): void {
+  if (state.view === "kern") closePanel();
+  else openTalk(!replying());
+  drawComposer();
+  say.focus();
+}
+
 /** The keyboard stays up: the next thing said is often the answer to what comes back. */
 function submit(): void {
   const text = say.value;
@@ -171,10 +206,20 @@ function submit(): void {
 }
 
 export function wireComposer(): void {
+  micButton.append(icon("mic"));
+  let was: string = mic.state;
+  onMic(() => {
+    drawMic();
+    if (was !== mic.state) drawComposer();
+    was = mic.state;
+  });
+  micButton.onclick = () => void listen(() => void said(false)).then((why) => why && notify(why));
+  $("drop").onclick = dropIt;
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && dropIt());
   latest.append(icon("down"));
   latest.onclick = () => toLatest(true);
   // Keep the keyboard, so the button is still under the finger when it lifts.
-  for (const b of [go, latest]) b.onpointerdown = (event) => event.preventDefault();
+  for (const b of [go, latest, micButton]) b.onpointerdown = (event) => event.preventDefault();
   go.onclick = (event) => {
     if (!replying()) return; // the form sends
     event.preventDefault();
@@ -182,7 +227,8 @@ export function wireComposer(): void {
   };
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (!replying()) submit();
+    if (mic.state === "on") void said(true);
+    else if (!replying()) submit();
   };
   say.oninput = () => {
     grow();

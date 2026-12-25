@@ -300,3 +300,13 @@ Each part is asked for on its own and shown only if the server has it. "Doesn't 
 - Ids come from `crypto.getRandomValues`, because `crypto.randomUUID` needs HTTPS and the LAN is still HTTP. Copy falls
   back to `execCommand` for the same reason.
 - The service worker only caches the app's own shell and never touches kern-core requests.
+
+## The + window, the mic and alerts
+
+- The + in the bottom bar opens the chat window with the keyboard up. It shows only the box until something is asked, or the
+  reply that's still coming. "Whole chat" opens the conversation.
+- `GET /v1/status` says `listen` and `alerts`. The mic button and the alert switches show only when true and the browser can.
+- Mic: the phone records up to a minute, makes a 16 kHz mono WAV and posts it to `/api/v1/listen`. Send sends the words as a normal
+  message; if the minute runs out they land in the box. Cancel, closing the window or leaving the app drops the recording.
+- Alerts: "Alert this phone too" in the timer sheet and "Timer alerts" in Gemmy's settings subscribe with `POST /api/v1/push`
+  (`alerts.ts`); `sw/sw.ts` shows them. iPhones need the Home Screen app. Signing in again re-subscribes, unpairing ends them.

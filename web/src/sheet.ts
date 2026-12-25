@@ -5,10 +5,12 @@ import {
   makeMain, moveEntry, newAisle, newCategory, newStore, removeEntry, renameAisle, renameCategory, renameStore, saveSet, setAisleCategory, setMe,
   setKey, setSetting, shiftAisle, shiftCategory, shiftStore, snooze, sortPantry, toggleStoreShown,
 } from "./actions";
+import { alertsOn, alertsStart, alertsStop, alertsWork } from "./alerts";
 import { api } from "./api";
 import { kern } from "./kern";
 import { openGemmy } from "./me";
 import { krogerOn, krogerSummary, openKrogerAccount, openKrogerList, openKrogerStore, productField } from "./kroger";
+import { notify } from "./notice";
 import { openReceipts, receiptsWaiting } from "./receipts";
 import { scanSection } from "./scan";
 import { button, el } from "./dom";
@@ -65,6 +67,21 @@ function draggable(handle: HTMLElement): HTMLElement {
 
 export const field = (label: string, control: HTMLElement, cls = ""): HTMLLabelElement =>
   el("label", { className: "field " + cls }, el("span", {}, label), control);
+
+/** "Alert this phone", where it's wanted: next to setting a timer, and in Gemmy's settings. */
+export function alertSwitch(label: string): HTMLElement[] {
+  if (!alertsWork()) return [];
+  const box = el("input", { type: "checkbox", checked: alertsOn() });
+  box.onchange = () => {
+    box.disabled = true;
+    void (box.checked ? alertsStart() : alertsStop().then(() => null)).then((why) => {
+      if (why) notify(why);
+      box.checked = alertsOn();
+      box.disabled = false;
+    });
+  };
+  return [field(label, box)];
+}
 
 function select(options: [value: string, label: string][], value: string, onPick: (value: string) => void): HTMLSelectElement {
   const node = el("select", {}, ...options.map(([v, label]) => el("option", { value: v, selected: v === value }, label)));

@@ -32,6 +32,8 @@ const ICONS = {
   speaker: '<path d="M6 4h12v16H6z"/><circle cx="12" cy="14" r="3"/><path d="M12 8h.01"/>',
   plug: '<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3"/>',
   fan: '<circle cx="12" cy="12" r="1.5"/><path d="M12 10.5C10 8 10 4 13 3.500c3 0 2 5-1 7M13.500 12c2.500-2 6.500-2 7 1 0 3-5 2-7-1M12 13.500c2 2.500 2 6.500-1 7-3 0-2-5 1-7M10.500 12c-2.500 2-6.500 2-7-1 0-3 5-2 7 1"/>',
+  plus: '<path d="M12 5v14M5 12h14" stroke-width="2.250"/>',
+  mic: '<path d="M9 3.500h6v10H9zM5.500 11v2a6.500 6.500 0 0 0 13 0v-2M12 19.500V22M8.500 22h7"/>',
   play: '<path d="M8 5l11 7-11 7z" fill="currentColor"/>',
   pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
   warn: '<path d="M12 4l9 16H3zM12 10v5M12 17.500h.01"/>',

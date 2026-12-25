@@ -332,10 +332,11 @@ consumption, scans barcodes or types quantities.
   Gemini or Claude.
 - "Who added / ticked it" shows people only: Gemmy (voice and the assistant; "Kern" on the wire) is a program, so its
   name is never shown (`other()` in `web/src/state.ts`; owner, 2026-12-16). It's still stored.
-- Places (owner, 2026-12-25): the bottom bar is Home and Kitchen. Home (`board.ts`) is a top spot (what's playing, else
+- Places (owner, 2026-12-25): the bottom bar is Home, a + and Kitchen. The + opens the chat window at the
+  bottom (`talk.ts`): text box, mic (`mic.ts`), then the answer; there is no always-visible box. Home (`board.ts`) is a top spot (what's playing, else
   dinner), the house, then the kitchen at a glance; tiles never change places. Kitchen holds List, Tonight and Pantry,
-  switched in the header. The Gemmy box (only when `KERN_ORIGIN` is set and the phone is paired) is at the bottom of every
-  place; its answer slides up over it, and "Whole chat" / Home's "Chat" opens the conversation. Stores are text tabs inside
+  switched in the header. The + shows when `KERN_ORIGIN` is set and leads to signing in
+  on an unpaired phone. "Whole chat" / Home's "Chat" opens the conversation. Stores are text tabs inside
   List (Fred Meyer, Costco, Target, Natural Grocers to start; each phone can
   hide tabs it doesn't use, and a hidden tab still shows while something is
   on it). The add box sits at the top so the keyboard never covers it. The
