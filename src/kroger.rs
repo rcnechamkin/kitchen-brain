@@ -254,10 +254,24 @@ impl Kroger {
         Err(Fail::Down)
     }
 
+    /// What's under `data` in Kroger's answer. An empty list is an answer; a 200 with no list,
+    /// or with none of its entries readable, is not (it would be kept as "no results" for a
+    /// day), so it counts as Kroger being down and is left alone for a minute.
+    fn listed<T>(&self, v: &Value, one: fn(&Value) -> Option<T>) -> Result<Vec<T>, Fail> {
+        let read = v["data"].as_array().map(|a| (a.len(), a.iter().filter_map(one).collect::<Vec<T>>()));
+        match read {
+            Some((sent, found)) if sent == 0 || !found.is_empty() => Ok(found),
+            _ => {
+                self.hold_off(Duration::from_secs(60));
+                Err(Fail::Down)
+            }
+        }
+    }
+
     /// Stores near a ZIP code, nearest first.
     pub async fn locations(&self, zip: &str) -> Result<Vec<Location>, Fail> {
         let v = self.get("/v1/locations", &[("filter.zipCode.near", zip.into()), ("filter.limit", "20".into())]).await?;
-        Ok(v["data"].as_array().map(|a| a.iter().filter_map(location_from).collect()).unwrap_or_default())
+        self.listed(&v, location_from)
     }
 
     pub async fn location(&self, id: &str) -> Result<Location, Fail> {
@@ -267,14 +281,14 @@ impl Kroger {
 
     pub async fn search(&self, term: &str, location: &str) -> Result<Vec<Product>, Fail> {
         let query = [("filter.term", term.into()), ("filter.locationId", location.into()), ("filter.limit", "20".into())];
-        Ok(products_in(&self.get("/v1/products", &query).await?))
+        self.listed(&self.get("/v1/products", &query).await?, product_from)
     }
 
     pub async fn by_ids(&self, ids: &[String], location: &str) -> Result<Vec<Product>, Fail> {
         let mut out = Vec::new();
         for chunk in ids.chunks(50) {
             let query = [("filter.productId", chunk.join(",")), ("filter.locationId", location.into()), ("filter.limit", "50".into())];
-            out.extend(products_in(&self.get("/v1/products", &query).await?));
+            out.extend(self.listed(&self.get("/v1/products", &query).await?, product_from)?);
         }
         Ok(out)
     }
@@ -491,10 +505,6 @@ pub fn product_from(v: &Value) -> Option<Product> {
         stock,
         aisle,
     })
-}
-
-fn products_in(v: &Value) -> Vec<Product> {
-    v["data"].as_array().map(|a| a.iter().filter_map(product_from).collect()).unwrap_or_default()
 }
 
 /// What can still be shown of something Kroger said `age` ago: prices and stock for a day,
