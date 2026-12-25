@@ -38,6 +38,13 @@ change, and one change at a time, always where it should end up (`on`, `off`, `b
 never a toggle. Read when Home opens, every 10 s while it shows, and after Gemmy answers. A 404 (an older kern-core) hides
 the house. What was last seen is kept on the phone and forgotten when the phone is unpaired.
 
+### Timers
+
+`web/src/timers.ts`. The speaker keeps and rings them (kern-core ADR-0041), so a timer set by voice shows here and one set here
+rings there. They come with `GET /api/v1/home` as `timers`: null when no speaker keeps any (no Timer tile), left out when they
+couldn't be read (the app keeps counting). `POST {origin}/api/v1/timers {action, id?, seconds?, name?}` starts, adds to, pauses,
+resumes or cancels one. The phone only counts along; it can't quiet a ringing speaker, so it says how.
+
 ## Credentials (SURFACES track, I-15)
 
 - **Header**: `Authorization: Bearer <device token>` on every request. The token is

@@ -2,6 +2,7 @@
 import { keyFromAddress, markSeen, onAction, show, undoAdd, whenShown } from "./actions";
 import { announce, paintReply } from "./chat";
 import { onHouse, refreshHouse } from "./house";
+import { onTimers } from "./timers";
 import { checkStatus, completeSignIn, loadOrigin, kern, replying, loadSignIn, offered, onKernChange, pairFromAddress, pairOffered, signInFromAddress } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
@@ -57,6 +58,7 @@ onKernChange(() => {
   if (!kern.token) void refreshHouse(); // unpaired: forgets the house
 }, paintReply, announce);
 onHouse(render);
+onTimers(render);
 onKrogerChange(render);
 whenShown((view) => {
   if (view === "home") void refreshHouse();

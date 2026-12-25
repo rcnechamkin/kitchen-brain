@@ -6,10 +6,11 @@ import { kern } from "./kern";
 import { allOff, house, isLight, lit, minutesLeft, refreshHouse, tap, type Device } from "./house";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
-import { open as openSheet } from "./sheet";
+import { close as closeSheet, field, open as openSheet } from "./sheet";
 import { shownLists, state } from "./state";
 
 import { alsoHere } from "./stores";
+import { changeTimer, clockface, dismiss, isDone, leftOf, nameOf, shownTimers, timers, typedLength, type Counting, type TimerChange } from "./timers";
 import { openAddRecipe, openRecipe, pick, tonightNow } from "./tonight";
 
 const clock = (at: number): string => new Date(at).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }).replace(/ [AP]M$/, "");
@@ -186,10 +187,111 @@ function fill(into: HTMLElement, kids: Node[]): void {
   while (into.childNodes.length > kids.length) into.lastChild!.remove();
 }
 
+// ---- timers ------------------------------------------------------------------------------------
+
+/** Send a change, and say so if it didn't take. */
+async function send(c: TimerChange): Promise<boolean> {
+  const why = await changeTimer(c);
+  if (why) notify(why);
+  return !why;
+}
+
+function cancel(t: Counting): void {
+  const left = leftOf(t);
+  void send({ action: "cancel", id: t.id }).then((ok) => ok && notify("Timer cancelled", () => void send({ action: "start", seconds: Math.max(1, left), ...(t.name ? { name: t.name } : {}) })));
+}
+
+interface Clock {
+  node: HTMLElement;
+  update: (t: Counting) => void;
+  tick: () => void;
+}
+const clocks = new Map<string, Clock>();
+
+function makeClock(first: Counting): Clock {
+  let t = first;
+  const name = el("p", { className: "st" });
+  const time = el("p", { className: "time" });
+  const bar = el("progress", { max: 1, ariaHidden: "true" });
+  const acts = el("div", { className: "acts" });
+  const node = el("div", { className: "card clock", role: "group" }, el("div", { className: "cardtop" }, el("div", { className: "g" }, name, time)), bar, acts);
+  let drawn = "";
+  const tick = (): void => {
+    const done = isDone(t);
+    const kind = done ? "done" : t.status;
+    if (kind !== drawn) {
+      drawn = kind;
+      node.classList.toggle("done", done);
+      bar.hidden = done;
+      acts.replaceChildren(
+        ...(done
+          ? [button("pill accent", () => dismiss(t.id), "OK"), button("pill", () => void send({ action: "start", seconds: 60, ...(t.name ? { name: t.name } : {}) }).then((ok) => ok && dismiss(t.id)), "1 more minute")]
+          : [
+              t.status === "paused" ? button("pill accent", () => void send({ action: "resume", id: t.id }), "Resume") : button("pill", () => void send({ action: "pause", id: t.id }), "Pause"),
+              button("pill", () => void send({ action: "add", id: t.id, seconds: 60 }), "+1 min"),
+              button("pill", () => cancel(t), "Cancel"),
+            ]),
+      );
+    }
+    const left = leftOf(t);
+    time.textContent = done ? "Time's up" : clockface(left);
+    name.textContent = done ? `${nameOf(t)}. Tell the speaker "stop" to quiet it.` : nameOf(t) + (t.status === "paused" ? ", paused" : "");
+    bar.value = t.total ? 1 - left / t.total : 0;
+    node.ariaLabel = `${nameOf(t)} timer`;
+  };
+  tick();
+  return { node, tick, update: (next) => ((t = next), tick()) };
+}
+
+/** Counts along once a second, and only while there's something to count and someone to see it. */
+let beat = 0;
+function count(): void {
+  const on = shownTimers();
+  if (!root.isConnected || !on.length) {
+    clearInterval(beat);
+    beat = 0;
+    return;
+  }
+  if (document.visibilityState !== "visible") return;
+  // One just ran out, or a finished one is old enough to go: redraw. Otherwise only the numbers move.
+  const look = JSON.stringify(on.map((t) => [t.id, isDone(t)]));
+  if (look !== clockLook) updateBoard();
+  else for (const t of on) clocks.get(t.id)?.tick();
+}
+let clockLook = "";
+
+function openTimer(): void {
+  const about = el("input", { type: "text", placeholder: "Pasta", maxLength: 40, autocapitalize: "none", enterKeyHint: "done" });
+  const other = el("input", { type: "text", inputMode: "decimal", placeholder: "12 or 1:30", maxLength: 8, enterKeyHint: "go" });
+  let busy = false;
+  const start = (seconds: number): void => {
+    if (busy) return;
+    busy = true;
+    void send({ action: "start", seconds, ...(about.value.trim() ? { name: about.value.trim() } : {}) }).then((ok) => ((busy = false), ok && closeSheet()));
+  };
+  const typed = (): void => {
+    const secs = typedLength(other.value);
+    if (secs) return start(secs);
+    notify("Type minutes, like 12, or 1:30.");
+    other.focus();
+  };
+  other.onkeydown = (event) => event.key === "Enter" && (event.preventDefault(), typed());
+  openSheet(
+    "Set a timer",
+    ...(timers.ready ? [] : [el("p", { className: "review" }, "The speaker isn't connected right now, so a timer couldn't ring.")]),
+    field("What for", about),
+    el("div", { className: "four minutes" }, ...[1, 3, 5, 10, 15, 20, 30, 45].map((m) => Object.assign(button("wide", () => start(m * 60), `${m} min`), { disabled: !timers.ready }))),
+    field("Other minutes", other),
+    Object.assign(button("wide accent", typed, "Start"), { disabled: !timers.ready }),
+  );
+}
+
 // ---- the page ------------------------------------------------------------------------------------
 
 const old = el("div", { className: "strip", role: "status", hidden: true });
-const spot = el("div", { className: "spot" });
+const running = el("div", { className: "clocks" });
+const spot = el("div", { className: "now" });
+const top = el("div", { className: "spot" }, running, spot);
 const group = (title: string): { node: HTMLElement; tiles: HTMLElement; end: HTMLElement } => {
   const end = el("span", {});
   const grid = el("div", { className: "tiles" });
@@ -204,7 +306,7 @@ const off = button("link", () => {
   const back = allOff();
   notify(n === 1 ? "Light off" : `${n} lights off`, back);
 }, "Lights off");
-const root = el("div", { className: "board" }, old, spot, around.node, kitchen.node);
+const root = el("div", { className: "board" }, old, top, around.node, kitchen.node);
 
 function place(pic: IconName, name: string, words: string, go: () => void): HTMLElement {
   const b = button("hit", go, icon(pic), `${name}, ${words}`);
@@ -221,6 +323,7 @@ function kitchenTiles(): Node[] {
   const short = [count("LOW") && `${count("LOW")} low`, count("OUT") && `${count("OUT")} out`].filter(Boolean).join(", ");
   return [
     ...(main ? [place("list", main.name, open ? `${open} to buy` : "Nothing to buy", () => show("list", main.id))] : []),
+    ...(timers.has && kern.token && !kern.refused ? [place("timer", "Timer", timers.ready ? "Set one" : "Speaker's off", openTimer)] : []),
     place("tonight", "Tonight", picked ? picked.name : ready ? `${ready} ready to make` : "Nothing picked", () => show("tonight")),
     place("pantry", "Pantry", short || "All good", () => show("pantry")),
   ];
@@ -241,6 +344,7 @@ function spotCard(): Node[] {
     const how = p.duration && left !== null ? [el("progress", { max: 1, value: Math.min(1, 1 - (left * 60) / p.duration), ariaLabel: "How far along" }), el("p", { className: "st" }, left ? `${left} min left` : "Almost done")] : [];
     return [el("div", { className: "card" }, el("div", { className: "cardtop" }, el("div", { className: "g" }, ...words), go), ...how)];
   }
+  if (shownTimers().length) return []; // the timers are what's going on
   const { pick: picked, canMake } = tonightNow();
   if (picked) {
     return [
@@ -280,11 +384,22 @@ export function updateBoard(): void {
   old.hidden = !away;
   if (away) fill(old, [el("span", { className: "g" }, `Can't reach home. This is how it was at ${clock(house.at)}.`), button("link", () => void refreshHouse(), "Retry")]);
 
-  const look = JSON.stringify([kern.origin, kern.token, kern.refused, kern.signIn, house.status, here.filter((d) => d.playing).map((d) => [d, minutesLeft(d)]), state.tonight, state.lists.length]);
+  const ticking = paired ? shownTimers() : [];
+  clockLook = JSON.stringify(ticking.map((t) => [t.id, isDone(t)]));
+  fill(running, ticking.map((t) => {
+    let c = clocks.get(t.id);
+    if (!c) clocks.set(t.id, (c = makeClock(t)));
+    c.update(t);
+    return c.node;
+  }));
+  for (const id of clocks.keys()) if (!ticking.some((t) => t.id === id)) clocks.delete(id);
+  if (ticking.length && !beat) beat = window.setInterval(count, 1000);
+
+  const look = JSON.stringify([ticking.length > 0, kern.origin, kern.token, kern.refused, kern.signIn, house.status, here.filter((d) => d.playing).map((d) => [d, minutesLeft(d)]), state.tonight, state.lists.length]);
   // The sign-in form is typed in: never swapped for a copy of itself.
   if (look !== spotLook) fill(spot, spotCard());
   spotLook = look;
-  const k = JSON.stringify([state.entries, state.lists, state.tonight, state.settings.hiddenStores, state.pantry.map((p) => p.state)]);
+  const k = JSON.stringify([timers.has, timers.ready, paired, state.entries, state.lists, state.tonight, state.settings.hiddenStores, state.pantry.map((p) => p.state)]);
   if (k !== kitchenLook) fill(kitchen.tiles, kitchenTiles());
   kitchenLook = k;
 }

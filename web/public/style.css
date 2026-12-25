@@ -505,6 +505,16 @@ h3 { margin: 0; font-size: 1.25rem; font-weight: 700; letter-spacing: -.01em; ov
 .pill.accent { background: var(--accent); }
 .pill:active, .round:active { transform: scale(.97); }
 .round { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--accent); color: var(--on-accent); }
+.clocks { display: grid; gap: 10px; }
+.clocks:not(:empty) + .now:not(:empty) { margin-top: 10px; }
+.time { margin: 0; font-size: 2.75rem; line-height: 3.25rem; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.card.clock progress { margin: 10px 0 0; }
+.card.clock progress[hidden] { display: none; }
+.card.clock .acts { margin-top: 14px; }
+.card.clock .pill { min-width: 0; padding: 0 8px; }
+.clock.done { box-shadow: inset 0 0 0 2px var(--accent); }
+.minutes { flex-wrap: wrap; margin-bottom: 6px; }
+.minutes .wide { flex: 1 0 calc(25% - 8px); width: auto; padding: 0 4px; }
 .strip { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; padding: 6px 16px; border-radius: 14px; background: var(--raised); font-size: .9375rem; line-height: 1.25rem; }
 .strip[hidden] { display: none; }
 @media (min-width: 900px) {
