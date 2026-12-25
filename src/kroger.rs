@@ -104,6 +104,9 @@ pub enum Fail {
     Down,
     /// The household's Kroger account isn't connected, or the connection was revoked.
     NotConnected,
+    /// `invalid_grant`: the sign-in code or refresh token itself is no good (used, expired or
+    /// revoked). Every other refusal of a token request says nothing about it.
+    BadGrant,
 }
 
 impl From<Fail> for AppError {
@@ -111,7 +114,7 @@ impl From<Fail> for AppError {
         match f {
             Fail::Busy => AppError::Upstream("Kroger is busy; try again in a few minutes"),
             Fail::NotConnected => AppError::Conflict("connect the Kroger account first"),
-            Fail::Refused(_) | Fail::Down => AppError::Upstream("couldn't reach Kroger"),
+            Fail::Refused(_) | Fail::BadGrant | Fail::Down => AppError::Upstream("couldn't reach Kroger"),
         }
     }
 }
@@ -198,6 +201,11 @@ impl Kroger {
             return Err(Fail::Down);
         }
         if !status.is_success() {
+            let said: Value = res.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+            if said["error"] == "invalid_grant" {
+                return Err(Fail::BadGrant);
+            }
+            eprintln!("kroger: a token request was refused ({}), and not because of the token", status.as_u16());
             return Err(Fail::Refused(status.as_u16()));
         }
         let bytes = res.bytes().await.map_err(|_| Fail::Down)?;
@@ -346,8 +354,9 @@ impl Kroger {
                 *held = Some((reply.access_token.clone(), Instant::now() + lasts(reply.expires_in)));
                 Ok(reply.access_token)
             }
-            Err(Fail::Refused(400 | 401)) => {
-                // Revoked or expired (six months): it has to be connected again.
+            Err(Fail::BadGrant) => {
+                // Revoked or expired (six months): it has to be connected again. Only then: a
+                // refusal of our keys or of the request leaves a token that still works.
                 sqlx::query("DELETE FROM kroger_account").execute(db).await.map_err(|_| Fail::Down)?;
                 *held = None;
                 Err(Fail::NotConnected)
