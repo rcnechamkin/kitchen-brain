@@ -197,12 +197,21 @@ export function turnedDown(token: string): void {
 /** The "Kern" days' copy of the conversation, kept for a web rollback until the person wants it gone. */
 const dropOldCopy = (): void => ["k2:kernChat", "k2:kernConversation"].forEach((key) => localStorage.removeItem(key));
 
-/** Forget this pairing and everything said under it: the next person to pair this phone must not find it. */
-export function unpair(): void {
+/** Forget this pairing and everything said under it: the next person to pair this phone must not find it. The phone's
+ *  side is done at once, online or not. True when Gemmy also cancelled this phone's access (or already had). */
+export async function unpair(): Promise<boolean> {
+  const { origin, token, refused } = kern;
   forgetChats();
   kern.token = kern.member = "";
   kern.replay = kern.refused = false;
   changed();
+  if (!origin || !token || refused) return true;
+  try {
+    const res = await fetch(origin + "/api/v1/devices/this", { method: "DELETE", headers: { authorization: "Bearer " + token }, cache: "no-store" });
+    return res.ok || res.status === 401;
+  } catch {
+    return false;
+  }
 }
 
 function forgetChats(): void {
