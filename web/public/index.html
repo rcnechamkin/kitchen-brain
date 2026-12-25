@@ -57,6 +57,12 @@
   <p id="asknote" role="status" hidden></p>
   <div class="askbox">
     <textarea id="say" rows="1" autocapitalize="sentences" autocorrect="on" spellcheck="true" placeholder="Ask or tell Gemmy" aria-label="Ask or tell Gemmy" maxlength="2000"></textarea>
+    <button id="mic" type="button" aria-label="Talk" hidden></button>
+    <div id="hearing" hidden>
+      <button id="drop" type="button">Cancel</button>
+      <p id="heard" role="status"></p>
+      <span id="loud" aria-hidden="true"><i></i></span>
+    </div>
     <button id="send" type="submit">Send</button>
   </div>
 </form>

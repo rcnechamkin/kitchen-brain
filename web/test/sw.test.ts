@@ -122,3 +122,23 @@ test("anything else is asked for again with no-cache, and nothing is added to th
   assert.equal(await ask("/", "GET", "navigate"), "shell /");
   online = true;
 });
+
+test("a timer alert shows once per timer, and opens the app", async () => {
+  const shown: any[] = [];
+  let opened = "";
+  g.self.registration = { showNotification: async (title: string, o: any) => void shown.push([title, o.tag]) };
+  const waits: Promise<unknown>[] = [];
+  const event = (data?: unknown) => ({ data: data && { json: () => data }, waitUntil: (p: Promise<unknown>) => waits.push(p), notification: { close() {} } });
+  handlers.push!(event({ title: "Pasta timer's done", tag: "T1" }));
+  handlers.push!(event());
+  handlers.push!({ ...event(), data: { json: () => { throw new Error("not json"); } } });
+  assert.deepEqual(shown, [["Pasta timer's done", "T1"], ["Timer's done", "timer"], ["Timer's done", "timer"]], "every push shows something");
+  let focused = 0;
+  g.self.clients = { matchAll: async () => [{ focus: () => focused++ }], openWindow: async (u: string) => (opened = u) };
+  handlers.notificationclick!(event());
+  await Promise.all(waits);
+  g.self.clients.matchAll = async () => [];
+  handlers.notificationclick!(event());
+  await Promise.all(waits);
+  assert.deepEqual([focused, opened], [1, "/"]);
+});

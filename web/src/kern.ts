@@ -53,6 +53,9 @@ export const kern = {
   off: null as string | null,
   /** The server can look a turn up without running it, so "Check" is offered. */
   replay: false,
+  /** This Gemmy can write down what's said to the phone, and can send it alerts. */
+  listen: false,
+  alerts: false,
   /** Bumped on every change, so render() knows to redraw. */
   rev: 0,
 };
@@ -312,10 +315,13 @@ export async function checkStatus(): Promise<boolean> {
     if (res.status === 401) turnedDown(token);
     if (!res.ok) return false;
     if (!kern.member) void learnMember(); // while the token still works: later is too late to know whose chats these are
-    const body = (await res.json()) as { enabled?: boolean; reason?: string; replayOnly?: boolean };
+    const body = (await res.json()) as { enabled?: boolean; reason?: string; replayOnly?: boolean; listen?: boolean; alerts?: boolean };
     const off = body.enabled === false ? body.reason || "Switched off" : null;
     const replay = body.replayOnly === true;
-    if (off !== kern.off || replay !== kern.replay) {
+    const [listen, alerts] = [body.listen === true, body.alerts === true];
+    if (off !== kern.off || replay !== kern.replay || listen !== kern.listen || alerts !== kern.alerts) {
+      kern.listen = listen;
+      kern.alerts = alerts;
       kern.off = off;
       kern.replay = replay;
       changed();

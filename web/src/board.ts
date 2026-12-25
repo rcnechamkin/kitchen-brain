@@ -6,7 +6,7 @@ import { kern } from "./kern";
 import { allOff, house, isLight, lit, minutesLeft, refreshHouse, tap, type Device } from "./house";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
-import { close as closeSheet, field, open as openSheet } from "./sheet";
+import { alertSwitch, close as closeSheet, field, open as openSheet } from "./sheet";
 import { shownLists, state } from "./state";
 
 import { alsoHere } from "./stores";
@@ -280,6 +280,7 @@ function openTimer(): void {
     field("What for", about),
     el("div", { className: "four minutes" }, ...[1, 3, 5, 10, 15, 20, 30, 45].map((m) => Object.assign(button("wide", () => start(m * 60), `${m} min`), { disabled: !timers.ready }))),
     field("Other minutes", other),
+    ...alertSwitch("Alert this phone too"),
     Object.assign(button("wide accent", typed, "Start"), { disabled: !timers.ready }),
   );
 }

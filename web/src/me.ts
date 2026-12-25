@@ -1,6 +1,7 @@
 // Gemmy's Settings: what it can reach, what it remembers, how it answers, this phone. Each person's own, from their own
 // phone: kern-core takes the person from this phone's device token, so the other phone shows only the other's.
 // A part the server doesn't have (404) isn't shown.
+import { alertsStop } from "./alerts";
 import { setMe, show } from "./actions";
 import { clearChats, kern, signIn, turnedDown, unpair } from "./kern";
 import { button, el } from "./dom";
@@ -9,7 +10,7 @@ import { openMenu } from "./menu";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
 import { closePanel, openPanel, showingPanel, type Panel } from "./panel";
-import { field, openSettings } from "./sheet";
+import { alertSwitch, field, openSettings } from "./sheet";
 import { state } from "./state";
 
 const api = (): ReturnType<typeof meApi> => meApi(kern);
@@ -54,7 +55,7 @@ const openUnpair = (): Panel =>
     "Unpair this phone",
     el("p", { className: "review" }, "Your chats on this phone are deleted. What Gemmy remembers stays."),
     button("wide danger", () => {
-      void unpair().then((cancelled) => notify(cancelled ? "This phone is unpaired" : "Unpaired here, but Gemmy couldn't cancel this phone's access"));
+      void (void alertsStop(false), unpair()).then((cancelled) => notify(cancelled ? "This phone is unpaired" : "Unpaired here, but Gemmy couldn't cancel this phone's access"));
       openGemmy();
     }, "Unpair and delete chats"),
   );
@@ -77,6 +78,7 @@ export function openGemmy(): void {
     knows,
     answers,
     heading("This phone"),
+    ...alertSwitch("Timer alerts"),
     rows(
       row("Name", state.me || "Not set", openName),
       row("Kitchen settings", "", openSettings),

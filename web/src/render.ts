@@ -5,7 +5,7 @@ import {
 } from "./actions";
 import { chatView, openEarlier } from "./chat";
 import { holding, homeView } from "./board";
-import { arrive, drawComposer, wireComposer } from "./composer";
+import { arrive, askGemmy, drawComposer, wireComposer } from "./composer";
 import { button, el, icon, toTop } from "./dom";
 import { exact, score } from "./find";
 import { dueHere, keepsRunningOut, listed } from "./insight";
@@ -441,10 +441,12 @@ const PLACE: Record<View, string> = { home: "Home", list: "List", pantry: "Pantr
 const ROOMS: View[] = ["list", "tonight", "pantry"];
 let room: View = ROOMS.includes(state.view) ? state.view : "list";
 const inKitchen = (): boolean => ROOMS.includes(state.view);
+/** In the middle of the bottom bar: a window to ask Gemmy, from anywhere. */
+const plus = button("plus", () => (kern.token && !kern.refused ? askGemmy() : show("kern")), icon("plus"), "Ask Gemmy");
 const places = (["Home", "Kitchen"] as const).map((name) => {
   const place = button("", () => (closePanel(), show(name === "Home" ? "home" : room)), icon(name === "Home" ? "home" : "tonight"));
   place.append(name);
-  $("places").append(place);
+  $("places").append(place, ...(name === "Home" ? [plus] : []));
   return [name, place] as const;
 });
 
@@ -472,6 +474,7 @@ function draw(): void {
   kitchen.hidden = !inKitchen();
   whole.hidden = state.view !== "home" || !kern.origin || !kern.token;
   for (const b of words) b.hidden = !talking || !!sub;
+  plus.hidden = !kern.origin;
   back.hidden = state.view !== "kern";
   back.textContent = sub?.back ?? "Home";
   fresh.hidden = !sub?.action;
@@ -510,8 +513,8 @@ function drawAnswer(): void {
     answer.hidden = true;
     return void answerBody.replaceChildren();
   }
-  const nodes = chatView();
-  if (answerBody.firstChild !== nodes[0]) answerBody.replaceChildren(...nodes);
+  const nodes = talk.fresh ? [] : chatView();
+  if (answerBody.firstChild !== (nodes[0] ?? null)) answerBody.replaceChildren(...nodes);
   const opening = answer.hidden;
   answer.hidden = false;
   if (!opening) return;
