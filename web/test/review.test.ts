@@ -63,7 +63,7 @@ test("Check only looks: it sends replayOnly, and says so when the server can't t
   await g.check(mine());
   assert.equal(sent.at(-1).replayOnly, true);
   assert.equal(sent.at(-1).turnId, sent[0].turnId);
-  assert.equal(last().text, "Gemmy can't tell whether that happened.");
+  assert.equal(last().text, "Not sure that went through.");
   assert.equal(g.failedButton(mine(), last()), "Send again");
   // Only the separate, named choice runs it.
   respond = () => json({ reply: "Done.", changed: true });

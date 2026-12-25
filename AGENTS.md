@@ -358,16 +358,21 @@ consumption, scans barcodes or types quantities.
   end of the row opens a small menu of its other actions (Edit, Move to each
   other store, Remove; in the Pantry Out/Have, Low, Bought). A long press
   opens the details. No swiping: the owner asked for ··· instead (2026-12-12).
-- Kitchen and the chat are rows on hairlines; Home is solid tiles, never a box in a box. No bubbles, pills, shadows,
+- Kitchen and the chat are rows on hairlines; Home is one wall of flat tiles with thin grout, then ruled lines for the kitchen; never a box in a box, never a grid of
+  floating rounded cards. Corners come in two sizes, `--wall` and `--cut`. No bubbles, pills, shadows,
   gradients, shimmer, emoji or decorative icons. The only floating message is
   the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
   asks "are you sure". Ticks have no undo bar: tapping again is the undo.
   Icons are the inline SVGs in `web/src/dom.ts`.
-- The look is Board (owner, 2026-12-25): solid tiles on a quiet ground. One typeface, Plus Jakarta Sans (owner),
-  everywhere: self-hosted variable woff2 (Latin, weights 400 to 700, `web/public`, with its OFL licence), cached by the
+- The look is Board (owner, 2026-12-25): solid tiles on a quiet ground. One typeface, National Park (owner asked for one that isn't a stock
+  pick, 2026-12-25),
+  everywhere: self-hosted variable woff2 (Latin, weights 200 to 800, `web/public`, with its OFL licence), cached by the
   service worker, over an Arial fallback matched to its metrics. Mono is only for
   code. Numbers line up with tabular figures. Headings are sentence case with a count. No dashed lines. Sizes are in rem; "Large text" raises the
   root size, so everything grows, replies and the box included. Header words and tab labels stop at about 1.3x.
+- Words on screen: say it the way you would across the kitchen. State first, then what to do, in one or two short sentences.
+  No "just now" or "right now" padding, no "so nothing changed" when the state already shows it, no jokes, no reassurance, no
+  em dashes or semicolons. "Couldn't save that. Try again."
 - Colors live in `web/src/palette.ts` (Delft by default, Butter, Chalk; Settings > Look > Colors), one table each for
   light and dark; `web/test/palette.test.ts` checks contrast. The owner may want other colors later: add a set there.
   Never orange. The accent means you can tap it. Yellow (`--lit`) means a light is on; Low is a soft yellow word, Out is

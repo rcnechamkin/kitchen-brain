@@ -118,7 +118,7 @@ test("a line the person said earlier is not an item is sent as ignore", () => {
 test("the result in words", () => {
   const res = { receiptId: "r", duplicate: false, counts: { bought: 6, covered: 1, ignored: 0, created: 0 }, ticked: ["Milk", "Eggs"], stocked: [], lines: [] };
   assert.equal(R.resultWords(res), "6 bought, 2 ticked off the list, 1 already logged");
-  assert.equal(R.resultWords({ ...res, duplicate: true }), "Already added. Nothing twice.");
+  assert.equal(R.resultWords({ ...res, duplicate: true }), "You already added this one.");
 });
 
 test("scan states in the household's words", () => {

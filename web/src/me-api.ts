@@ -50,7 +50,7 @@ export function trouble(e: unknown): string {
   if (!(e instanceof Refused)) return "Couldn't reach Gemmy. Try again.";
   if (e.status === 401) return "This phone isn't signed in to Gemmy anymore.";
   if (e.status === 413) return "That's too big.";
-  if (e.status === 429) return "That's a lot of tries. Wait a minute.";
+  if (e.status === 429) return "Too many tries. Wait a minute.";
   if (e.detail && [400, 403, 409, 422].includes(e.status)) return e.detail.charAt(0).toUpperCase() + e.detail.slice(1).replace(/[.\s]*$/, "") + ".";
   return "That didn't work. Try again.";
 }

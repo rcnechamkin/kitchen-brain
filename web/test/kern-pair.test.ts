@@ -45,7 +45,7 @@ test("a token as it is needs no call", async () => {
 });
 
 test("a refusal says what to do and gives no token", async () => {
-  for (const [status, body, says] of [[401, {}, /used or has run out/], [429, {}, /Wait a minute/], [503, {}, /couldn't pair/], [201, {}, /couldn't pair/]] as const) {
+  for (const [status, body, says] of [[401, {}, /been used or expired/], [429, {}, /Wait a minute/], [503, {}, /Couldn't pair/], [201, {}, /Couldn't pair/]] as const) {
     answer(status, body);
     const got = await redeem(origin, { code });
     assert.ok("said" in got && says.test(got.said), String(status));

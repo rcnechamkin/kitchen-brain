@@ -43,9 +43,9 @@ export async function redeem(origin: string, pairing: Pairing): Promise<{ token:
   } catch {
     return { said: "Couldn't reach Gemmy. Is Tailscale on?" };
   }
-  if (res.status === 401) return { said: "That code was already used or has run out. Make a new one." };
+  if (res.status === 401) return { said: "That code's been used or expired. Make a new one." };
   if (res.status === 429) return { said: "Too many tries. Wait a minute." };
   const body = (await res.json().catch(() => null)) as { token?: unknown; member?: unknown } | null;
-  if (!res.ok || typeof body?.token !== "string" || !PRINTABLE.test(body.token)) return { said: "Gemmy couldn't pair this phone just now." };
+  if (!res.ok || typeof body?.token !== "string" || !PRINTABLE.test(body.token)) return { said: "Couldn't pair this phone. Try again." };
   return { token: body.token, ...(typeof body.member === "string" ? { member: body.member } : {}) };
 }

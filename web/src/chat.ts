@@ -189,7 +189,7 @@ function confirmation(msg: Msg, live: boolean): Node[] {
   const c = msg.confirm!;
   if (c.answer === "expired") return [el("p", { className: "line soft" }, "Not done.")];
   if (c.answer) return [];
-  if (!asking(msg) || !live) return [el("p", { className: "ask19" }, c.question), el("p", { className: "line soft" }, "That question has passed. Ask again.")];
+  if (!asking(msg) || !live) return [el("p", { className: "ask19" }, c.question), el("p", { className: "line soft" }, "Too late for that one. Ask again.")];
   const [doIt, leave] = answers(c.question);
   const yes = offline(button("accent", () => void answer(msg, "yes"), c.yes ?? doIt, `${c.yes ?? doIt}: ${c.question}`));
   const no = offline(button("wide", () => void answer(msg, "no"), c.no ?? leave, `${c.no ?? leave}: ${c.question}`));
@@ -530,7 +530,7 @@ export function openEarlier(): void {
       rows.append(el("li", { className: "row two" }, go));
     }
     if (hits.length > shown) out.push(button("do more", () => ((shown += PAGE), fill()), "Show more"));
-    if (!hits.length) out.push(el("p", { className: "empty" }, typed ? "Nothing like that." : "Nothing yet."));
+    if (!hits.length) out.push(el("p", { className: "empty" }, typed ? "No matches." : "Nothing yet."));
     list.replaceChildren(...out);
   };
   find.oninput = () => ((shown = PAGE), fill());

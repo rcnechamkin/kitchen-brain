@@ -143,7 +143,7 @@ export function confirmBody(r: Review): ConfirmBody {
 
 /** "6 bought, 2 ticked off the list" */
 export function resultWords(res: ConfirmResult): string {
-  if (res.duplicate) return "Already added. Nothing twice.";
+  if (res.duplicate) return "You already added this one.";
   const parts: string[] = [];
   if (res.counts.bought) parts.push(`${res.counts.bought} bought`);
   if (res.ticked.length) parts.push(`${res.ticked.length} ticked off the list`);

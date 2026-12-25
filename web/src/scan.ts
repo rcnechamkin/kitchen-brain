@@ -44,7 +44,7 @@ async function take(file: File): Promise<void> {
     notify("Photo saved. Sending it.");
     flushScans();
   } catch {
-    notify("Couldn't keep that photo. Try again.");
+    notify("Couldn't save that photo. Try again.");
   }
 }
 
@@ -110,7 +110,7 @@ export function scanSection(back: () => void): HTMLElement {
 function openFailed(s: ScanView, back: () => void): void {
   open(
     "Couldn't read it",
-    el("p", { className: "review" }, s.error ?? "That photo didn't read. A flat, well lit one works best."),
+    el("p", { className: "review" }, s.error ?? "Couldn't read that one. Lay it flat in good light."),
     button("wide accent", () => (close(), flushPickAgain(back)), "Try again with a new photo"),
     button("wide", () => void api.discardScan(s.id).then(back, () => notify("Couldn't discard that. Try again.")), "Discard"),
     button("link back", back, "Back"),
@@ -162,7 +162,7 @@ function drawReview(view: ScanView, r: R.Review, apply: Apply, back: () => void)
     el("div", { className: "field" }, el("span", {}, "Day"), day),
     el("p", { className: "count" }, `${p.lines.length} lines` + (p.totalCents !== null ? ` · total ${dollars(p.totalCents)}` : "")),
   );
-  if (p.sameTrip) body.push(el("p", { className: "review" }, `Looks like the ${dayWord(p.sameTrip.purchasedAt)} ${storeName(p.sameTrip.retailer)} trip already logged. Confirming adds nothing twice.`));
+  if (p.sameTrip) body.push(el("p", { className: "review" }, `Looks like the ${dayWord(p.sameTrip.purchasedAt)} ${storeName(p.sameTrip.retailer)} trip, which you already logged. Confirming won't double it.`));
   for (const n of pr.notes) body.push(el("p", { className: "review" }, n));
   if (pr.needs.length) body.push(el("p", { className: "review" }, `Pick the ${pr.needs.join(" and the ")} to go on.`));
 
@@ -211,7 +211,7 @@ function openLine(view: ScanView, r: R.Review, s: R.Shown, apply: Apply, back: (
   const l = s.line;
   const items: Node[] = [el("p", { className: "review" }, l.raw)];
   const notes: string[] = [];
-  if (l.flags.includes("model")) notes.push("Suggested by the helper");
+  if (l.flags.includes("model")) notes.push("Gemmy's guess");
   if (l.flags.includes("price")) notes.push("The price may be misread");
   if (l.flags.includes("name")) notes.push("The name may be misread");
   if (l.onList) notes.push(`On the ${l.onList.list} list: confirming ticks it`);
@@ -295,8 +295,8 @@ async function confirm(view: ScanView, r: R.Review): Promise<void> {
         : () =>
             void api
               .undoReceipt(res.receiptId)
-              .then(() => (notify("Taken back."), sync()))
-              .catch(() => notify("Couldn't take that back. Try again.")),
+              .then(() => (notify("Undone."), sync()))
+              .catch(() => notify("Couldn't undo that. Try again.")),
     );
     void sync(); // lists and Pantry changed on the server
   } catch (e) {

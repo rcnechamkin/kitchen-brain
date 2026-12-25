@@ -133,33 +133,33 @@ export function outcomeLine(r: Result): string {
       if (one) {
         const n = one.label;
         if (one.state === "already") return `${upper(n)} was already on${store}.`;
-        if (one.state === "failed") return `Couldn’t ${off ? "remove" : "add"} ${lower(n)}.`;
+        if (one.state === "failed") return `Couldn't ${off ? "remove" : "add"} ${lower(n)}.`;
         if (one.state === "unsure") return `${upper(n)} may not have been ${off ? "removed" : "added"}.`;
         return off ? `Took ${lower(n)} off${store}.` : `${upper(n)} is on${store}.`;
       }
-      if (!done.length) return failed.length ? `Couldn’t ${off ? "remove" : "add"} ${names(failed)}.` : unsure.length ? "That may not have gone through." : `Already on${store}.`;
+      if (!done.length) return failed.length ? `Couldn't ${off ? "remove" : "add"} ${names(failed)}.` : unsure.length ? "That may not have gone through." : `Already on${store}.`;
       const what = done.length === total ? "" : done.length === 1 ? lower(done[0]!.label) + " " : `${done.length} things `;
       if (!off) return `Added ${what}to${store}.`;
       return what ? `Took ${what}off${store}.` : `Removed from${store}.`;
     }
     case "device": {
       const word = deviceWord(r.action);
-      if (one) return one.state === "failed" ? `${one.label} didn’t answer.` : one.state === "unsure" ? `${one.label} may not have changed.` : `${one.label} ${word === "changed" ? "changed" : `is ${word}`}.`;
-      if (failed.length) return `${num(failed.length)} ${things(r.rows, failed.length)} didn’t answer.`;
+      if (one) return one.state === "failed" ? `${one.label} didn't answer.` : one.state === "unsure" ? `${one.label} may not have changed.` : `${one.label} ${word === "changed" ? "changed" : `is ${word}`}.`;
+      if (failed.length) return `${num(failed.length)} ${things(r.rows, failed.length)} didn't answer.`;
       if (unsure.length) return `${num(unsure.length)} ${things(r.rows, unsure.length)} may not have changed.`;
       return `${total} ${things(r.rows, total)} ${word}.`;
     }
     case "memory": {
       const forgot = r.action === "forgot";
-      if (failed.length) return forgot ? "Couldn’t forget that." : "Couldn’t remember that.";
+      if (failed.length) return forgot ? "Couldn't forget that." : "Couldn't remember that.";
       if (unsure.length) return forgot ? "That may not be forgotten." : "That may not be saved.";
       const who = r.rows[0]?.scope === "household" ? "the household" : "only you";
       return forgot ? "Forgot that." : `Remembered, ${who}.`;
     }
     case "request": {
       const what = one ? "it" : "them";
-      if (failed.length === r.rows.length) return `Couldn’t ask Avrana for ${what}.`;
-      if (unsure.length) return "Avrana may not have got that.";
+      if (failed.length === r.rows.length) return `Couldn't ask Avrana for ${what}.`;
+      if (unsure.length) return "Avrana may not have gotten that.";
       return r.action === "save" ? `Saved ${what} in Avrana.` : r.action === "unsave" ? `Took ${what} out of your saved.` : `Asked Avrana for ${what}.`;
     }
   }
