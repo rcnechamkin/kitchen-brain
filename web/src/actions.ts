@@ -1,4 +1,6 @@
 // What a tap does: change the saved state straight away, queue it for the server.
+import { closeTalk } from "./talk";
+import { toTop } from "./dom";
 import { notify } from "./notice";
 import { currentEntries, save, state } from "./state";
 import { homeOf, usualStores } from "./stores";
@@ -436,7 +438,7 @@ export function setMe(name: string): void {
 export function sortPantry(by: PantrySort): void {
   state.pantrySort = by;
   save();
-  scrollTo(0, 0);
+  toTop();
   redraw();
 }
 
@@ -447,7 +449,7 @@ export function find(words: string): void {
 
 export function showOnly(only: StockState | null): void {
   state.pantryOnly = only;
-  scrollTo(0, 0);
+  toTop();
   redraw();
 }
 
@@ -465,12 +467,13 @@ export function whenShown(fn: (view: View) => void): void {
 
 export function show(view: View, list = state.list): void {
   markSeen();
+  closeTalk();
   if (view !== state.view) onShow(view);
   if (view !== "pantry" || state.view === "pantry") state.find = ""; // tapping Pantry again starts over
   state.view = view;
   state.list = list;
   save();
-  scrollTo(0, 0);
+  toTop();
   redraw();
   void sync();
 }

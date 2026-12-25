@@ -13,6 +13,7 @@ import { pairingForm } from "./pair-form";
 import { closePanel, openPanel } from "./panel";
 import { actionOf, confirmedLine, isWrite, outcomeLine, shownRows, type Result, type ResultRow } from "./results";
 import { state } from "./state";
+import { talk } from "./talk";
 import { asking, clock, dayName, failed, lastReply, outcomeOf, picking, replies, sameDay, splitLead, ticked, briefly } from "./words";
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -374,7 +375,7 @@ export function paintReply(msg: Msg): void {
 
 /** What a screen reader hears: that it's working, then the whole answer, once. */
 export function announce(what: string): void {
-  if (state.view === "kern") heard.textContent = what;
+  if (state.view === "kern" || talk.open) heard.textContent = what;
 }
 
 /** Only on a phone where nothing was ever asked: three things that work, as they'd be typed. */

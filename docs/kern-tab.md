@@ -21,7 +21,7 @@ or tell the KITCHEN track what to change.
 - The phone reads it from `GET /api/v1/kern` → `{"origin": "https://…" | null}`.
   This route needs the household key when one is set.
 - The page's CSP is `connect-src 'self' <KERN_ORIGIN>`. No other origin can be called.
-- No origin set: there is no Gemmy place in the bottom bar.
+- No origin set: no Gemmy box, no Chat, and Home shows only the kitchen.
 - The phone calls kern-core **directly**. Kitchen Brain does not proxy chat, so it
   never sees the device token. That means:
   - **kern-core must answer CORS** for the KB origin, for example
@@ -30,6 +30,13 @@ or tell the KITCHEN track what to change.
   - Allowed methods: `GET`, `POST`, `PUT`, `DELETE` (settings).
   - It must answer the preflight.
   - kern-core does this for the origins in `KERN_CORS_ORIGINS`.
+
+## The house on Home
+
+`web/src/house.ts` uses `GET` and `POST {origin}/api/v1/home` (kern-core ADR-0040): every device the household lets Gemmy
+change, and one change at a time, always where it should end up (`on`, `off`, `brightness`, `play`, `pause`, `volume`),
+never a toggle. Read when Home opens, every 10 s while it shows, and after Gemmy answers. A 404 (an older kern-core) hides
+the house. What was last seen is kept on the phone and forgotten when the phone is unpaired.
 
 ## Credentials (SURFACES track, I-15)
 

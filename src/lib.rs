@@ -79,7 +79,7 @@ pub(crate) struct App {
 
 /// The inline style in index.html (paints the background before style.css loads).
 /// `web/test` checks this matches the file.
-pub const INLINE_STYLE_HASH: &str = "sha256-UzfYcaxhupc2CiN09eVjOhihi2RBhP7zdokTX93yzuM=";
+pub const INLINE_STYLE_HASH: &str = "sha256-pnn2c6Rx4ocSt8jSaBKPHsDAxHseNW4pMLT0/jx3Jb4=";
 
 /// SA-41: the page may only load its own scripts, styles and images. Model output
 /// in the Kern tab is drawn as text, and no remote image can ever be fetched.

@@ -15,7 +15,7 @@ const NEED: Record<Need, string> = { have: "", low: "Low", missing: "Out", check
 const NEED_CLS: Record<Need, string> = { have: "stocked", low: "low", missing: "out", check: "check", untracked: "untracked" };
 
 /** Tonight's data for today (yesterday's pick doesn't carry over). */
-function current(): { pick: Recipe | null; canMake: Recipe[] } {
+export function tonightNow(): { pick: Recipe | null; canMake: Recipe[] } {
   const t = state.tonight;
   if (!t) return { pick: null, canMake: [] };
   return { pick: t.day === today() ? t.pick : null, canMake: t.canMake };
@@ -57,7 +57,7 @@ function addMissing(r: Recipe): void {
   notify(added.length === 1 ? `${added[0]!.name} added to the list` : `${added.length} things added to the list`, () => added.forEach(removeEntry));
 }
 
-function pick(r: Recipe): void {
+export function pick(r: Recipe): void {
   const day = today();
   state.tonight = { day, pick: r, canMake: state.tonight?.canMake ?? [r] };
   commit({ op: "tonight", day, recipeId: r.id });
@@ -118,7 +118,7 @@ function lineRow(l: RecipeLine): HTMLLIElement {
 }
 
 function recipeRow(r: Recipe): HTMLLIElement {
-  const picked = current().pick?.id === r.id;
+  const picked = tonightNow().pick?.id === r.id;
   return row({
     key: "recipe " + r.id,
     title: r.name,
@@ -136,7 +136,7 @@ function recipeRow(r: Recipe): HTMLLIElement {
 }
 
 export function tonightView(): Node[] {
-  const { pick: chosen, canMake } = current();
+  const { pick: chosen, canMake } = tonightNow();
   if (!canMake.length) {
     return [
       empty("No recipes yet."),
@@ -159,7 +159,7 @@ export function tonightView(): Node[] {
 
 /** A recipe: how it stands, its lines and steps, and what to do with it. */
 export function openRecipe(r: Recipe): void {
-  const picked = current().pick?.id === r.id;
+  const picked = tonightNow().pick?.id === r.id;
   const buy = toBuy(r);
   const link = safeHref(r.sourceUrl);
   const facts = [r.serves && `Serves ${r.serves}`, r.example && "Example", r.lastMade && `Last made ${r.lastMade}`].filter(Boolean).join(" · ");
@@ -192,7 +192,7 @@ export function openRecipeForm(draft: RecipeDraft, id?: string): void {
       problem.textContent = "Give it a name.";
       return name.focus();
     }
-    const taken = current().canMake.some((r) => r.id !== id && r.name.trim().toLowerCase() === name.value.trim().toLowerCase());
+    const taken = tonightNow().canMake.some((r) => r.id !== id && r.name.trim().toLowerCase() === name.value.trim().toLowerCase());
     if (taken) {
       problem.textContent = "There's already a recipe by that name.";
       return name.focus();
@@ -238,7 +238,7 @@ export function openAddRecipe(): void {
   };
   const form = el("form", { className: "import" }, el("div", { className: "newaisle" }, url), go, said);
   form.onsubmit = (event) => (event.preventDefault(), void read());
-  const hasExamples = current().canMake.some((r) => r.example);
+  const hasExamples = tonightNow().canMake.some((r) => r.example);
   open(
     "Add a recipe",
     form,

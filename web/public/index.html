@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Kitchen</title>
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F4F6F9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1624" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Kitchen">
-<style>html{background:#fff}@media (prefers-color-scheme:dark){html{background:#111113}}</style>
+<style>html{background:#f4f6f9}@media (prefers-color-scheme:dark){html{background:#0f1624}}</style>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="preload" href="/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -21,11 +21,13 @@
     <div id="head"></div>
     <p id="status" role="status" aria-live="polite"></p>
     <button id="fresh" class="word" type="button" hidden></button>
+    <button id="chat" class="word" type="button" hidden>Chat</button>
     <button id="earlier" class="word" type="button" hidden>Earlier</button>
     <button id="gemmyset" class="word" type="button" hidden>Settings</button>
     <button id="kitchen" type="button" aria-label="History and sets"></button>
     <button id="settings" type="button" aria-label="Settings"></button>
   </div>
+  <div id="tabs"></div>
   <form id="add" autocomplete="off" hidden>
     <input id="item" type="text" enterkeyhint="done" autocapitalize="sentences" autocorrect="off" spellcheck="false" placeholder="Add an item" aria-label="Add an item" maxlength="120">
     <button aria-label="Add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -38,17 +40,26 @@
   </form>
   <nav id="aisles" aria-label="Aisles" hidden></nav>
 </header>
-<main id="view"></main>
+<div id="stage">
+  <main id="view"></main>
+  <section id="answer" aria-label="Gemmy's answer" hidden>
+    <div class="answerhead">
+      <button id="answerchat" class="word" type="button">Whole chat</button>
+      <button id="answerclose" class="word" type="button">Close</button>
+    </div>
+    <div id="answerbody"></div>
+  </section>
+  <p id="notice" role="status" aria-live="polite" hidden></p>
+</div>
 <form id="ask" aria-label="Message Gemmy" autocomplete="off" hidden>
   <button id="latest" type="button" aria-label="Jump to the latest" hidden></button>
   <button id="stillopen" type="button" hidden></button>
   <p id="asknote" role="status" hidden></p>
   <div class="askbox">
-    <textarea id="say" rows="1" autocapitalize="sentences" autocorrect="on" spellcheck="true" placeholder="Ask or tell" aria-label="Ask or tell Gemmy" maxlength="2000"></textarea>
+    <textarea id="say" rows="1" autocapitalize="sentences" autocorrect="on" spellcheck="true" placeholder="Ask or tell Gemmy" aria-label="Ask or tell Gemmy" maxlength="2000"></textarea>
     <button id="send" type="submit">Send</button>
   </div>
 </form>
-<p id="notice" role="status" aria-live="polite" hidden></p>
 <nav id="places" aria-label="Sections"></nav>
 <script src="/app.js" defer></script>
 </body>

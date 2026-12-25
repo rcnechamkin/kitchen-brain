@@ -30,7 +30,8 @@ consumption, scans barcodes or types quantities.
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
-  (`tonight.ts` the Tonight place; the Gemmy tab: `kern.ts` pairing, sending and streaming, `chats.ts` the kept chats,
+  (`board.ts` Home, `house.ts` lights/plugs/TVs through kern-core, `talk.ts` Gemmy's answer over any place, `palette.ts`
+  the colors; `tonight.ts` the Tonight place; Gemmy: `kern.ts` pairing, sending and streaming, `chats.ts` the kept chats,
   `chat.ts` drawing, `words.ts` what an exchange says, `results.ts` what the server says happened, `panel.ts` the Gemmy tab's
   full-screen pages, `composer.ts` the box, keyboard and scrolling, `me.ts` + `me-api.ts` Settings > Gemmy; `kroger.ts` the Kroger picker, settings
   and Send to cart, `walk.ts` the Kroger store's walking order, `markdown.ts` safe rendering of
@@ -331,8 +332,10 @@ consumption, scans barcodes or types quantities.
   Gemini or Claude.
 - "Who added / ticked it" shows people only: Gemmy (voice and the assistant; "Kern" on the wire) is a program, so its
   name is never shown (`other()` in `web/src/state.ts`; owner, 2026-12-16). It's still stored.
-- Places in the bottom bar: List, Pantry, Tonight, and Gemmy (only when
-  `KERN_ORIGIN` is set). Stores are text tabs inside
+- Places (owner, 2026-12-25): the bottom bar is Home and Kitchen. Home (`board.ts`) is a top spot (what's playing, else
+  dinner), the house, then the kitchen at a glance; tiles never change places. Kitchen holds List, Tonight and Pantry,
+  switched in the header. The Gemmy box (only when `KERN_ORIGIN` is set and the phone is paired) is at the bottom of every
+  place; its answer slides up over it, and "Whole chat" / Home's "Chat" opens the conversation. Stores are text tabs inside
   List (Fred Meyer, Costco, Target, Natural Grocers to start; each phone can
   hide tabs it doesn't use, and a hidden tab still shows while something is
   on it). The add box sits at the top so the keyboard never covers it. The
@@ -355,20 +358,21 @@ consumption, scans barcodes or types quantities.
   end of the row opens a small menu of its other actions (Edit, Move to each
   other store, Remove; in the Pantry Out/Have, Low, Bought). A long press
   opens the details. No swiping: the owner asked for ··· instead (2026-12-12).
-- Rows on hairlines, never cards or boxes in boxes. No bubbles, pills, shadows,
+- Kitchen and the chat are rows on hairlines; Home is solid tiles, never a box in a box. No bubbles, pills, shadows,
   gradients, shimmer, emoji or decorative icons. The only floating message is
   the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
   asks "are you sure". Ticks have no undo bar: tapping again is the undo.
   Icons are the inline SVGs in `web/src/dom.ts`.
-- The look is a till roll: the list is the receipt before you shop. One typeface, Plus Jakarta Sans (owner), in all
-  four tabs: self-hosted variable woff2 (Latin, weights 400 to 700, `web/public`, with its OFL licence), cached by the
-  service worker, over an Arial fallback matched to its metrics. Mono is only for times, counts and prices. Headings
-  are sentence case with a dashed rule and a count. The add box is dashed. Sizes are in rem; "Large text" raises the
+- The look is Board (owner, 2026-12-25): solid tiles on a quiet ground. One typeface, Plus Jakarta Sans (owner),
+  everywhere: self-hosted variable woff2 (Latin, weights 400 to 700, `web/public`, with its OFL licence), cached by the
+  service worker, over an Arial fallback matched to its metrics. Mono is only for
+  code. Numbers line up with tabular figures. Headings are sentence case with a count. No dashed lines. Sizes are in rem; "Large text" raises the
   root size, so everything grows, replies and the box included. Header words and tab labels stop at about 1.3x.
-- One accent, ballpoint blue, and it means one of two things: you can tap it, or it is a pen mark (the checked box and
-  strike-through, the tick on a finished ask, the chosen tab's rule). Low is amber, Out is red with a dash. Have
-  shows no word. Status is otherwise always a word.
-- Corners: 2px for things you tap, 4px for the add box, 12px for the sheet.
+- Colors live in `web/src/palette.ts` (Delft by default, Butter, Chalk; Settings > Look > Colors), one table each for
+  light and dark; `web/test/palette.test.ts` checks contrast. The owner may want other colors later: add a set there.
+  Never orange. The accent means you can tap it. Yellow (`--lit`) means a light is on; Low is a soft yellow word, Out is
+  red with a dash. Have shows no word. Status is otherwise always a word.
+- Corners: 12px buttons, 14px boxes, 16px tiles, 24px sheets.
 - Copy is short and plain; no helper sentence where the layout already says it.
 - Motion answers something the person did and is over within 300 ms: a press
   tints the row, the tick and strike-through draw in, rows glide to their new
@@ -433,10 +437,10 @@ consumption, scans barcodes or types quantities.
     "Check" asks with the same turn id, and the words never claim nothing happened.
   - Header: "Gemmy", "Earlier", "Settings", in words. Sheets and pages here have Close at the top left. A new chat starts
     after 30 quiet minutes and from the top of Earlier. Copy, Try again and Edit are on demand (the band is the button).
-  - The box says "Ask or tell", with "Send" and then "Stop"; on a phone Return adds a line and the keyboard stays up.
+  - The box says "Ask or tell Gemmy", with "Send" and then "Stop"; on a phone Return adds a line and the keyboard stays up.
     A strip above it shows only for a question waiting or a failed send.
   - Motion: rows appear once (160 ms), the tick draws (200 ms), no typing effect; none under Reduce Motion.
-  - The page holds still (`body.chatting`); only `#view` scrolls, newest at the bottom. The thread is one node that
+  - In every place the page holds still and only `#view` scrolls (`#answerbody` in the answer sheet). The thread is one node that
     updates itself: never rebuild it, or scrolling, focus and screen readers break. Model words go through
     `markdown.ts` only. The kill switch turns the tab off and nothing else. Chats are kept on the phone only.
     See `docs/kern-tab.md`.
