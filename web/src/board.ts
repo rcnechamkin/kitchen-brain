@@ -47,8 +47,8 @@ export function shortName(d: Device): string {
 /** What a tap on the tile does. */
 function press(d: Device): void {
   if (!d.reachable) return void refreshHouse();
-  if (!state.online || house.status === "down") return notify("Can't reach home right now.");
-  if (!house.control) return notify("Gemmy isn't allowed to change things at home right now.");
+  if (!state.online || house.status === "down") return notify("Can't reach home.");
+  if (!house.control) return notify("Gemmy's home controls are off.");
   if (d.kind === "media_player" && d.on) {
     if (d.state === "playing" && d.can.includes("pause")) return void tap(d.id, "pause");
     if (d.state === "paused" && d.can.includes("play")) return void tap(d.id, "play");
@@ -212,31 +212,29 @@ function makeClock(first: Counting): Clock {
   let t = first;
   const name = el("p", { className: "st" });
   const time = el("p", { className: "time" });
-  const bar = el("progress", { max: 1, ariaHidden: "true" });
   const acts = el("div", { className: "acts" });
-  const node = el("div", { className: "card clock", role: "group" }, el("div", { className: "cardtop" }, el("div", { className: "g" }, name, time)), bar, acts);
+  const node = el("div", { className: "clock", role: "group" }, name, time, acts);
   let drawn = "";
   const tick = (): void => {
     const done = isDone(t);
     const kind = done ? "done" : t.status;
     if (kind !== drawn) {
       drawn = kind;
-      node.classList.toggle("done", done);
-      bar.hidden = done;
+      node.className = `clock ${kind}`;
       acts.replaceChildren(
         ...(done
-          ? [button("pill accent", () => dismiss(t.id), "OK"), button("pill", () => void send({ action: "start", seconds: 60, ...(t.name ? { name: t.name } : {}) }).then((ok) => ok && dismiss(t.id)), "1 more minute")]
+          ? [button("", () => dismiss(t.id), "OK"), button("", () => void send({ action: "start", seconds: 60, ...(t.name ? { name: t.name } : {}) }).then((ok) => ok && dismiss(t.id)), "+1 min")]
           : [
-              t.status === "paused" ? button("pill accent", () => void send({ action: "resume", id: t.id }), "Resume") : button("pill", () => void send({ action: "pause", id: t.id }), "Pause"),
-              button("pill", () => void send({ action: "add", id: t.id, seconds: 60 }), "+1 min"),
-              button("pill", () => cancel(t), "Cancel"),
+              t.status === "paused" ? button("", () => void send({ action: "resume", id: t.id }), "Resume") : button("", () => void send({ action: "pause", id: t.id }), "Pause"),
+              button("", () => void send({ action: "add", id: t.id, seconds: 60 }), "+1 min"),
+              button("", () => cancel(t), "Cancel"),
             ]),
       );
     }
     const left = leftOf(t);
     time.textContent = done ? "Time's up" : clockface(left);
-    name.textContent = done ? `${nameOf(t)}. Tell the speaker "stop" to quiet it.` : nameOf(t) + (t.status === "paused" ? ", paused" : "");
-    bar.value = t.total ? 1 - left / t.total : 0;
+    name.textContent = done ? `${nameOf(t)}. Say "stop" to the speaker.` : nameOf(t) + (t.status === "paused" ? ", paused" : "");
+    node.style.setProperty("--gone", `${t.total && !done ? (1 - left / t.total) * 100 : 0}%`);
     node.ariaLabel = `${nameOf(t)} timer`;
   };
   tick();
@@ -272,13 +270,13 @@ function openTimer(): void {
   const typed = (): void => {
     const secs = typedLength(other.value);
     if (secs) return start(secs);
-    notify("Type minutes, like 12, or 1:30.");
+    notify("Minutes, like 12 or 1:30.");
     other.focus();
   };
   other.onkeydown = (event) => event.key === "Enter" && (event.preventDefault(), typed());
   openSheet(
     "Set a timer",
-    ...(timers.ready ? [] : [el("p", { className: "review" }, "The speaker isn't connected right now, so a timer couldn't ring.")]),
+    ...(timers.ready ? [] : [el("p", { className: "review" }, "The speaker's offline, so it couldn't ring.")]),
     field("What for", about),
     el("div", { className: "four minutes" }, ...[1, 3, 5, 10, 15, 20, 30, 45].map((m) => Object.assign(button("wide", () => start(m * 60), `${m} min`), { disabled: !timers.ready }))),
     field("Other minutes", other),
@@ -300,6 +298,7 @@ const group = (title: string): { node: HTMLElement; tiles: HTMLElement; end: HTM
 const around = group("House");
 const kitchen = group("Kitchen");
 kitchen.node.classList.add("kitchen");
+kitchen.tiles.className = "ledger";
 kitchen.node.hidden = false;
 const off = button("link", () => {
   const n = lit().length;
@@ -308,10 +307,11 @@ const off = button("link", () => {
 }, "Lights off");
 const root = el("div", { className: "board" }, old, top, around.node, kitchen.node);
 
-function place(pic: IconName, name: string, words: string, go: () => void): HTMLElement {
-  const b = button("hit", go, icon(pic), `${name}, ${words}`);
-  b.append(el("span", { className: "g" }, el("span", { className: "nm" }, name), el("span", { className: "st" }, words)));
-  return el("div", { className: "tile" }, b);
+/** A line of the kitchen: what it is on the left, how it stands on the right. */
+function place(name: string, words: string, go: () => void): HTMLElement {
+  const b = button("entry", go, el("span", { className: "nm" }, name), `${name}, ${words}`);
+  b.append(el("span", { className: "st" }, words));
+  return b;
 }
 
 function kitchenTiles(): Node[] {
@@ -322,17 +322,17 @@ function kitchenTiles(): Node[] {
   const count = (s: string): number => state.pantry.filter((p) => p.state === s).length;
   const short = [count("LOW") && `${count("LOW")} low`, count("OUT") && `${count("OUT")} out`].filter(Boolean).join(", ");
   return [
-    ...(main ? [place("list", main.name, open ? `${open} to buy` : "Nothing to buy", () => show("list", main.id))] : []),
-    ...(timers.has && kern.token && !kern.refused ? [place("timer", "Timer", timers.ready ? "Set one" : "Speaker's off", openTimer)] : []),
-    place("tonight", "Tonight", picked ? picked.name : ready ? `${ready} ready to make` : "Nothing picked", () => show("tonight")),
-    place("pantry", "Pantry", short || "All good", () => show("pantry")),
+    ...(main ? [place(main.name, open ? `${open} to buy` : "Nothing to buy", () => show("list", main.id))] : []),
+    ...(timers.has && kern.token && !kern.refused ? [place("Timer", timers.ready ? "Set one" : "Speaker's offline", openTimer)] : []),
+    place("Tonight", picked ? picked.name : ready ? `${ready} ready to make` : "Nothing picked", () => show("tonight")),
+    place("Pantry", short || "Nothing low", () => show("pantry")),
   ];
 }
 
 /** The top spot: what's playing, else what's for dinner. */
 function spotCard(): Node[] {
   if (kern.origin && (!kern.token || kern.refused)) {
-    return [el("div", { className: "card" }, el("p", { className: "big" }, "Sign in to see your lights and talk to Gemmy."), pairingForm())];
+    return [el("div", { className: "card" }, el("p", { className: "big" }, "Sign in for the lights and Gemmy."), pairingForm())];
   }
   const tv = house.status !== "none" && kern.token ? (house.devices.find((d) => d.playing && d.state === "playing") ?? house.devices.find((d) => d.playing && d.state === "paused")) : undefined;
   if (tv) {
@@ -340,8 +340,8 @@ function spotCard(): Node[] {
     const left = minutesLeft(tv);
     const p = tv.playing!;
     const go = button("round", () => press(tv), icon(on ? "pause" : "play"), on ? `Pause ${p.title}` : `Play ${p.title}`);
-    const words = [el("p", { className: "big" }, p.title), el("p", { className: "st" }, `${on ? "Playing" : "Paused"} on ${tv.name}`)];
-    const how = p.duration && left !== null ? [el("progress", { max: 1, value: Math.min(1, 1 - (left * 60) / p.duration), ariaLabel: "How far along" }), el("p", { className: "st" }, left ? `${left} min left` : "Almost done")] : [];
+    const words = [el("p", { className: "big" }, p.title), el("p", { className: "st" }, [tv.name, !on ? "paused" : left ? `${left} min left` : left === 0 ? "almost done" : "playing"].join(", "))];
+    const how = p.duration && left !== null ? [el("progress", { max: 1, value: Math.min(1, 1 - (left * 60) / p.duration), ariaLabel: "How far along" })] : [];
     return [el("div", { className: "card" }, el("div", { className: "cardtop" }, el("div", { className: "g" }, ...words), go), ...how)];
   }
   if (shownTimers().length) return []; // the timers are what's going on
@@ -355,14 +355,14 @@ function spotCard(): Node[] {
   const idea = canMake.find((r) => r.status === "ready");
   if (idea) {
     return [
-      el("div", { className: "card" }, el("p", { className: "big" }, `${idea.name} tonight?`), el("p", { className: "st" }, "You have everything."),
+      el("div", { className: "card" }, el("p", { className: "big" }, `${idea.name} tonight?`), el("p", { className: "st" }, "You've got everything."),
         el("div", { className: "acts" }, button("pill accent", () => pick(idea), "Make it"), button("pill", () => show("tonight"), "Something else"))),
     ];
   }
   if (!state.lists.length) return [];
   return [
-    el("div", { className: "card" }, el("p", { className: "big" }, "What's for dinner?"), el("p", { className: "st" }, canMake.length ? "Nothing you have everything for yet." : "Add a recipe and I'll check it against the Pantry."),
-      el("div", { className: "acts" }, canMake.length ? button("pill", () => show("tonight"), "See what's close") : button("pill", openAddRecipe, "Add a recipe"))),
+    el("div", { className: "card" }, el("p", { className: "big" }, "What's for dinner?"), el("p", { className: "st" }, canMake.length ? "Every recipe's missing something." : "No recipes yet."),
+      el("div", { className: "acts" }, canMake.length ? button("pill", () => show("tonight"), "See what's missing") : button("pill", openAddRecipe, "Add a recipe"))),
   ];
 }
 
@@ -382,7 +382,7 @@ export function updateBoard(): void {
   fill(around.end, lit().length > 1 && house.control && !away ? [off] : []);
 
   old.hidden = !away;
-  if (away) fill(old, [el("span", { className: "g" }, `Can't reach home. This is how it was at ${clock(house.at)}.`), button("link", () => void refreshHouse(), "Retry")]);
+  if (away) fill(old, [el("span", { className: "g" }, `Can't reach home. Last seen at ${clock(house.at)}.`), button("link", () => void refreshHouse(), "Retry")]);
 
   const ticking = paired ? shownTimers() : [];
   clockLook = JSON.stringify(ticking.map((t) => [t.id, isDone(t)]));

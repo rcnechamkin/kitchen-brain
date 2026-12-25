@@ -144,7 +144,7 @@ export function openGemmy(): void {
       if (kept.memoryItems) void part(api().memory(me.member), (items) => remembered(facts, items));
     }),
   ]).then(() => {
-    if (failed) wait.textContent = "Couldn't reach all of Gemmy. Try again in a bit.";
+    if (failed) wait.textContent = "Some of this didn't load. Try again in a bit.";
     else wait.remove();
   });
 }

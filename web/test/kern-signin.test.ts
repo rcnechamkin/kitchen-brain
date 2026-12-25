@@ -97,7 +97,7 @@ test("the same person keeps their chats; anyone else, or someone unknown, never 
 });
 
 test("a refusal says why and keeps the old token", async () => {
-  for (const [status, body, says] of [[401, {}, /ran out/], [429, {}, /Wait a minute/], [403, { detail: "That Avrana account isn't set up in Gemmy." }, /isn't set up/], [503, { detail: "database unavailable" }, /couldn't sign you in/], [201, { token: "junk" }, /couldn't sign you in/]] as const) {
+  for (const [status, body, says] of [[401, {}, /expired/], [429, {}, /Wait a minute/], [403, { detail: "That Avrana account isn't set up in Gemmy." }, /isn't set up/], [503, { detail: "database unavailable" }, /Couldn't sign you in/], [201, { token: "junk" }, /Couldn't sign you in/]] as const) {
     Object.assign(k.kern, { token: "kdt_old", member: "cody" });
     answer = () => [status, body];
     await allow();

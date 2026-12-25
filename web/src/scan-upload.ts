@@ -31,7 +31,7 @@ export function classify(status: number): UploadResult {
   if (status === 415) return { kind: "drop", message: "That isn't a photo we can read." };
   if (status === 503) return { kind: "retry" };
   if (status === 401 || status === 403) return { kind: "retry" }; // needs the key: keep the photo
-  if (status >= 400 && status < 500) return { kind: "drop", message: "The server turned that photo down." };
+  if (status >= 400 && status < 500) return { kind: "drop", message: "That photo didn't go through. Try another." };
   return { kind: "retry" };
 }
 

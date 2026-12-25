@@ -53,7 +53,7 @@ test("a change that fails says why", async () => {
   (globalThis as any).fetch = async () => new Response(JSON.stringify({ code: "speaker_away" }), { status: 503 });
   assert.match((await changeTimer({ action: "start", seconds: 60 }))!, /couldn't ring/);
   (globalThis as any).fetch = async () => Promise.reject(new Error("gone"));
-  assert.match((await changeTimer({ action: "cancel", id: "A" }))!, /Check your timers/);
+  assert.match((await changeTimer({ action: "cancel", id: "A" }))!, /before you try again/);
 });
 
 test("times as people read and type them", () => {

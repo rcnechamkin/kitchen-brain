@@ -327,7 +327,7 @@ export function openCategories(back?: () => void): void {
   });
   open(
     "Categories",
-    el("p", { className: "count" }, "What kind of thing, whatever the store"),
+    el("p", { className: "count" }, "The same in every store"),
     el("ul", { className: "choices" }, ...rows),
     newNameForm("New category", (name) => (newCategory(name), again())),
     ...(back ? [button("link back", back, "Settings")] : []),
@@ -415,7 +415,7 @@ function openStore(stale: ListSummary, back: () => void): void {
     Object.assign(button("wide", step(-1), "Earlier"), { disabled: at === 0 }),
     Object.assign(button("wide", step(1), "Later"), { disabled: at === state.lists.length - 1 }),
     ...(store.main
-      ? [el("p", { className: "review" }, el("small", {}, "Main store. Voice and Out taps land here unless a thing has its own usual store."))]
+      ? [el("p", { className: "review" }, el("small", {}, "Your main store. Things go here unless they have their own store."))]
       : [
           button("wide", () => (makeMain(store), openStore(store, back)), "Make this the main store"),
           button("wide danger", () => (deleteStore(store), back()), "Delete store"),
@@ -592,7 +592,7 @@ function historyRow(s: ItemStats, words: string): HTMLLIElement {
 export function openKitchen(): void {
   const body: Node[] = [];
   const line = rhythmLine();
-  body.push(el("p", { className: "review" }, line || "A few more trips and this fills in."));
+  body.push(el("p", { className: "review" }, line || "Not enough trips yet."));
   const runsOut = state.stats.filter((s) => s.ranOut >= 2).sort((a, b) => b.ranOut - a.ranOut).slice(0, 6);
   if (runsOut.length) {
     const said = (s: ItemStats): string =>

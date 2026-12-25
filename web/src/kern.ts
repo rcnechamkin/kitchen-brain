@@ -344,14 +344,14 @@ interface ChatReply {
 }
 
 const LOST = "Lost the connection.\nIt may still have gone through.";
-const CANT_TELL = "Gemmy can't tell whether that happened.";
+const CANT_TELL = "Not sure that went through.";
 const UNFINISHED = "Gemmy couldn't finish that.\nIt may still have gone through.";
 
 /** Words for an answer that was a failure, and whether the server said no before running anything. */
 function failure(status: number, body: ChatReply): { text: string; refused?: boolean } {
   if (status === 401) return { text: "This phone isn't signed in to Gemmy anymore.", refused: true };
   if (status === 403) return { text: "Gemmy won't take that from this phone.", refused: true };
-  if (status === 429) return { text: "That's a lot of messages. Try again in a minute.", refused: true };
+  if (status === 429) return { text: "Too many messages at once. Wait a minute.", refused: true };
   if (body.code === "kill_switch") return { text: "Gemmy is switched off.", refused: true };
   if (/still running/.test(body.detail ?? "")) return { text: "Gemmy is still finishing that one." };
   return { text: UNFINISHED };
@@ -497,7 +497,7 @@ export async function undo(msg: Msg, block: number): Promise<void> {
     if (res.ok) settleUndo(r, (await res.json()) as ChatReply);
     else if (res.status === 409) r.after = { line: "Still undoing that.", kept: true };
     else if (res.status === 404 || res.status === 410) r.after = { line: "Couldn't undo that." };
-    else r.after = { line: res.status === 503 ? "Gemmy is switched off. Not undone." : "Couldn't undo that just now.", kept: true };
+    else r.after = { line: res.status === 503 ? "Gemmy is switched off. Not undone." : "Couldn't undo that. Try again.", kept: true };
   } catch {
     r.after = { line: "Lost the connection. It may not be undone.", kept: true };
   } finally {

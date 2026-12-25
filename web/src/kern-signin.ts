@@ -70,10 +70,10 @@ export async function finishSignIn(origin: string, back: { code: string; verifie
   } catch {
     return { said: "Couldn't reach Gemmy. Is Tailscale on?" };
   }
-  if (res.status === 401) return { said: "That sign-in ran out. Try again." };
+  if (res.status === 401) return { said: "That sign-in expired. Try again." };
   if (res.status === 429) return { said: "Too many tries. Wait a minute." };
   const body = (await res.json().catch(() => null)) as { token?: unknown; member?: unknown; detail?: unknown } | null;
   if (res.status === 201 && typeof body?.token === "string" && body.token.startsWith("kdt_") && typeof body.member === "string") return { token: body.token, member: body.member };
   // 403 and 422 carry a sentence written for the person.
-  return { said: [403, 422].includes(res.status) && typeof body?.detail === "string" ? body.detail : "Gemmy couldn't sign you in just now." };
+  return { said: [403, 422].includes(res.status) && typeof body?.detail === "string" ? body.detail : "Couldn't sign you in. Try again." };
 }

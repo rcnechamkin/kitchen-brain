@@ -26,7 +26,7 @@ test("a part that failed is said, row by row", () => {
   assert.equal(outcomeLine(mixed), "Added bread to Fred Meyer.");
   assert.deepEqual(words(mixed), [["Oat milk", "Already on it"], ["Bread", "Added"]]);
   const lamp = lamps("failed", "done");
-  assert.equal(outcomeLine(lamp), "One light didn’t answer.");
+  assert.equal(outcomeLine(lamp), "One light didn't answer.");
   assert.deepEqual(words(lamp), [["Living Room Lamp", "No answer"], ["Ceiling Light", "Off"]]);
   assert.deepEqual(actionOf(lamp), { label: "Try the lamp again", send: "turn off Living Room Lamp" });
   assert.equal(outcomeLine(list(["Oat milk", "unsure"])), "Oat milk may not have been added.");

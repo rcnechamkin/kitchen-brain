@@ -111,7 +111,7 @@ export type TimerChange = { action: "start"; seconds: number; name?: string } | 
 /** Send one change. Resolves to null when it took, else what to say. */
 export async function changeTimer(c: TimerChange): Promise<string | null> {
   if (!kern.origin || !kern.token || kern.refused) return "Sign in to Gemmy first.";
-  if (!state.online) return "You're offline, so the speaker can't hear about it.";
+  if (!state.online) return "You're offline.";
   const token = kern.token;
   epoch++;
   try {
@@ -130,13 +130,13 @@ export async function changeTimer(c: TimerChange): Promise<string | null> {
       return null;
     }
     if (res.status === 401) turnedDown(token);
-    if (body.code === "speaker_away") return "The speaker isn't connected, so it couldn't ring.";
-    if (body.code === "home_down") return "Can't reach home right now.";
-    if (body.code === "kill_switch" || body.code === "control_off") return "Gemmy is switched off right now.";
-    if (body.code === "unsure") return "No answer. Check your timers before trying again.";
+    if (body.code === "speaker_away") return "The speaker's offline, so it couldn't ring.";
+    if (body.code === "home_down") return "Can't reach home.";
+    if (body.code === "kill_switch" || body.code === "control_off") return "Gemmy is switched off.";
+    if (body.code === "unsure") return "No answer. Check if it went through before you try again.";
     return "That didn't work. Try again.";
   } catch {
     epoch++;
-    return "No answer. Check your timers before trying again.";
+    return "No answer. Check if it went through before you try again.";
   }
 }
