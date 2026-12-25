@@ -89,7 +89,9 @@ Then:
 Settings → Kroger → Account shows Connected (on the phones within a minute), and has a
 Disconnect button. Kroger's refresh tokens last about six months. When one stops working,
 Kitchen Brain marks the account not connected, and voice says "Your Kroger account isn't
-connected yet". Connect again the same way.
+connected yet". Connect again the same way. Only Kroger's `invalid_grant` does that; if Kroger
+refuses for another reason (the app's own keys, say) the account stays connected, sending
+says it couldn't reach Kroger, and the server log has a line starting `kroger:`.
 
 ## How it works
 
