@@ -37,6 +37,8 @@ struct Mock {
     cart_delay_ms: u64,
     /// Kroger's cart answers 500 while this is set.
     cart_down: bool,
+    /// Products answers 200 with this body instead of the catalog.
+    products_say: Option<Value>,
 }
 type Shared = Arc<Mutex<Mock>>;
 
@@ -95,6 +97,9 @@ async fn products(State(m): State<Shared>, headers: HeaderMap, Query(q): Query<H
     let out = {
         let mut m = m.lock().unwrap();
         m.calls += 1;
+        if let Some(body) = &m.products_say {
+            return Json(body.clone()).into_response();
+        }
         m.out.clone()
     };
     assert_eq!(q.get("filter.locationId").map(String::as_str), Some(STORE), "products are always asked at the store");
@@ -778,4 +783,49 @@ async fn a_phone_that_hangs_up_during_the_send_does_not_get_the_groceries_twice(
     let (_, again) = call(&app, "POST", "/api/v1/voice/kroger-cart", Some(json!({}))).await;
     assert_eq!(again["sent"], json!([]), "{again}");
     assert_eq!(mock.lock().unwrap().carts.len(), 2);
+}
+
+/// A 200 that isn't a product answer (no `data`, or products without ids) says nothing about
+/// the store: what was kept stays, and nothing is remembered as "no results" for a day.
+#[sqlx::test]
+async fn an_answer_without_products_is_not_an_empty_shelf(pool: PgPool) {
+    for broken in [json!({}), json!({ "errors": { "reason": "try later" } }), json!({ "data": null }), json!({ "data": [{ "id": "0001" }] })] {
+        let (base, mock) = kroger().await;
+        sqlx::query("DELETE FROM kroger_searches").execute(&pool).await.unwrap();
+        let app = router(pool.clone(), config(Some(&base), None));
+        pick_store(&app).await;
+        let search = || async { call(&app, "GET", "/api/v1/kroger/search?q=oat%20milk", None).await };
+        let kept = || async { sqlx::query_scalar::<_, Vec<String>>("SELECT product_ids FROM kroger_searches").fetch_optional(&pool).await.unwrap() };
+        let (_, good) = search().await;
+        assert_eq!(good["products"][0]["productId"], "0001");
+        let ids = kept().await.unwrap();
+
+        // Two days later Kroger answers 200 with something else: the older answer is used, and kept.
+        sqlx::query("UPDATE kroger_searches SET fetched_at = now() - interval '2 days'").execute(&pool).await.unwrap();
+        mock.lock().unwrap().products_say = Some(broken.clone());
+        let (status, now) = search().await;
+        assert_eq!((status, now["products"][0]["productId"].clone()), (StatusCode::OK, json!("0001")), "{broken}");
+        assert_eq!(kept().await.unwrap(), ids, "{broken}");
+        // Kroger is left alone for a bit, as after a 5xx.
+        let calls = mock.lock().unwrap().calls;
+        search().await;
+        assert_eq!(mock.lock().unwrap().calls, calls, "{broken}");
+    }
+
+    // Never searched before: an error, not "no products", and nothing is kept.
+    let (base, mock) = kroger().await;
+    sqlx::query("DELETE FROM kroger_searches").execute(&pool).await.unwrap();
+    let app = router(pool.clone(), config(Some(&base), None));
+    pick_store(&app).await;
+    mock.lock().unwrap().products_say = Some(json!({}));
+    assert_eq!(call(&app, "GET", "/api/v1/kroger/search?q=oat%20milk", None).await.0, StatusCode::BAD_GATEWAY);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM kroger_searches").fetch_one(&pool).await.unwrap(), 0);
+
+    // An empty list is a real answer, and is kept.
+    let (base, mock) = kroger().await;
+    let app = router(pool.clone(), config(Some(&base), None));
+    mock.lock().unwrap().products_say = Some(json!({ "data": [] }));
+    let (status, none) = call(&app, "GET", "/api/v1/kroger/search?q=oat%20milk", None).await;
+    assert_eq!((status, none), (StatusCode::OK, json!({ "products": [] })));
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM kroger_searches").fetch_one(&pool).await.unwrap(), 1);
 }
