@@ -1,7 +1,7 @@
 // Kitchen: offline-first shopping list and pantry.
-import { keyFromAddress, markSeen, onAction, undoAdd, whenShown } from "./actions";
+import { keyFromAddress, markSeen, onAction, show, undoAdd, whenShown } from "./actions";
 import { announce, paintReply } from "./chat";
-import { checkStatus, loadOrigin, onKernChange, pairFromAddress, pairOffered } from "./kern";
+import { checkStatus, completeSignIn, loadOrigin, loadSignIn, onKernChange, pairFromAddress, pairOffered, signInFromAddress } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
@@ -111,8 +111,14 @@ void navigator.storage?.persist?.();
 applySettings();
 keyFromAddress();
 pairFromAddress();
+if (signInFromAddress()) show("kern");
 render();
 void sync();
 flushScans();
 void loadNames();
-void loadOrigin().then(pairOffered).then(checkStatus);
+void loadOrigin()
+  .then(() => void loadSignIn())
+  .then(completeSignIn)
+  .then((done) => done && notify("Signed in. Avrana is connected."))
+  .then(pairOffered)
+  .then(checkStatus);

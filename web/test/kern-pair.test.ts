@@ -25,12 +25,12 @@ test("every way a code reaches the phone is read as a code, never as a token", (
 test("a device token still works, and junk is refused", () => {
   assert.deepEqual(readPairing("kdt_0123456789abcdef"), { token: "kdt_0123456789abcdef" });
   assert.deepEqual(readPairing(pack({ token: "kdt_0123456789abcdef" })), { token: "kdt_0123456789abcdef" });
-  for (const raw of ["", "short", "two words and more here", "kern-pair:!!!", pack({ v: 1 }), pack({ code: 7 })]) assert.equal(readPairing(raw), null, raw);
+  for (const raw of ["", "short", "two words and more here", "kern-pair:!!!", pack({ v: 1 }), pack({ code: 7 }), "klk_" + "a".repeat(43), "some-password-or-other-1234", pack({ token: "klk_" + "a".repeat(43) }), pack({ code: "not-a-code-at-all-1234" })]) assert.equal(readPairing(raw), null, raw);
 });
 
 test("the code is traded once, in the body, with no credentials and never in the address", async () => {
   answer(201, { token: "kdt_" + "f".repeat(64), member: "cody" });
-  assert.deepEqual(await redeem(origin, { code }), { token: "kdt_" + "f".repeat(64) });
+  assert.deepEqual(await redeem(origin, { code }), { token: "kdt_" + "f".repeat(64), member: "cody" });
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.url, origin + "/api/v1/pair");
   assert.equal(calls[0]!.init.method, "POST");

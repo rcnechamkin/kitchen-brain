@@ -10,6 +10,7 @@
 import { api } from "./api";
 import { exchanges, loadChats, newId, saveChats, titleOf, type Chat, type Choice, type Msg, type Source } from "./chats";
 import { readPairing, redeem } from "./kern-pair";
+import { finishSignIn, readReturn, signInPage, startSignIn, type Back } from "./kern-signin";
 import { plain, safeHref } from "./markdown";
 import { changedSomething, clip, outcomeLine, readResults, type Result } from "./results";
 import { setHouseholdZone } from "./receipt-lines";
@@ -38,6 +39,12 @@ export const kern = {
   origin: load<string | null>("kernOrigin", null),
   /** This phone's device token, from pairing. The saved key keeps its old name, so a paired phone stays paired. */
   token: load<string>("kernToken", ""),
+  /** Whose phone this is, once Gemmy has said: someone else signing in must not find these chats. "" = not known. */
+  member: load<string>("kernMember", ""),
+  /** Avrana's sign-in page, when Gemmy can be signed in to that way. */
+  signIn: null as string | null,
+  /** Gemmy turned this phone's token down: sign in again. The chats stay for the same person. */
+  refused: false,
   /** Every chat kept on this phone, newest first. */
   chats: start.chats,
   /** The one on screen; "" = a new one, which is only kept once something is said. */
@@ -60,7 +67,7 @@ export const chat = (): Chat | undefined => kern.chats.find((c) => c.id === kern
 export const messages = (): Msg[] => chat()?.messages ?? [];
 export const replying = (): boolean => live.has(kern.open);
 /** On only when Gemmy can take a message in this chat. */
-export const canSend = (): boolean => !!kern.origin && !!kern.token && !kern.off && state.online && !replying();
+export const canSend = (): boolean => !!kern.origin && !!kern.token && !kern.refused && !kern.off && state.online && !replying();
 
 let redraw: () => void = () => {};
 let paint: (msg: Msg) => void = () => {};
@@ -74,6 +81,7 @@ function changed(): void {
   kern.rev++;
   kern.chats = saveChats(kern.chats, kern.open, new Set([kern.open, ...live.keys()]));
   localStorage.setItem("k2:kernToken", JSON.stringify(kern.token));
+  localStorage.setItem("k2:kernMember", JSON.stringify(kern.member));
   localStorage.setItem("k2:kernOrigin", JSON.stringify(kern.origin));
   redraw();
 }
@@ -88,6 +96,7 @@ export const offered = { code: "", said: "" };
 /** Pair with what was pasted or scanned. Returns null when paired, else what to tell the person. */
 export async function pair(raw: string): Promise<string | null> {
   const read = readPairing(raw);
+  if (/^klk_/.test(raw.trim())) return "That's an Avrana link, not a pairing code.";
   if (!read) return "That doesn't look like a pairing code.";
   if (!kern.origin) return "Gemmy isn't set up on this Kitchen Brain.";
   if (pairing) return "Pairing…"; // a code works once: a second tap must not spend it twice
@@ -95,15 +104,93 @@ export async function pair(raw: string): Promise<string | null> {
   try {
     const got = await redeem(kern.origin, read);
     if ("said" in got) return got.said;
-    kern.token = got.token;
-    kern.off = null;
-    offered.code = offered.said = "";
-    changed();
-    void checkStatus();
+    adopt(got.token, got.member ?? "");
     return null;
   } finally {
     pairing = false;
   }
+}
+
+/** This phone's new token. Chats stay only when they are known to be the same person's. */
+function adopt(token: string, member: string): void {
+  if (kern.chats.length && (!member || member !== kern.member)) forgetChats();
+  kern.token = token;
+  kern.member = member;
+  kern.off = null;
+  kern.refused = false;
+  offered.code = offered.said = "";
+  changed();
+  void checkStatus();
+}
+
+// ---- Sign in with Avrana ------------------------------------------------------
+
+let back: Back | null = null;
+
+/** Opened by Avrana after Allow: take the one-time code out of the address bar at once. True when that's what this was. */
+export function signInFromAddress(): boolean {
+  back = readReturn(location.hash);
+  if (!back) return false;
+  history.replaceState(null, "", location.pathname + location.search);
+  return true;
+}
+
+/** Off to Avrana. Returns what to say when that can't start. */
+export async function signIn(go: (url: string) => void = (url) => location.assign(url)): Promise<string | null> {
+  if (!kern.signIn) return "Gemmy can't do that right now.";
+  try {
+    // A phone paired before this existed doesn't know whose it is. Asked now, its chats can stay.
+    if (kern.token && !kern.member && !kern.refused) await learnMember();
+    go(await startSignIn(kern.signIn));
+    return null;
+  } catch {
+    return "Couldn't open Avrana. Try again.";
+  }
+}
+
+async function learnMember(): Promise<void> {
+  try {
+    const res = await fetch(kern.origin + "/api/v1/me/settings", { headers: headers(false), cache: "no-store" });
+    const body = (await res.json()) as { member?: unknown };
+    if (res.ok && typeof body.member === "string") {
+      kern.member = body.member;
+      changed();
+    }
+  } catch {
+    // unknown stays unknown
+  }
+}
+
+/** Once Gemmy's address is known: finish what Allow started. True when this phone is now signed in. */
+export async function completeSignIn(): Promise<boolean> {
+  const got = back;
+  back = null;
+  if (!got) return false;
+  const done = "said" in got ? got : kern.origin ? await finishSignIn(kern.origin, got, kern.token) : { said: "Couldn't reach Gemmy. Is Tailscale on?" };
+  if ("said" in done) {
+    offered.said = done.said;
+    changed();
+    return false;
+  }
+  adopt(done.token, done.member);
+  return true;
+}
+
+/** Ask where to sign in, when this phone needs to. */
+export async function loadSignIn(): Promise<void> {
+  if (!kern.origin) return;
+  const page = await signInPage(kern.origin);
+  if (page !== kern.signIn) {
+    kern.signIn = page;
+    changed();
+  }
+}
+
+/** Gemmy answered 401: say so where the person is, with the way back in. */
+export function turnedDown(token = kern.token): void {
+  if (kern.refused || !token || token !== kern.token) return;
+  kern.refused = true;
+  changed();
 }
 
 /** The "Kern" days' copy of the conversation, kept for a web rollback until the person wants it gone. */
@@ -111,14 +198,18 @@ const dropOldCopy = (): void => ["k2:kernChat", "k2:kernConversation"].forEach((
 
 /** Forget this pairing and everything said under it: the next person to pair this phone must not find it. */
 export function unpair(): void {
+  forgetChats();
+  kern.token = kern.member = "";
+  kern.replay = kern.refused = false;
+  changed();
+}
+
+function forgetChats(): void {
   for (const id of [...live.keys()]) stop(id);
-  kern.token = "";
   kern.chats = [];
   kern.open = "";
-  kern.replay = false;
   picked = false;
   dropOldCopy();
-  changed();
 }
 
 /** Safari on an iPhone, not the app on the Home Screen. The two don't share storage, so pairing one doesn't pair the other. */
@@ -205,8 +296,10 @@ function headers(json = true): Record<string, string> {
 /** The kill switch, as kern-core reports it. Unknown (no route yet) counts as on. */
 export async function checkStatus(): Promise<boolean> {
   if (!kern.origin || !kern.token || !state.online) return false;
+  const token = kern.token;
   try {
     const res = await fetch(kern.origin + "/v1/status", { headers: headers(false), cache: "no-store" });
+    if (res.status === 401) turnedDown(token);
     if (!res.ok) return false;
     const body = (await res.json()) as { enabled?: boolean; reason?: string; replayOnly?: boolean };
     const off = body.enabled === false ? body.reason || "Switched off" : null;
@@ -245,7 +338,7 @@ const UNFINISHED = "Gemmy couldn't finish that.\nIt may still have gone through.
 
 /** Words for an answer that was a failure, and whether the server said no before running anything. */
 function failure(status: number, body: ChatReply): { text: string; refused?: boolean } {
-  if (status === 401) return { text: "This phone's pairing isn't accepted anymore. Pair it again in Settings.", refused: true };
+  if (status === 401) return { text: "This phone isn't signed in to Gemmy anymore.", refused: true };
   if (status === 403) return { text: "Gemmy won't take that from this phone.", refused: true };
   if (status === 429) return { text: "That's a lot of messages. Try again in a minute.", refused: true };
   if (body.code === "kill_switch") return { text: "Gemmy is switched off.", refused: true };
@@ -532,6 +625,7 @@ async function ask(to: Chat, mine: Msg, useApi = false, replayOnly = false): Pro
     if (!res.ok) {
       const said = (await res.json().catch(() => ({}))) as ChatReply;
       if (res.status === 503 && said.code === "kill_switch") kern.off = said.detail || "Switched off";
+      if (res.status === 401) turnedDown();
       reply.status = "error";
       Object.assign(reply, failure(res.status, said));
       if (replayOnly) delete reply.refused; // a refused look says nothing about the send: no button that runs it
