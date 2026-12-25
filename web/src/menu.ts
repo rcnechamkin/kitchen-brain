@@ -24,7 +24,7 @@ export function closeMenu(focusBack = false): void {
   open = null;
   anchor.ariaExpanded = "false";
   removeEventListener("pointerdown", outside, true);
-  removeEventListener("scroll", dismiss);
+  removeEventListener("scroll", dismiss, true);
   removeEventListener("resize", dismiss);
   removeEventListener("keydown", keys, true);
   if (focusBack && anchor.isConnected) anchor.focus();
@@ -32,7 +32,10 @@ export function closeMenu(focusBack = false): void {
   menu.animate([{}, { opacity: 0 }], { duration: 120, easing: "cubic-bezier(.23, 1, .32, 1)" }).finished.then(() => menu.remove(), () => menu.remove());
 }
 
-const dismiss = (): void => closeMenu();
+/** The page moved under the menu (not the letter bar sliding to keep up). */
+const dismiss = (event: Event): void => {
+  if (event.type === "resize" || ["view", "answerbody", "sheet"].includes((event.target as HTMLElement).id)) closeMenu();
+};
 
 function outside(event: PointerEvent): void {
   if (!open) return;
@@ -91,7 +94,7 @@ export function openMenu(anchor: HTMLElement, actions: MenuAction[], label = "Ac
   open = { menu, anchor };
   anchor.ariaExpanded = "true";
   addEventListener("pointerdown", outside, true);
-  addEventListener("scroll", dismiss); // the page, not the letter bar sliding to keep up
+  addEventListener("scroll", dismiss, true);
   addEventListener("resize", dismiss);
   addEventListener("keydown", keys, true);
   (menu.querySelector<HTMLElement>('[aria-checked="true"]') ?? items[0])?.focus({ preventScroll: true });

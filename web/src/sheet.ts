@@ -12,6 +12,7 @@ import { krogerOn, krogerSummary, openKrogerAccount, openKrogerList, openKrogerS
 import { openReceipts, receiptsWaiting } from "./receipts";
 import { scanSection } from "./scan";
 import { button, el } from "./dom";
+import { PALETTES } from "./palette";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
 import { DEFAULTS, isTemp, state } from "./state";
 import { flipStore, storesLabel, usualStores } from "./stores";
@@ -448,7 +449,8 @@ export function openSettings(): void {
   me.onchange = () => setMe(me.value);
   const theme = select([["system", "Match phone"], ["light", "Light"], ["dark", "Dark"]], state.settings.theme, (v) => setSetting("theme", v as Settings["theme"]));
   const size = select([["standard", "Standard"], ["large", "Large"]], state.settings.textSize, (v) => setSetting("textSize", v as Settings["textSize"]));
-  const openTo = select([["last", "Where I left off"], ["list", "List"], ["pantry", "Pantry"], ["tonight", "Tonight"]], state.settings.openTo, (v) => setSetting("openTo", v as Settings["openTo"]));
+  const colors = select(Object.entries(PALETTES).map(([k, p]): [string, string] => [k, p.label]), state.settings.palette, (v) => setSetting("palette", v));
+  const openTo = select([["home", "Home"], ["last", "Where I left off"], ["list", "List"], ["pantry", "Pantry"], ["tonight", "Tonight"]], state.settings.openTo, (v) => setSetting("openTo", v as Settings["openTo"]));
   const key = el("input", { type: "password", value: state.key, maxLength: 200, placeholder: state.locked ? "Needed" : "Not set", autocomplete: "off", autocapitalize: "none", enterKeyHint: "done" });
   key.onchange = () => setKey(key.value);
   const download = button("wide", () => {
@@ -498,10 +500,11 @@ export function openSettings(): void {
     field("Your name", me),
     field("Household key", key),
     el("h4", {}, "Look"),
-    field("Theme", theme),
+    field("Colors", colors),
+    field("Light or dark", theme),
     field("Text size", size),
-    el("h4", {}, "List"),
     field("Open to", openTo),
+    el("h4", {}, "List"),
     toggle("Keep screen on", "keepAwake"),
     toggle("Show who added things", "showWho"),
     toggle("Suggest low things to grab", "showPickups"),

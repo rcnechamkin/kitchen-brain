@@ -1,9 +1,11 @@
 // Kitchen: offline-first shopping list and pantry.
 import { keyFromAddress, markSeen, onAction, show, undoAdd, whenShown } from "./actions";
 import { announce, paintReply } from "./chat";
-import { checkStatus, completeSignIn, loadOrigin, kern, loadSignIn, offered, onKernChange, pairFromAddress, pairOffered, signInFromAddress } from "./kern";
+import { onHouse, refreshHouse } from "./house";
+import { checkStatus, completeSignIn, loadOrigin, kern, replying, loadSignIn, offered, onKernChange, pairFromAddress, pairOffered, signInFromAddress } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
+import { paint } from "./palette";
 import { render, wireAddBox } from "./render";
 import { flushScans } from "./scan";
 import { askWho, openAislePicker } from "./sheet";
@@ -22,12 +24,15 @@ function phoneTextScale(): number {
   return px > 17 ? Math.min(2, px / 17) : 1;
 }
 
+/** The phone's own light or dark, followed unless Settings pins one. */
+const night = matchMedia("(prefers-color-scheme: dark)");
+night.addEventListener("change", () => applySettings());
+
 /** Theme and text size from Settings; the screen stays on only if asked. */
 function applySettings(): void {
   const root = document.documentElement;
   const { theme, textSize, keepAwake: awake } = state.settings;
-  if (theme === "system") delete root.dataset.theme;
-  else root.dataset.theme = theme;
+  paint(state.settings.palette, theme === "system" ? night.matches : theme === "dark");
   if (textSize === "large") root.dataset.text = "large";
   else delete root.dataset.text;
   // Type is in rem, so this grows all of it: the phone's own Text Size, on top of Large.
@@ -42,9 +47,21 @@ onAction(() => {
   render();
 });
 onNotice(render);
-onKernChange(render, paintReply, announce);
+let waiting = false;
+onKernChange(() => {
+  render();
+  // What Gemmy just did may be a light, or a line on the list: look, rather than wait for the next round.
+  const now = replying();
+  if (waiting && !now) (void refreshHouse(), void sync());
+  waiting = now;
+  if (!kern.token) void refreshHouse(); // unpaired: forgets the house
+}, paintReply, announce);
+onHouse(render);
 onKrogerChange(render);
-whenShown((view) => view === "kern" && (void checkStatus(), void loadSignIn()));
+whenShown((view) => {
+  if (view === "home") void refreshHouse();
+  if (view === "kern") (void checkStatus(), void loadSignIn());
+});
 onSyncChange(() => {
   render();
   void refreshKroger(); // Kroger's aisles and prices for the Fred Meyer list, when Kroger is on
@@ -79,9 +96,11 @@ document.addEventListener("visibilitychange", () => {
   applySettings(); // the phone's Text Size may have changed meanwhile
   void sync();
   flushScans();
-  if (state.view === "kern") (void checkStatus(), void loadSignIn());
+  void refreshHouse();
+  void checkStatus();
+  void loadSignIn();
 });
-addEventListener("online", () => (void sync(), flushScans()));
+addEventListener("online", () => (void sync(), flushScans(), void refreshHouse()));
 addEventListener("offline", () => {
   state.online = false;
   render();
@@ -91,11 +110,10 @@ let ticks = 0;
 setInterval(() => {
   ticks++;
   if (document.visibilityState === "visible" && (state.view === "list" || ticks % 4 === 0)) void sync();
-  if (document.visibilityState === "visible" && state.view === "kern" && ticks % 12 === 0) void checkStatus(); // the kill switch, once a minute
+  if (document.visibilityState === "visible" && state.view === "home" && ticks % 2 === 0) void refreshHouse();
+  if (document.visibilityState === "visible" && ticks % 12 === 0) void checkStatus(); // the kill switch, once a minute
 }, 5_000);
 
-// A hairline under the header once the page has scrolled beneath it.
-addEventListener("scroll", () => state.view !== "kern" && document.body.classList.toggle("scrolled", scrollY > 4), { passive: true });
 // iOS only shows :active styles when something listens for touches.
 addEventListener("touchstart", () => {}, { passive: true });
 
@@ -139,4 +157,4 @@ void loadOrigin()
   .then(() => void loadSignIn())
   .then(finishReturn)
   .then(pairOffered)
-  .then(checkStatus);
+  .then(() => (void checkStatus(), refreshHouse()));

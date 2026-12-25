@@ -11,12 +11,14 @@ function load<T>(key: string, fallback: T): T {
   }
 }
 
-const saved = load<View | "trends">("view", "list");
+const saved = load<View | "trends">("view", "home");
 
 export const DEFAULTS: Settings = {
   theme: "system",
   textSize: "standard",
-  openTo: "last",
+  openTo: "home",
+  palette: "delft",
+  look: 2,
   keepAwake: true,
   showPickups: true,
   showDue: true,
@@ -24,8 +26,11 @@ export const DEFAULTS: Settings = {
   showAisle: true,
   hiddenStores: [],
 };
-const settings: Settings = { ...DEFAULTS, ...load<Partial<Settings>>("settings", {}) };
-const opening = settings.openTo === "last" ? (saved === "trends" || saved === "kern" ? "list" : saved) : settings.openTo;
+const kept = load<Partial<Settings>>("settings", {});
+const settings: Settings = { ...DEFAULTS, ...kept, look: DEFAULTS.look };
+// Home is new: a phone that never chose where to open starts there, once. A place picked on purpose stays.
+if (kept.look === undefined && kept.openTo === "last") settings.openTo = "home";
+const opening = settings.openTo === "last" ? (saved === "trends" || saved === "kern" ? "home" : saved) : settings.openTo;
 
 export const state = {
   lists: load<ListSummary[]>("lists", []),

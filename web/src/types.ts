@@ -219,8 +219,8 @@ export interface Tonight {
 /** UNKNOWN only undoes a tap; HAVE is "we have it" said on purpose. */
 export type StockChange = "UNKNOWN" | "STOCKED" | "LOW" | "OUT" | "BOUGHT" | "HAVE";
 
-/** The places in the bottom bar. */
-export type View = "list" | "pantry" | "tonight" | "kern";
+/** The places: Home, the three rooms of Kitchen, and the whole conversation with Gemmy. */
+export type View = "home" | "list" | "pantry" | "tonight" | "kern";
 
 /** How the Pantry is grouped. */
 export type PantrySort = "az" | "aisle" | "category";
@@ -230,7 +230,11 @@ export interface Settings {
   theme: "system" | "light" | "dark";
   textSize: "standard" | "large";
   /** Which place the app opens to: the last one used, or always the same. */
-  openTo: "last" | "list" | "pantry" | "tonight";
+  openTo: "last" | "home" | "list" | "pantry" | "tonight";
+  /** The set of colors (palette.ts), in light or dark. */
+  palette: string;
+  /** Which design these settings were last saved under. */
+  look: number;
   keepAwake: boolean;
   /** "If you're there": low things worth grabbing. */
   showPickups: boolean;

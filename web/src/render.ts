@@ -1,13 +1,15 @@
-// Draws the two places (List, Pantry) from the saved state.
+// Draws the places from the saved state: Home (board.ts), Kitchen (List, Tonight, Pantry), Gemmy (chat.ts).
 import {
   addItem, addSet, cartHere, find, keepInPantry, sortPantry, parseQuantity, bought, clearCart, haveTheRest, moveEntry, pickUp, removeEntry,
   setStock, show, showOnly, tapStaple, toggle,
 } from "./actions";
 import { chatView, openEarlier } from "./chat";
+import { holding, homeView } from "./board";
 import { arrive, drawComposer, wireComposer } from "./composer";
-import { button, el, icon } from "./dom";
+import { button, el, icon, toTop } from "./dom";
 import { exact, score } from "./find";
 import { dueHere, keepsRunningOut, listed } from "./insight";
+import { house } from "./house";
 import { kern } from "./kern";
 import { openGemmy } from "./me";
 import { closePanel, onPanel, panel, panels } from "./panel";
@@ -16,6 +18,7 @@ import { busy, holdable, moreButton, openMenu, type MenuAction } from "./menu";
 import { askSetName, openAisles, openCategories, openEntrySheet, openKitchen, openReview, openSettings, openStapleSheet } from "./sheet";
 import { currentEntries, isTemp, other, shownLists, state } from "./state";
 import { alsoHere, homeOf, sellsAt } from "./stores";
+import { closeTalk, onTalk, talk } from "./talk";
 import { tonightView } from "./tonight";
 import type { Entry, PantrySort, Staple, StockState, View } from "./types";
 import { krogerWalk } from "./walk";
@@ -41,14 +44,23 @@ const aisleBar = $("aisles");
 // Gemmy's header is words, not icons.
 const back = $("back");
 const fresh = $("fresh");
+const tabRow = $("tabs");
+const answer = $("answer");
+const answerBody = $("answerbody");
+const stage = $("stage");
+const whole = $("chat");
+whole.onclick = $("answerchat").onclick = () => (closePanel(), show("kern"));
+$("answerclose").onclick = closeTalk;
+onTalk(() => render());
 const words = [$("earlier"), $("gemmyset")] as const;
 words[0].onclick = openEarlier;
 words[1].onclick = openGemmy;
-back.onclick = () => panel()?.goBack();
+back.onclick = () => (panel() ? panel()!.goBack() : show("home"));
 fresh.onclick = () => panel()?.action?.act();
 onPanel(() => render());
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const EASE = "cubic-bezier(.23, 1, .32, 1)";
+const SPRING = "linear(0,.058,.18,.321,.455,.573,.671,.75,.812,.86,.897,.924,.945,.96,.971,.979,.985,.989,.992,.994,1)";
 
 interface Row {
   /** Identifies the row across redraws so it can glide to its new spot. */
@@ -360,8 +372,8 @@ const headerBottom = (): number => document.querySelector("header")!.getBounding
 function jumpTo(aisle: string): void {
   const h2 = view.querySelector<HTMLElement>(`h2[data-jump="${CSS.escape(aisle)}"]`);
   if (!h2) return;
-  const top = scrollY + h2.getBoundingClientRect().top - headerBottom() + 1;
-  scrollTo({ top, behavior: still.matches ? "auto" : "smooth" });
+  const top = view.scrollTop + h2.getBoundingClientRect().top - headerBottom() + 1;
+  view.scrollTo({ top, behavior: still.matches ? "auto" : "smooth" });
 }
 
 /** Underline the aisle at the top of the screen, and keep it in view in the bar. */
@@ -369,7 +381,7 @@ function spy(): void {
   if (aisleBar.hidden) return;
   const line = headerBottom() + 8;
   const heads = [...view.querySelectorAll<HTMLElement>("h2[data-jump]")];
-  const atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+  const atBottom = view.clientHeight + view.scrollTop >= view.scrollHeight - 2;
   const current = atBottom ? heads[heads.length - 1] : (heads.filter((h) => h.getBoundingClientRect().top <= line).pop() ?? heads[0]);
   const jumps = aisleBar.querySelector<HTMLElement>(".jumps");
   for (const b of aisleBar.querySelectorAll<HTMLElement>(".jumps button")) {
@@ -379,7 +391,10 @@ function spy(): void {
     if (on && jumps) jumps.scrollTo({ left: b.offsetLeft - jumps.offsetLeft - 12, behavior: still.matches ? "auto" : "smooth" });
   }
 }
-addEventListener("scroll", spy, { passive: true });
+view.addEventListener("scroll", () => {
+  spy();
+  document.body.classList.toggle("scrolled", state.view !== "kern" && view.scrollTop > 4);
+}, { passive: true });
 
 /** The screen's title, as text tabs when there is more than one thing to show. */
 function tabs(label: string, items: { name: string; count?: number; on: boolean; pick: () => void }[]): Node {
@@ -392,30 +407,44 @@ function tabs(label: string, items: { name: string; count?: number; on: boolean;
 }
 
 function title(): Node {
-  if (state.view === "tonight") return el("h1", {}, "Tonight");
+  if (state.view === "home") return el("h1", {}, "Home");
   if (state.view === "kern") return el("h1", {}, panel()?.title ?? "Gemmy");
-  if (!state.lists.length) return el("i", { className: "skel-title" });
+  return el(
+    "div",
+    { className: "rooms", role: "group", ariaLabel: "Kitchen" },
+    ...ROOMS.map((v) => Object.assign(button("", () => show(v), PLACE[v]), { ariaPressed: String(v === state.view) })),
+  );
+}
+
+/** The row under the title: which store, or what's low and out. */
+function tabsView(): Node[] {
+  if (!state.lists.length || state.locked || (state.view !== "list" && state.view !== "pantry")) return [];
   if (state.view === "list") {
     const open = (id: string): number => (state.entries[id] ?? []).filter((e) => !e.checked).length + alsoHere(state.entries, state.lists, id).length;
-    return tabs("Stores", shownLists().map((l) => ({ name: l.name, count: open(l.id), on: l.id === state.list, pick: () => show("list", l.id) })));
+    if (shownLists().length < 2) return [];
+    return [tabs("Stores", shownLists().map((l) => ({ name: l.name, count: open(l.id), on: l.id === state.list, pick: () => show("list", l.id) })))];
   }
   const count = (s: StockState): number => state.pantry.filter((p) => p.state === s).length;
   const filters = (["LOW", "OUT"] as const).filter((s) => count(s));
-  if (!filters.length) return el("h1", {}, "Pantry");
-  return tabs("Pantry", [
-    { name: "Pantry", on: !state.pantryOnly, pick: () => showOnly(null) },
+  if (!filters.length) return [];
+  return [tabs("Pantry", [
+    { name: "Everything", on: !state.pantryOnly, pick: () => showOnly(null) },
     ...filters.map((s) => ({ name: WORD[s], count: count(s), on: state.pantryOnly === s, pick: () => showOnly(s) })),
-  ]);
+  ])];
 }
 
-const VIEWS: Record<View, () => Node[]> = { list: listView, pantry: pantryView, tonight: tonightView, kern: chatView };
+const VIEWS: Record<View, () => Node[]> = { home: homeView, list: listView, pantry: pantryView, tonight: tonightView, kern: chatView };
 /** What each place is called. The assistant's place keeps its old internal name in the code. */
-const PLACE: Record<View, string> = { list: "List", pantry: "Pantry", tonight: "Tonight", kern: "Gemmy" };
-const places = (Object.keys(VIEWS) as View[]).map((v) => {
-  const place = button("", () => (closePanel(), show(v)), icon(v));
-  place.append(PLACE[v]);
+const PLACE: Record<View, string> = { home: "Home", list: "List", pantry: "Pantry", tonight: "Tonight", kern: "Gemmy" };
+/** The rooms of Kitchen; its button opens the one last used. */
+const ROOMS: View[] = ["list", "tonight", "pantry"];
+let room: View = ROOMS.includes(state.view) ? state.view : "list";
+const inKitchen = (): boolean => ROOMS.includes(state.view);
+const places = (["Home", "Kitchen"] as const).map((name) => {
+  const place = button("", () => (closePanel(), show(name === "Home" ? "home" : room)), icon(name === "Home" ? "home" : "tonight"));
+  place.append(name);
   $("places").append(place);
-  return [v, place] as const;
+  return [name, place] as const;
 });
 
 /** Rows waiting for the first load: the shape of a list, gently pulsing. */
@@ -428,7 +457,9 @@ const skeleton = (): Node[] =>
 
 function draw(): void {
   if (state.pantryOnly && !state.pantry.some((s) => s.state === state.pantryOnly)) state.pantryOnly = null;
+  if (inKitchen()) room = state.view;
   head.replaceChildren(title());
+  tabRow.replaceChildren(...tabsView());
   form.hidden = state.view !== "list" || !state.list;
   if (form.hidden) suggestBox.replaceChildren();
   finder.hidden = state.view !== "pantry" || !state.lists.length;
@@ -436,24 +467,24 @@ function draw(): void {
   clearQuery.hidden = !state.find;
   const talking = state.view === "kern" && !!kern.origin && !!kern.token;
   const sub = state.view === "kern" ? panel() : null;
-  kitchen.hidden = settingsButton.hidden = talking || !!sub; // Gemmy's header has words instead
+  settingsButton.hidden = talking || !!sub; // Gemmy's header has words instead
+  kitchen.hidden = !inKitchen();
+  whole.hidden = state.view !== "home" || !kern.origin || !kern.token;
   for (const b of words) b.hidden = !talking || !!sub;
-  back.hidden = !sub;
-  back.textContent = sub?.back ?? "";
+  back.hidden = state.view !== "kern";
+  back.textContent = sub?.back ?? "Home";
   fresh.hidden = !sub?.action;
   fresh.textContent = sub?.action?.label ?? "";
   const loading = state.locked ? [empty("This phone needs the household key."), button("wide accent", openSettings, "Enter it in Settings")]
     : state.online ? skeleton() : [empty("Offline. Open this once at home first.")];
   // Gemmy has its own pairing, so it works without the household key too.
-  const nodes = sub ? [sub.body] : state.view === "kern" || (state.lists.length && !state.locked) ? VIEWS[state.view]() : loading;
+  const nodes = sub ? [sub.body] : state.view === "kern" || state.view === "home" || (state.lists.length && !state.locked) ? VIEWS[state.view]() : loading;
   // The chat is one node that updates itself: putting it back would lose its scrolling and the keyboard.
   if (nodes.length !== 1 || view.firstChild !== nodes[0] || view.childNodes.length !== 1) view.replaceChildren(...nodes);
+  drawAnswer();
   drawComposer();
   drawAisleBar();
-  for (const [v, place] of places) {
-    place.ariaCurrent = v === state.view ? "page" : null;
-    place.hidden = v === "kern" && !kern.origin; // no Kern set up: no Kern place
-  }
+  for (const [name, place] of places) place.ariaCurrent = (name === "Home" ? state.view === "home" : inKitchen()) ? "page" : null;
   const waiting = state.queue.length;
   status.textContent = state.locked ? "Needs the key" : !state.online ? (waiting ? `Offline · ${waiting} to send` : "Offline") : waiting ? "Saving" : "";
   status.className = state.online && !state.locked ? "late" : ""; // "Saving" only shows if it takes a while
@@ -469,9 +500,35 @@ function draw(): void {
   badge();
 }
 
+/** Gemmy's answer, over whatever place this is. The conversation is one node: it's here or in its own place, never both. */
+function drawAnswer(): void {
+  const on = talk.open && state.view !== "kern" && !!kern.token && !kern.refused;
+  document.body.classList.toggle("answering", on);
+  document.body.classList.toggle("kern-place", state.view === "kern" && !!kern.token);
+  if (!on) {
+    answer.hidden = true;
+    return void answerBody.replaceChildren();
+  }
+  const nodes = chatView();
+  if (answerBody.firstChild !== nodes[0]) answerBody.replaceChildren(...nodes);
+  const opening = answer.hidden;
+  answer.hidden = false;
+  if (!opening) return;
+  arrive();
+  if (!still.matches) answer.animate([{ transform: "translateY(100%)" }, {}], { duration: 490, easing: SPRING });
+}
+// A tap on the dimmed page puts the answer away, and does nothing else.
+addEventListener("click", (event) => {
+  if (answer.hidden || (event.target as Element).closest("#answer, #ask, #notice, dialog, .menu")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeTalk();
+}, true);
+addEventListener("keydown", (event) => event.key === "Escape" && talk.open && !busy() && !document.querySelector("dialog[open]") && closeTalk());
+
 /** An open sheet makes the page behind it untouchable, so the notice (and its Undo) goes inside it. */
 function placeNotice(): void {
-  const host = document.querySelector("dialog[open]:not(.closing)") ?? document.body;
+  const host = document.querySelector("dialog[open]:not(.closing)") ?? stage;
   if (notice.parentElement !== host) host.append(notice);
 }
 const sheet = document.getElementById("sheet");
@@ -505,13 +562,13 @@ let foundFor = "";
 
 export function render(): void {
   clearTimeout(later);
-  const wait = busy() ? 300 : quietUntil - Date.now();
+  const wait = busy() || holding() ? 300 : quietUntil - Date.now();
   if (wait > 0) {
     later = window.setTimeout(render, wait);
     return;
   }
   const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, state.kroger, kern.rev, panels.rev]);
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, state.kroger, kern.rev, panels.rev, house.rev, talk.rev]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
   const here = `${place} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort} ${place === "kern" ? `${kern.open} ${panel()?.title ?? ""}` : ""}`;
@@ -519,7 +576,7 @@ export function render(): void {
     // Typing in the find box: show the matches at once, from the top, no motion.
     foundFor = state.find;
     draw();
-    return scrollTo(0, 0);
+    return toTop();
   }
   if (here === scope) return glide();
   foundFor = state.find;
@@ -591,7 +648,7 @@ function wireFind(): void {
 
 export function wireAddBox(): void {
   wireFind();
-  wireComposer(() => show("kern"));
+  wireComposer();
   form.onsubmit = (event) => {
     event.preventDefault();
     add(input.value);
