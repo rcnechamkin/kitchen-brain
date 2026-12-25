@@ -23,6 +23,7 @@ const ICONS = {
   tonight: '<path d="M4 10.5h16V14a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6z"/><path d="M2 10.5h2M20 10.5h2M9.5 7V4.5M14.5 7V4.5"/>',
   // Gemmy: a heading with lines under it, like the thread it opens.
   kern: '<path d="M4 4h16v4H4z" fill="currentColor"/><path d="M4 13h16M4 18.5h11"/>',
+  timer: '<circle cx="12" cy="13.500" r="7.500"/><path d="M12 9.500v4M9.500 3h5M18.500 6l1.500 1.500"/>',
   home: '<path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6"/>',
   lamp: '<path d="M8 4h8l3 8H5zM12 12v7M8 20h8"/>',
   bulb: '<path d="M9 18h6M10 21h4M8.5 14.5A6 6 0 1 1 15.5 14.5V16h-7z"/>',

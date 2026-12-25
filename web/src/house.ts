@@ -3,6 +3,7 @@
 // is kept on the phone, so Home opens with something on it, and says how old it is when it can't be checked.
 import { kern, turnedDown } from "./kern";
 import { state } from "./state";
+import { forgetTimers, takeTimers, timerEpoch, type OnBoard } from "./timers";
 
 export type Act = "on" | "off" | "brightness" | "play" | "pause" | "volume";
 
@@ -85,6 +86,7 @@ const ready = (): boolean => !!kern.origin && !!kern.token && !kern.refused && s
 
 /** Someone else's phone now, or nobody's: nothing of the house stays on it. */
 export function forgetHouse(): void {
+  forgetTimers();
   if (!house.devices.length && !house.at) return;
   Object.assign(house, { ...NONE, status: "asking" });
   house.failed.clear();
@@ -99,6 +101,7 @@ export async function refreshHouse(): Promise<void> {
   if (!ready() || asking) return;
   asking = true;
   const token = kern.token;
+  const asOf = timerEpoch();
   const was = JSON.stringify([house.devices, house.control, house.status]);
   try {
     const res = await fetch(kern.origin + "/api/v1/home", { headers: headers(), cache: "no-store", signal: AbortSignal.timeout(10_000) });
@@ -107,7 +110,8 @@ export async function refreshHouse(): Promise<void> {
     if (res.status === 404) house.status = "none";
     else if (!res.ok) house.status = "down";
     else {
-      const body = (await res.json()) as { connected?: boolean; control?: boolean; devices?: Device[] };
+      const body = (await res.json()) as { connected?: boolean; control?: boolean; devices?: Device[]; timers?: OnBoard };
+      takeTimers(body.timers, asOf);
       house.status = body.connected ? "ok" : "none";
       house.control = body.control === true;
       house.at = Date.now();

@@ -30,7 +30,7 @@ consumption, scans barcodes or types quantities.
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
-  (`board.ts` Home, `house.ts` lights/plugs/TVs through kern-core, `talk.ts` Gemmy's answer over any place, `palette.ts`
+  (`board.ts` Home, `house.ts` lights/plugs/TVs through kern-core, `timers.ts` the speaker's timers, `talk.ts` Gemmy's answer over any place, `palette.ts`
   the colors; `tonight.ts` the Tonight place; Gemmy: `kern.ts` pairing, sending and streaming, `chats.ts` the kept chats,
   `chat.ts` drawing, `words.ts` what an exchange says, `results.ts` what the server says happened, `panel.ts` the Gemmy tab's
   full-screen pages, `composer.ts` the box, keyboard and scrolling, `me.ts` + `me-api.ts` Settings > Gemmy; `kroger.ts` the Kroger picker, settings

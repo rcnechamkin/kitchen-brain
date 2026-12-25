@@ -19,6 +19,7 @@ import { askSetName, openAisles, openCategories, openEntrySheet, openKitchen, op
 import { currentEntries, isTemp, other, shownLists, state } from "./state";
 import { alsoHere, homeOf, sellsAt } from "./stores";
 import { closeTalk, onTalk, talk } from "./talk";
+import { timers } from "./timers";
 import { tonightView } from "./tonight";
 import type { Entry, PantrySort, Staple, StockState, View } from "./types";
 import { krogerWalk } from "./walk";
@@ -568,7 +569,7 @@ export function render(): void {
     return;
   }
   const { view: place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue, notice: note } = state;
-  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, state.kroger, kern.rev, panels.rev, house.rev, talk.rev]);
+  const next = JSON.stringify([place, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, state.kroger, kern.rev, panels.rev, house.rev, talk.rev, timers.rev]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
   const here = `${place} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort} ${place === "kern" ? `${kern.open} ${panel()?.title ?? ""}` : ""}`;
