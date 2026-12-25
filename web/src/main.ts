@@ -1,7 +1,7 @@
 // Kitchen: offline-first shopping list and pantry.
 import { keyFromAddress, markSeen, onAction, show, undoAdd, whenShown } from "./actions";
 import { announce, paintReply } from "./chat";
-import { checkStatus, completeSignIn, loadOrigin, loadSignIn, onKernChange, pairFromAddress, pairOffered, signInFromAddress } from "./kern";
+import { checkStatus, completeSignIn, loadOrigin, kern, loadSignIn, offered, onKernChange, pairFromAddress, pairOffered, signInFromAddress } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
 import { onNotice } from "./notice";
 import { render, wireAddBox } from "./render";
@@ -44,7 +44,7 @@ onAction(() => {
 onNotice(render);
 onKernChange(render, paintReply, announce);
 onKrogerChange(render);
-whenShown((view) => view === "kern" && void checkStatus());
+whenShown((view) => view === "kern" && (void checkStatus(), void loadSignIn()));
 onSyncChange(() => {
   render();
   void refreshKroger(); // Kroger's aisles and prices for the Fred Meyer list, when Kroger is on
@@ -79,7 +79,7 @@ document.addEventListener("visibilitychange", () => {
   applySettings(); // the phone's Text Size may have changed meanwhile
   void sync();
   flushScans();
-  if (state.view === "kern") void checkStatus();
+  if (state.view === "kern") (void checkStatus(), void loadSignIn());
 });
 addEventListener("online", () => (void sync(), flushScans()));
 addEventListener("offline", () => {
@@ -108,6 +108,25 @@ if ("serviceWorker" in navigator) {
 // Ask the phone not to throw the saved list away when it is short on space.
 void navigator.storage?.persist?.();
 
+/** After Allow in Avrana. Already signed in, there's no sign-in form on screen to say why it didn't work. */
+async function finishReturn(): Promise<void> {
+  if (await completeSignIn()) notify("Signed in. Avrana is connected.");
+  else if (offered.said && kern.token && !kern.refused) {
+    notify(offered.said);
+    offered.said = "";
+  }
+}
+// An app that was still open when Avrana sent the browser back only sees the address change.
+addEventListener("hashchange", () => {
+  if (!signInFromAddress()) return;
+  show("kern");
+  void finishReturn();
+});
+// Signed in, switched or unpaired in another tab: this one must not go on with, or save back, the old token and chats.
+addEventListener("storage", (event) => {
+  if (event.key === "k2:kernToken" && event.newValue !== JSON.stringify(kern.token)) location.reload();
+});
+
 applySettings();
 keyFromAddress();
 pairFromAddress();
@@ -118,7 +137,6 @@ flushScans();
 void loadNames();
 void loadOrigin()
   .then(() => void loadSignIn())
-  .then(completeSignIn)
-  .then((done) => done && notify("Signed in. Avrana is connected."))
+  .then(finishReturn)
   .then(pairOffered)
   .then(checkStatus);

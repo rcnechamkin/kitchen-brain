@@ -92,11 +92,12 @@ export function openGemmy(): void {
   knows.append(heading("What Gemmy remembers"), facts, docs, talk);
 
   let failed = false;
+  const token = kern.token;
   const part = <T>(asked: Promise<T>, show: (got: T) => void): Promise<void> =>
     ifThere(asked).then((got) => void (got !== null && showingPanel(mine) && show(got)), (e) => {
       failed = true;
       if (!(e instanceof Refused) || e.status !== 401 || kern.refused) return;
-      turnedDown();
+      turnedDown(token);
       if (showingPanel(mine)) openGemmy();
     });
 

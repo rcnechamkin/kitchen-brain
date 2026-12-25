@@ -44,6 +44,7 @@ const again = (useApi = false) => g.retry(asks().at(-1)!, useApi);
 beforeEach(() => {
   sent = [];
   kern.off = null;
+  kern.refused = false;
   kern.token = "device-token-0123456789";
   g.newChat();
   respond = () => json({ reply: "ok", mode: "llm" });
@@ -202,6 +203,7 @@ test("what's said when it goes wrong never says Kern", async () => {
   for (const [status, body] of [[401, {}], [403, {}], [429, {}], [500, {}], [503, { code: "kill_switch", detail: "Gemmy is switched off for everyone" }]] as const) {
     kern.off = null;
     respond = () => json(body, status);
+    kern.refused = false;
     await g.send("hi " + status);
     assert.equal(reply().status, "error");
     assert.doesNotMatch(reply().text, /kern/i);

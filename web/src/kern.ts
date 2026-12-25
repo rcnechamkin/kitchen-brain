@@ -149,10 +149,11 @@ export async function signIn(go: (url: string) => void = (url) => location.assig
 }
 
 async function learnMember(): Promise<void> {
+  const token = kern.token;
   try {
     const res = await fetch(kern.origin + "/api/v1/me/settings", { headers: headers(false), cache: "no-store" });
     const body = (await res.json()) as { member?: unknown };
-    if (res.ok && typeof body.member === "string") {
+    if (res.ok && typeof body.member === "string" && token === kern.token) {
       kern.member = body.member;
       changed();
     }
@@ -178,7 +179,7 @@ export async function completeSignIn(): Promise<boolean> {
 
 /** Ask where to sign in, when this phone needs to. */
 export async function loadSignIn(): Promise<void> {
-  if (!kern.origin) return;
+  if (!kern.origin || kern.signIn) return;
   const page = await signInPage(kern.origin);
   if (page !== kern.signIn) {
     kern.signIn = page;
@@ -187,7 +188,7 @@ export async function loadSignIn(): Promise<void> {
 }
 
 /** Gemmy answered 401: say so where the person is, with the way back in. */
-export function turnedDown(token = kern.token): void {
+export function turnedDown(token: string): void {
   if (kern.refused || !token || token !== kern.token) return;
   kern.refused = true;
   changed();
@@ -301,6 +302,7 @@ export async function checkStatus(): Promise<boolean> {
     const res = await fetch(kern.origin + "/v1/status", { headers: headers(false), cache: "no-store" });
     if (res.status === 401) turnedDown(token);
     if (!res.ok) return false;
+    if (!kern.member) void learnMember(); // while the token still works: later is too late to know whose chats these are
     const body = (await res.json()) as { enabled?: boolean; reason?: string; replayOnly?: boolean };
     const off = body.enabled === false ? body.reason || "Switched off" : null;
     const replay = body.replayOnly === true;
@@ -614,6 +616,7 @@ async function ask(to: Chat, mine: Msg, useApi = false, replayOnly = false): Pro
     timer = setTimeout(() => abort.abort(), SILENCE_MS) as unknown as number;
   };
   heard();
+  const token = kern.token;
   try {
     const res = await fetch(kern.origin + "/v1/chat", {
       method: "POST",
@@ -625,7 +628,7 @@ async function ask(to: Chat, mine: Msg, useApi = false, replayOnly = false): Pro
     if (!res.ok) {
       const said = (await res.json().catch(() => ({}))) as ChatReply;
       if (res.status === 503 && said.code === "kill_switch") kern.off = said.detail || "Switched off";
-      if (res.status === 401) turnedDown();
+      if (res.status === 401) turnedDown(token);
       reply.status = "error";
       Object.assign(reply, failure(res.status, said));
       if (replayOnly) delete reply.refused; // a refused look says nothing about the send: no button that runs it

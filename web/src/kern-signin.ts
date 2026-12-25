@@ -31,15 +31,21 @@ export async function startSignIn(page: string): Promise<string> {
   return url.href;
 }
 
+interface Kept {
+  verifier?: string;
+  state?: string;
+  at?: number;
+}
+
 export type Back = { code: string; verifier: string } | { said: string };
 
 /** Back from Avrana: what the address carried, matched with what this phone kept. null = not a return at all. Used once. */
 export function readReturn(hash: string): Back | null {
   if (!hash.startsWith("#avrana-code=")) return null;
   const q = new URLSearchParams(hash.slice(1));
-  let kept: { verifier?: string; state?: string; at?: number } | null = null;
+  let kept: Kept | null = null;
   try {
-    kept = JSON.parse(localStorage.getItem(KEY) ?? "null") as typeof kept;
+    kept = JSON.parse(localStorage.getItem(KEY) ?? "null") as Kept | null;
   } catch {
     // unreadable: the same as nothing kept
   }
