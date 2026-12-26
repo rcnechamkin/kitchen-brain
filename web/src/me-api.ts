@@ -28,6 +28,8 @@ export interface MediaLink {
   configured?: boolean;
   /** Whether the room speaker may use this link; absent on a server that can't. */
   voice?: boolean;
+  /** Whether the person's own Claude Code may use this link; absent on a server that can't. */
+  claude?: boolean;
 }
 
 export interface Doc {
@@ -139,6 +141,7 @@ export function meApi(conn: Conn) {
     mediaLink: (): Promise<MediaLink> => call("GET", "/api/v1/me/media-link"),
     linkMedia: (token: string): Promise<unknown> => call("PUT", "/api/v1/me/media-link", { token }),
     unlinkMedia: (): Promise<unknown> => call("DELETE", "/api/v1/me/media-link"),
+    setMediaClaude: (enabled: boolean): Promise<unknown> => call("PUT", "/api/v1/me/media-link/claude", { enabled }),
     setMediaVoice: (enabled: boolean): Promise<unknown> => call("PUT", "/api/v1/me/media-link/voice", { enabled }),
 
     documents: async (): Promise<Doc[]> => (await call<{ sources: Doc[] }>("GET", "/api/v1/knowledge")).sources ?? [],

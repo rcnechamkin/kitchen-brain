@@ -360,9 +360,12 @@ function openAvrana(): void {
           void api().unlinkMedia().then(() => (again(), notify("Avrana disconnected")), (e) => ((off.disabled = false), oops(e)));
         }, "Disconnect Avrana");
         body.replaceChildren(
-          el("p", { className: "review" }, "Connected. Ask for a film, a show or a book."),
+          el("p", { className: "review" }, "Connected. Ask for a film, a show or a book, or what's on your lists."),
           ...(typeof l.voice === "boolean"
             ? [toggle("Let the speaker use my Avrana", l.voice, (v) => api().setMediaVoice(v)), small("Anyone in the room can ask as you. It never says what you've been watching.")]
+            : []),
+          ...(typeof l.claude === "boolean"
+            ? [toggle("Let Claude Code use my Avrana", l.claude, (v) => api().setMediaClaude(v)), small("Only a computer you've connected to Gemmy.")]
             : []),
           off,
         );

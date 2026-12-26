@@ -162,8 +162,14 @@ export function outcomeLine(r: Result): string {
     }
     case "request": {
       const what = one ? "it" : "them";
-      if (failed.length === r.rows.length) return `Couldn't ask Avrana for ${what}.`;
+      const asked = !r.action || r.action === "asked";
+      if (failed.length === r.rows.length) return asked ? `Couldn't ask Avrana for ${what}.` : "That didn't change in Avrana.";
       if (unsure.length) return "Avrana may not have gotten that.";
+      if (r.action === "cancelled") return one ? "Cancelled the request." : "Cancelled the requests.";
+      if (r.action === "marked") return `Marked ${what} finished in Avrana.`;
+      if (r.action === "unmarked") return `Marked ${what} not finished in Avrana.`;
+      if (r.action === "listed") return `Put ${what} on ${r.title ? `your ${r.title} list` : "your list"} in Avrana.`;
+      if (r.action === "unlisted") return `Took ${what} off ${r.title ? `your ${r.title} list` : "your list"} in Avrana.`;
       return r.action === "save" ? `Saved ${what} in Avrana.` : r.action === "unsave" ? `Took ${what} out of your saved.` : `Asked Avrana for ${what}.`;
     }
   }
