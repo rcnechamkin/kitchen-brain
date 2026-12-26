@@ -164,7 +164,7 @@ function openAbout(text: string, max: number, withheld = false): void {
   const box = el("textarea", { value: text, rows: 9, maxLength: max, placeholder: "Allergic to peanuts.\nKeep answers short.\nSam is my brother, in Boise." });
   const save = el("button", { type: "submit", className: "wide accent" }, "Save");
   const said = el("p", { className: "small problem", role: "status" });
-  const form = el("form", {}, boxed("What should Gemmy always know?", box), small("The other phone can't see this. It goes along with your questions."), ...(withheld ? [small("Not to your own assistant account though. That one doesn't get it yet.")] : []), save, said);
+  const form = el("form", {}, boxed("What should Gemmy always know?", box), small("The other phone can't see this. It goes along with your questions."), ...(withheld ? [small("Your own account isn't sent this yet, so answers from there won't use it.")] : []), save, said);
   form.onsubmit = (event) => {
     event.preventDefault();
     save.disabled = true;
