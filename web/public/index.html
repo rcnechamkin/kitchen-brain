@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Kitchen</title>
+<title>Gemmy</title>
 <meta name="theme-color" content="#F4F6F9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0F1624" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Kitchen">
+<meta name="apple-mobile-web-app-title" content="Gemmy">
 <style>html{background:#f4f6f9}@media (prefers-color-scheme:dark){html{background:#0f1624}}</style>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
@@ -17,11 +17,11 @@
 <body>
 <header>
   <div class="bar">
-    <button id="back" class="word" type="button" hidden></button>
+    <button id="back" type="button" hidden></button>
     <div id="head"></div>
     <p id="status" role="status" aria-live="polite"></p>
     <button id="fresh" class="word" type="button" hidden></button>
-    <button id="chat" class="word" type="button" hidden>Chat</button>
+    <button id="chat" class="word" type="button" hidden>Gemmy</button>
     <button id="earlier" class="word" type="button" hidden>Earlier</button>
     <button id="gemmyset" class="word" type="button" hidden>Settings</button>
     <button id="kitchen" type="button" aria-label="History and sets"></button>
@@ -32,7 +32,7 @@
     <input id="item" type="text" enterkeyhint="done" autocapitalize="sentences" autocorrect="off" spellcheck="false" placeholder="Add an item" aria-label="Add an item" maxlength="120">
     <button aria-label="Add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </form>
-  <ul id="suggest" role="listbox" aria-label="Suggestions"></ul>
+  <ul id="suggest" aria-label="Suggestions"></ul>
   <form id="find" role="search" autocomplete="off" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>
     <input id="q" type="search" enterkeyhint="search" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Find in the Pantry" aria-label="Find in the Pantry" maxlength="60">
@@ -44,7 +44,7 @@
   <main id="view"></main>
   <section id="answer" aria-label="Gemmy's answer" hidden>
     <div class="answerhead">
-      <button id="answerchat" class="word" type="button">Whole chat</button>
+      <button id="answerchat" class="word" type="button">Full screen</button>
       <button id="answerclose" class="word" type="button">Close</button>
     </div>
     <div id="answerbody"></div>

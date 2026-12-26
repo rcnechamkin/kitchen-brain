@@ -1,5 +1,5 @@
 // Draws the places from the saved state: Home (board.ts), Kitchen (List, Tonight, Pantry), Gemmy (chat.ts).
-import {
+import { lineNow,
   addItem, addSet, cartHere, find, keepInPantry, sortPantry, parseQuantity, bought, clearCart, haveTheRest, moveEntry, pickUp, removeEntry,
   setStock, show, showOnly, tapStaple, toggle,
 } from "./actions";
@@ -33,7 +33,7 @@ const notice = $("notice");
 const form = $<HTMLFormElement>("add");
 const input = $<HTMLInputElement>("item");
 const kitchen = $("kitchen");
-kitchen.append(icon("kitchen"));
+kitchen.append(icon("list")); // a receipt: a clock would say timers
 kitchen.onclick = openKitchen;
 const settingsButton = $("settings");
 settingsButton.append(icon("settings"));
@@ -57,7 +57,8 @@ onTalk(() => render());
 const words = [$("earlier"), $("gemmyset")] as const;
 words[0].onclick = openEarlier;
 words[1].onclick = openGemmy;
-back.onclick = () => (panel() ? panel()!.goBack() : show("home"));
+back.append(icon("back"));
+back.onclick = () => panel()?.goBack();
 fresh.onclick = () => panel()?.action?.act();
 onPanel(() => render());
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -173,6 +174,7 @@ const isNew = (entry: Entry): boolean =>
   !entry.checked && !!other(entry.addedBy) && Date.parse(entry.addedAt ?? "") > (state.seenAt[state.list ?? ""] ?? Infinity);
 
 function entryRow(entry: Entry): HTMLLIElement {
+  const now = (): Entry => lineNow(entry);
   const li: HTMLLIElement = row({
     key: entry.name.toLowerCase(),
     title: entry.name,
@@ -181,17 +183,18 @@ function entryRow(entry: Entry): HTMLLIElement {
     cls: (entry.checked ? "done " : "") + (isTemp(entry.id) ? "pending " : "") + (isNew(entry) ? "new" : ""),
     lead: el("span", { className: "box" }),
     tap: () => {
-      toggle(entry);
-      tick(li, entry.checked);
+      toggle(now());
+      tick(li, now().checked);
     },
     more: () => [
-      { label: "Edit", act: () => openEntrySheet(entry) },
-      ...(entry.checked ? [] : shownLists().filter((l) => l.id !== homeOf(state.entries, entry)).map((l) => ({ label: "Move to " + l.name, act: () => moveEntry(entry, l.id) }))),
+      { label: "Edit", act: () => openEntrySheet(now()) },
+      ...(entry.checked ? [] : shownLists().filter((l) => l.id !== homeOf(state.entries, now())).map((l) => ({ label: "Move to " + l.name, act: () => moveEntry(entry, l.id) }))),
       { label: "Remove", act: () => removeEntry(entry), cls: "danger" },
     ],
-    details: () => openEntrySheet(entry),
+    details: () => openEntrySheet(now()),
   });
   li.querySelector(".body")?.setAttribute("aria-pressed", String(entry.checked));
+  if (isNew(entry)) li.querySelector(".text > span")?.append(el("span", { className: "sr" }, ", new"));
   return li;
 }
 
@@ -212,7 +215,7 @@ function stapleRow(staple: Staple, hint?: Hint, where = false): HTMLLIElement {
     trail: staple.state === "STOCKED" ? "" : word, // "Have" on every row is noise; Low and Out stand out
     cls: staple.state.toLowerCase() + (hint ? " hinted" : ""),
     tap: () => tapStaple(staple),
-    label: staple.name + (word ? ", " + word.toLowerCase() : "") + ". Tap for " + (staple.state === "OUT" ? "have" : "out"),
+    label: [staple.name, word.toLowerCase(), where && staple.aisle, hint?.sub.toLowerCase()].filter(Boolean).join(", ") + ". Tap for " + (staple.state === "OUT" ? "have" : "out"),
     more: () => [
       { label: "Edit", act: () => openStapleSheet(staple) },
       staple.state === "OUT" ? { label: "We have it", act: () => setStock(staple, "STOCKED") } : { label: "We're out", act: () => setStock(staple, "OUT") },
@@ -350,10 +353,10 @@ function drawAisleBar(): void {
   aisleBar.hidden = !heads.length;
   if (aisleBar.hidden) return void aisleBar.replaceChildren();
   const az = state.pantrySort === "az";
-  const [, short, long] = SORTS.find(([k]) => k === state.pantrySort) ?? SORTS[0]!;
+  const [, short] = SORTS.find(([k]) => k === state.pantrySort) ?? SORTS[0]!;
   const sort: HTMLButtonElement = Object.assign(
     button("sort", () => openMenu(sort, SORTS.map(([k, , words]) => ({ label: words, on: k === state.pantrySort, act: () => sortPantry(k) })), "Group the Pantry"), short),
-    { ariaLabel: `${long}. Change`, ariaHasPopup: "menu" },
+    { ariaLabel: `${short}. Change grouping`, ariaHasPopup: "menu" },
   );
   sort.append(el("span", { className: "caret", innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>' }));
   aisleBar.classList.toggle("letters", az);
@@ -395,7 +398,7 @@ function spy(): void {
 }
 view.addEventListener("scroll", () => {
   spy();
-  document.body.classList.toggle("scrolled", state.view !== "kern" && view.scrollTop > 4);
+  document.body.classList.toggle("scrolled", (state.view !== "kern" || !!panel()) && view.scrollTop > 4);
 }, { passive: true });
 
 /** The screen's title, as text tabs when there is more than one thing to show. */
@@ -411,11 +414,11 @@ function tabs(label: string, items: { name: string; count?: number; on: boolean;
 function title(): Node {
   if (state.view === "home") return el("h1", {}, "Home");
   if (state.view === "kern") return el("h1", {}, panel()?.title ?? "Gemmy");
-  return el(
+  return el("div", {}, el("h1", { className: "sr" }, PLACE[state.view]), el(
     "div",
     { className: "rooms", role: "group", ariaLabel: "Kitchen" },
     ...ROOMS.map((v) => Object.assign(button("", () => show(v), PLACE[v]), { ariaPressed: String(v === state.view) })),
-  );
+  ));
 }
 
 /** The row under the title: which store, or what's low and out. */
@@ -444,6 +447,7 @@ let room: View = ROOMS.includes(state.view) ? state.view : "list";
 const inKitchen = (): boolean => ROOMS.includes(state.view);
 /** In the middle of the bottom bar: a window to ask Gemmy, from anywhere. */
 const plus = button("plus", () => (kern.token && !kern.refused ? askGemmy() : show("kern")), icon("plus"), "Ask Gemmy");
+plus.append("Ask");
 const places = (["Home", "Kitchen"] as const).map((name) => {
   const place = button("", () => (closePanel(), show(name === "Home" ? "home" : room)), icon(name === "Home" ? "home" : "tonight"));
   place.append(name);
@@ -459,9 +463,26 @@ const skeleton = (): Node[] =>
     return el("div", { className: "skel" }, el("i"), bar);
   });
 
+/** A redraw swaps rows and tabs for new ones. Whoever was on one with a keyboard or VoiceOver stays on it. */
+function holdFocus(): () => void {
+  const was = document.activeElement;
+  const host = was && [view, head, tabRow].find((h) => h.contains(was));
+  if (!was || !host) return () => {};
+  const key = was.closest<HTMLElement>("li[data-key]")?.dataset.key;
+  if (host === view && !key) return () => {};
+  const at = [...(key ? was.closest("li")! : host).querySelectorAll("button")].indexOf(was as HTMLButtonElement);
+  return () => {
+    if (was.isConnected) return;
+    const place = key ? view.querySelector(`li[data-key="${CSS.escape(key)}"]`) : host;
+    place?.querySelectorAll("button")[at]?.focus({ preventScroll: true });
+  };
+}
+
 function draw(): void {
   if (state.pantryOnly && !state.pantry.some((s) => s.state === state.pantryOnly)) state.pantryOnly = null;
   if (inKitchen()) room = state.view;
+  document.body.dataset.view = state.view;
+  const refocus = holdFocus();
   head.replaceChildren(title());
   tabRow.replaceChildren(...tabsView());
   form.hidden = state.view !== "list" || !state.list;
@@ -476,8 +497,8 @@ function draw(): void {
   whole.hidden = state.view !== "home" || !kern.origin || !kern.token;
   for (const b of words) b.hidden = !talking || !!sub;
   plus.hidden = !kern.origin;
-  back.hidden = state.view !== "kern";
-  back.textContent = sub?.back ?? "Home";
+  back.hidden = !sub;
+  back.ariaLabel = sub?.back ?? "Back";
   fresh.hidden = !sub?.action;
   fresh.textContent = sub?.action?.label ?? "";
   const loading = state.locked ? [empty("This phone needs the household key."), button("wide accent", openSettings, "Enter it in Settings")]
@@ -486,6 +507,7 @@ function draw(): void {
   const nodes = sub ? [sub.body] : state.view === "kern" || state.view === "home" || (state.lists.length && !state.locked) ? VIEWS[state.view]() : loading;
   // The chat is one node that updates itself: putting it back would lose its scrolling and the keyboard.
   if (nodes.length !== 1 || view.firstChild !== nodes[0] || view.childNodes.length !== 1) view.replaceChildren(...nodes);
+  refocus();
   drawAnswer();
   drawComposer();
   drawAisleBar();
@@ -510,8 +532,12 @@ function drawAnswer(): void {
   const on = talk.open && state.view !== "kern" && !!kern.token && !kern.refused;
   document.body.classList.toggle("answering", on);
   document.body.classList.toggle("kern-place", state.view === "kern" && !!kern.token);
+  // Nothing behind the answer can be reached while it's up.
+  for (const part of [document.querySelector("header")!, view, $("places")]) part.inert = on;
   if (!on) {
+    const closing = !answer.hidden && answer.contains(document.activeElement);
     answer.hidden = true;
+    if (closing) plus.focus({ preventScroll: true });
     return void answerBody.replaceChildren();
   }
   const nodes = talk.fresh ? [] : chatView();
@@ -598,7 +624,7 @@ export function render(): void {
 
 /** One suggestion under the add box. */
 function option(label: Node[], pick: () => void): HTMLLIElement {
-  const node = Object.assign(el("button", { type: "button", className: "body" }, ...label), { role: "option", onclick: pick });
+  const node = Object.assign(el("button", { type: "button", className: "body" }, ...label), { onclick: pick });
   node.onpointerdown = (event) => event.preventDefault(); // keep the keyboard up
   return el("li", {}, node);
 }
@@ -659,5 +685,9 @@ export function wireAddBox(): void {
     add(input.value);
   };
   input.oninput = input.onfocus = suggest;
-  input.onblur = () => suggestBox.replaceChildren();
+  // Moving on to a suggestion with the keyboard isn't leaving.
+  form.parentElement!.addEventListener("focusout", (event) => {
+    const to = event.relatedTarget as Node | null;
+    if (!to || (to !== input && !suggestBox.contains(to))) suggestBox.replaceChildren();
+  });
 }

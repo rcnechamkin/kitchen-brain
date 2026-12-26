@@ -186,7 +186,7 @@ export function openRecipeForm(draft: RecipeDraft, id?: string): void {
   const serves = el("input", { type: "text", value: draft.serves, maxLength: 40, placeholder: "4", inputMode: "text" });
   const ingredients = el("textarea", { value: draft.ingredients.join("\n"), rows: 8, placeholder: "2 cups flour\n1 cup milk\n2 eggs", ariaLabel: "Ingredients, one per line" });
   const steps = el("textarea", { value: draft.steps.join("\n"), rows: 6, placeholder: "One step per line", ariaLabel: "Steps, one per line" });
-  const problem = el("p", { className: "count problem" });
+  const problem = el("p", { className: "count problem", role: "alert" });
   const done = (): void => {
     if (!name.value.trim()) {
       problem.textContent = "Give it a name.";

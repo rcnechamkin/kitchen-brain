@@ -50,7 +50,13 @@ export function notify(text: string, undo?: () => void, then?: () => void, label
         }
       : undefined,
   };
-  timer = window.setTimeout(() => (settle(), redraw()), undo ? 6000 : 4000);
+  const over = (): void => {
+    // Someone's on its button (a keyboard, VoiceOver): it waits.
+    if (undo && document.getElementById?.("notice")?.contains(document.activeElement)) return void (timer = window.setTimeout(over, 2000));
+    settle();
+    redraw();
+  };
+  timer = window.setTimeout(over, undo ? 8000 : 4000);
   redraw();
 }
 

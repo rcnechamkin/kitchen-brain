@@ -22,8 +22,8 @@ test("words and edges can be seen in every set", () => {
         for (const [a, b] of pairs) if (contrast(c[a], c[b]) < least) bad.push(`${name} ${mode}: ${a} on ${b} is ${contrast(c[a], c[b]).toFixed(2)}`);
       };
       const grounds = ["bg", "card", "raised"] as const;
-      need(4.5, [...grounds.flatMap((g): [keyof Colors, keyof Colors][] => [["ink", g], ["soft", g], ["accent", g]]), ["onAccent", "accent"], ["onLit", "lit"], ["warn", "bg"], ["danger", "bg"], ["ok", "bg"]]);
-      need(3, [["control", "bg"], ["litEdge", "bg"], ["danger", "bg"]]);
+      need(4.5, [...grounds.flatMap((g): [keyof Colors, keyof Colors][] => [["ink", g], ["soft", g], ["accent", g]]), ["onAccent", "accent"], ["onAccentFill", "accentFill"], ["onLit", "lit"], ["warn", "bg"], ["danger", "bg"], ["ok", "bg"]]);
+      need(3, [["control", "bg"], ["accentFill", "bg"], ["litEdge", "bg"], ["danger", "bg"]]);
     }
   assert.deepEqual(bad, []);
 });

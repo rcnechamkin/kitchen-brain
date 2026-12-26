@@ -21,7 +21,7 @@ or tell the KITCHEN track what to change.
 - The phone reads it from `GET /api/v1/kern` → `{"origin": "https://…" | null}`.
   This route needs the household key when one is set.
 - The page's CSP is `connect-src 'self' <KERN_ORIGIN>`. No other origin can be called.
-- No origin set: no Gemmy box, no Chat, and Home shows only the kitchen.
+- No origin set: no Gemmy box, no way into Gemmy, and Home shows only the kitchen.
 - The phone calls kern-core **directly**. Kitchen Brain does not proxy chat, so it
   never sees the device token. That means:
   - **kern-core must answer CORS** for the KB origin, for example
@@ -319,9 +319,19 @@ Each part is asked for on its own and shown only if the server has it. "Doesn't 
 ## The + window, the mic and alerts
 
 - The + in the bottom bar opens the chat window with the keyboard up. It shows only the box until something is asked, or the
-  reply that's still coming. "Whole chat" opens the conversation.
+  reply that's still coming. "Full screen" opens the conversation.
 - `GET /v1/status` says `listen` and `alerts`. The mic button and the alert switches show only when true and the browser can.
 - Mic: the phone records up to a minute, makes a 16 kHz mono WAV and posts it to `/api/v1/listen`. Send sends the words as a normal
   message; if the minute runs out they land in the box. Cancel, closing the window or leaving the app drops the recording.
 - Alerts: "Alert this phone too" in the timer sheet and "Timer and reminder alerts" in Gemmy's settings subscribe with `POST /api/v1/push`
   (`alerts.ts`); `sw/sw.ts` shows them. iPhones need the Home Screen app. Signing in again re-subscribes, unpairing ends them.
+
+## House rules for the look
+
+- Five text sizes (13, 15, 17, 20, 28 px at the standard setting), plus the big timer and dimmer numbers. Blue words can be tapped.
+- One solid blue button per card or form. `--accent-fill` is for solid buttons, `--accent` for words, so dark mode has no pale slabs.
+- Everything you tap is at least 44 by 44. Sheets close with "Close"; "Done" only means you did something.
+- Anything that can't be undone asks first (a menu for one thing, a screen for a lot).
+- A sync replaces every list line with a new copy. Changes go through `lineNow()` in `actions.ts`, never the copy a row was drawn from.
+- `live.ts` says timer, reminder and light changes to screen readers. Redraws keep the focus (`holdFocus()` in `render.ts`).
+- Gemmy settings goes back to where it was opened from.
