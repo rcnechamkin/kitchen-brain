@@ -79,7 +79,7 @@ pub(crate) struct App {
 
 /// The inline style in index.html (paints the background before style.css loads).
 /// `web/test` checks this matches the file.
-pub const INLINE_STYLE_HASH: &str = "sha256-pnn2c6Rx4ocSt8jSaBKPHsDAxHseNW4pMLT0/jx3Jb4=";
+pub const INLINE_STYLE_HASH: &str = "sha256-LqiMUfnUIr2WJyXH/ji+9RItQA3F26WdOY0h6TiJd68=";
 
 /// SA-41: the page may only load its own scripts, styles and images. Model output
 /// in the Kern tab is drawn as text, and no remote image can ever be fetched.
@@ -992,11 +992,26 @@ struct RecipeBody {
     serves: String,
     #[serde(default)]
     source_url: String,
+    /// Left out (a phone that doesn't know about it yet): kept as it was. null: cleared.
+    #[serde(default, deserialize_with = "said")]
+    minutes: Option<Option<i32>>,
+}
+
+/// Tells null from not there at all.
+fn said<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<i32>>, D::Error> {
+    Option::<i32>::deserialize(d).map(Some)
 }
 
 impl RecipeBody {
     fn input(&self) -> store::RecipeInput<'_> {
-        store::RecipeInput { name: &self.name, ingredients: &self.ingredients, steps: &self.steps, serves: &self.serves, source_url: &self.source_url }
+        store::RecipeInput {
+            name: &self.name,
+            ingredients: &self.ingredients,
+            steps: &self.steps,
+            serves: &self.serves,
+            source_url: &self.source_url,
+            minutes: self.minutes,
+        }
     }
 }
 

@@ -35,7 +35,7 @@ night.addEventListener("change", () => applySettings());
 function applySettings(): void {
   const root = document.documentElement;
   const { theme, textSize, keepAwake: awake } = state.settings;
-  paint(state.settings.palette, theme === "system" ? night.matches : theme === "dark");
+  paint(theme === "system" ? night.matches : theme === "dark");
   if (textSize === "large") root.dataset.text = "large";
   else delete root.dataset.text;
   // Type is in rem, so this grows all of it: the phone's own Text Size, on top of Large.
@@ -117,6 +117,7 @@ setInterval(() => {
   ticks++;
   if (document.visibilityState === "visible" && (state.view === "list" || ticks % 4 === 0)) void sync();
   if (document.visibilityState === "visible" && state.view === "home" && ticks % 2 === 0) void refreshHouse();
+  if (document.visibilityState === "visible" && (state.view === "home" || state.view === "tonight")) render(); // "12 min ago", and when dinner would be done
   if (document.visibilityState === "visible" && ticks % 12 === 0) void checkStatus(); // the kill switch, once a minute
 }, 5_000);
 

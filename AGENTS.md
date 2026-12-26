@@ -31,7 +31,7 @@ consumption, scans barcodes or types quantities.
 - `tests/api.rs`   end-to-end tests through the router
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
   (`board.ts` Home, `house.ts` lights/plugs/TVs through kern-core, `timers.ts` the speaker's timers, `talk.ts` Gemmy's answer over any place, `palette.ts`
-  the colors; `tonight.ts` the Tonight place; Gemmy: `kern.ts` pairing, sending and streaming, `chats.ts` the kept chats,
+  the colors, `signs.ts` how Home and the list put things (when, how big, who added it); `tonight.ts` the Dinner place; Gemmy: `kern.ts` pairing, sending and streaming, `chats.ts` the kept chats,
   `chat.ts` drawing, `words.ts` what an exchange says, `results.ts` what the server says happened, `panel.ts` the Gemmy tab's
   full-screen pages, `composer.ts` the box, keyboard and scrolling, `me.ts` + `me-api.ts` Settings > Gemmy; `kroger.ts` the Kroger picker, settings
   and Send to cart, `walk.ts` the Kroger store's walking order, `markdown.ts` safe rendering of
@@ -50,8 +50,8 @@ consumption, scans barcodes or types quantities.
 - Stock is coarse on purpose: UNKNOWN, STOCKED, LOW, OUT. Never show quantities
   nobody measured. LOW means some is left: it takes the item off the lists and
   the list shows it under "If you're there" (at its usual stores, or at
-  every store if it has none). A Pantry tap goes Have/Low/Unknown to Out and Out
-  to Have; Low is in the row's ··· menu.
+  every store if it has none). A Pantry tap opens Plenty, Low and Out under the
+  row (with "Just bought it" and Edit).
 - Changing your mind within 10 minutes (Out, Low or Have, then something else)
   is a correction: the fresh OUT/LOW/HAVE row is deleted before the new state
   is applied (`forget_fresh_mark`). UNKNOWN is only ever an undo.
@@ -332,16 +332,16 @@ consumption, scans barcodes or types quantities.
   Gemini or Claude.
 - "Who added / ticked it" shows people only: Gemmy (voice and the assistant; "Kern" on the wire) is a program, so its
   name is never shown (`other()` in `web/src/state.ts`; owner, 2026-12-16). It's still stored.
-- Places (owner, 2026-12-25): the bottom bar is Home, a + and Kitchen. The + opens the chat window at the
-  bottom (`talk.ts`): text box, mic (`mic.ts`), then the answer; there is no always-visible box. Home (`board.ts`) is a top spot (what's playing, else
-  dinner), the house, then the kitchen at a glance; tiles never change places. Kitchen holds List, Tonight and Pantry,
-  switched in the header. The + shows when `KERN_ORIGIN` is set and leads to signing in
-  on an unpaired phone. "Whole chat" / Home's "Chat" opens the conversation. Stores are text tabs inside
+- Places (owner, 2026-12-26): no tabs. Home (`board.ts`) says everything and each thing on it opens its place: the store
+  names open List, the dinner opens Dinner (`tonight` in code), what's out opens the Pantry, and a row of words has the
+  rest. Along the bottom everywhere: Ask Gemmy (opens the chat window, `talk.ts`), a mic that opens it already listening,
+  and away from Home a Home button. "Full screen" opens the conversation; its arrow goes back where you were. Other
+  stores are words under the store's name in
   List (Fred Meyer, Costco, Target, Natural Grocers to start; each phone can
   hide tabs it doesn't use, and a hidden tab still shows while something is
-  on it). The add box sits at the top so the keyboard never covers it. The
-  clock button in the header opens the Kitchen sheet: rhythm, what runs out,
-  how often, saved sets. The sliders button opens Settings: this phone's name,
+  on it). The add box sits at the top so the keyboard never covers it. "History and sets"
+  at the foot of the List and Pantry opens the Kitchen sheet: rhythm, what runs out,
+  how often, saved sets. The sliders button on Home opens Settings: this phone's name,
   theme, text size, where the app opens, keep screen on, what the list shows,
   Pantry grouping; the household's Stores, Aisles and Categories editors; sync,
   a download of everything, and a reload from the server.
@@ -355,30 +355,27 @@ consumption, scans barcodes or types quantities.
   item can pick its own (`items.category_id`), else it follows its aisle, else
   Other. The Pantry groups A to Z, by aisle or by category (menu on the first
   button of the jump bar, remembered per phone).
-- A tap does the row's main thing (tick it, change its stock). The ··· at the
-  end of the row opens a small menu of its other actions (Edit, Move to each
-  other store, Remove; in the Pantry Out/Have, Low, Bought). A long press
-  opens the details. No swiping: the owner asked for ··· instead (2026-12-12).
-- Kitchen and the chat are rows on hairlines; Home is one wall of flat tiles with thin grout, then ruled lines for the kitchen; never a box in a box, never a grid of
-  floating rounded cards. Corners come in two sizes, `--wall` and `--cut`. No bubbles, pills, shadows,
-  gradients, shimmer, emoji or decorative icons. The only floating message is
-  the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
+- A tap does the row's main thing (tick it; in the Pantry, open its choices). "Edit" in the List's header makes a tap open
+  the item instead; a long press opens it any time. No swiping, and no ··· on the rows.
+- No bubbles, pills, shadows, gradients, shimmer, emoji or decorative icons, no rounded cards, never a box in a box. The only
+  floating message is the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
   asks "are you sure". Ticks have no undo bar: tapping again is the undo.
   Icons are the inline SVGs in `web/src/dom.ts`.
-- The look is Board (owner, 2026-12-25): solid tiles on a quiet ground. One typeface, National Park (owner asked for one that isn't a stock
-  pick, 2026-12-25),
-  everywhere: self-hosted variable woff2 (Latin, weights 200 to 800, `web/public`, with its OFL licence), cached by the
-  service worker, over an Arial fallback matched to its metrics. Mono is only for
-  code. Numbers line up with tabular figures. Headings are sentence case with a count. No dashed lines. Sizes are in rem; "Large text" raises the
-  root size, so everything grows, replies and the box included. Header words and tab labels stop at about 1.3x.
+- The look is Signs (owner, 2026-12-26). What needs you is the biggest thing on the page and each kind of thing has its own
+  form: something late is a red sign, a timer is a block that empties, dinner and the film are lengths from now that end at
+  a time, a light is a well as full as it is bright. Everything else is plain words with the names in it, never a count
+  where a name fits. Nothing shows when there's nothing to say, so a quiet Home is mostly empty on purpose. From 3 to 9 PM
+  dinner is a sign; otherwise it's a line.
+- One typeface, Archivo (self-hosted variable woff2, Latin, `web/public`, with its OFL licence), in three voices: `.sign`
+  (narrow, heavy), `.num` (narrowest, for times and amounts), `.bill` (wide, heavy, for food and films). Square corners, 2px
+  ink rules between things. Mono is only for code. Sizes are in rem; "Large text" raises the root size, so everything
+  grows. Header words stop at about 1.3x.
 - Words on screen: say it the way you would across the kitchen. State first, then what to do, in one or two short sentences.
   No "just now" or "right now" padding, no "so nothing changed" when the state already shows it, no jokes, no reassurance, no
   em dashes or semicolons. "Couldn't save that. Try again."
-- Colors live in `web/src/palette.ts` (Delft by default, Butter, Chalk; Settings > Look > Colors), one table each for
-  light and dark; `web/test/palette.test.ts` checks contrast. The owner may want other colors later: add a set there.
-  Never orange. The accent means you can tap it. Yellow (`--lit`) means a light is on; Low is a soft yellow word, Out is
-  red with a dash. Have shows no word. Status is otherwise always a word.
-- Corners: 12px buttons, 14px boxes, 16px tiles, 24px sheets.
+- Colors live in `web/src/palette.ts`, one table each for light and dark; `web/test/palette.test.ts` checks contrast and that
+  `style.css` starts with the same ones. A color is a kind of thing: red is late and nothing else (not delete, not errors),
+  teal is food, blue is the TV, yellow (`--lit`) is a light that's on. Buttons with no kind are ink. Never orange.
 - Copy is short and plain; no helper sentence where the layout already says it.
 - Motion answers something the person did and is over within 300 ms: a press
   tints the row, the tick and strike-through draw in, rows glide to their new
@@ -391,7 +388,7 @@ consumption, scans barcodes or types quantities.
   first load and only after 250 ms; "Saving" appears only if it takes over a
   second. `render()` skips the redraw when nothing on screen would change.
 - The Pantry is built for "I don't remember what I filed it under". It is A to Z
-  by default, each row showing its aisle, with a letter bar to jump; the first
+  by default, with a letter bar to jump; the first
   button in the bar switches to by-aisle (remembered per phone). The find box
   matches names, plurals, a typo or two, short forms ("pb", "tp") and words for
   places ("fridge", "bathroom"), each result with its aisle (`web/src/find.ts`).
@@ -407,8 +404,8 @@ consumption, scans barcodes or types quantities.
   can make a new aisle too. The item sheet's Aisle row opens the same picker;
   the Kitchen sheet and the foot of the Pantry open the Aisles editor. An open
   sheet hosts the notice so its Undo stays tappable.
-- All drawing goes through `row()` and `section()` in `web/src/render.ts`;
-  the ··· menu and long press live in `web/src/menu.ts`.
+- All drawing goes through `row()` and `section()` in `web/src/render.ts`, except Home and Dinner;
+  the small menu and long press live in `web/src/menu.ts`.
 - History shows where it is used, in sentences: "N usual things due · Review"
   at the top of a list (one card at a time: Need it, Have it, Not now),
   "Probably due" (at most three) and "Keeps running out" under Pantry rows, and
@@ -417,10 +414,11 @@ consumption, scans barcodes or types quantities.
   `web/src/insight.ts`. Anything without enough history is left out.
 - Aisles are named the way people say them and ordered as a Fred Meyer walk,
   cold things last. The order is a guess until the store's real order is learned.
-- Tonight: tonight's pick with its lines (Low, Out, Check words like the Pantry;
-  Have shows no word) and "Add to list" for what's out and not listed yet (each
-  to its usual store, through the normal queued add, with Undo); then "What can
-  we make", best first, each with one sentence ("Ready", "Check eggs", "Needs
+- Dinner: the pick, or the best idea, with what it's made of joined under the name (a line for what's here, dots for what
+  might be, a gap for what's missing), when you'd eat if you start now (`recipes.minutes`: from the page's own times or typed
+  in; null when nobody said, never guessed) and "Cook"; then the others, then what's out or low with "Add it". Cooking
+  puts the steps on Home one at a time (`state.cooking`, this phone, today only), with a timer when the step names a
+  length (`stepSeconds`). Adding what's missing goes to each one's usual store, through the normal queued add, with Undo. A recipe's own sheet still says how it stands ("Ready", "Check eggs", "Needs
   milk"). Recipes are saved on the phone first and queued like everything else;
   only importing a link needs a connection.
 - Typing an item shows "Added x" with Undo (one tap; the new row may be below the fold); a brand-new item's notice

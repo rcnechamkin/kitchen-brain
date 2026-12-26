@@ -100,15 +100,6 @@ export function openMenu(anchor: HTMLElement, actions: MenuAction[], label = "Ac
   (menu.querySelector<HTMLElement>('[aria-checked="true"]') ?? items[0])?.focus({ preventScroll: true });
 }
 
-const DOTS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18.5" cy="12" r="1.5"/></svg>';
-
-/** The ··· button at the end of a row. `actions` is asked for when it's tapped, so it's never stale. */
-export function moreButton(name: string, actions: () => MenuAction[]): HTMLButtonElement {
-  const more = el("button", { type: "button", className: "more", innerHTML: DOTS, ariaLabel: "More for " + name, ariaHasPopup: "menu", ariaExpanded: "false" });
-  more.onclick = () => openMenu(more, actions(), name);
-  return more;
-}
-
 /** Hold a row for its details. A hold is not also a tap. */
 export function holdable(body: HTMLElement, hold: () => void): void {
   let swallow = false;

@@ -17,8 +17,7 @@ export const DEFAULTS: Settings = {
   theme: "system",
   textSize: "standard",
   openTo: "home",
-  palette: "delft",
-  look: 2,
+  look: 3,
   keepAwake: true,
   showPickups: true,
   showDue: true,
@@ -62,6 +61,8 @@ export const state = {
   pantrySort: load<PantrySort>("pantrySort", "az"),
   /** Tonight's pick and the ranked recipes, as last fetched. */
   tonight: load<Tonight | null>("tonight", null),
+  /** Cooking right now, and which step it's on (this phone only). */
+  cooking: load<{ day: string; name: string; step: number } | null>("cooking", null),
   /** The household key (BRAIN_API_KEY), sent with every request when set. */
   key: load<string>("key", ""),
   /** Kroger (Fred Meyer): whether it's on, the store, and each open item's product there. */
@@ -81,7 +82,7 @@ export const state = {
 
 const SAVED = [
   "lists", "aisles", "categories", "view", "list", "entries", "pantry", "stats", "rhythm", "sets", "shopping",
-  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "tickedAt", "pantrySort", "settings", "tonight", "key", "kroger",
+  "names", "queue", "syncedAt", "me", "seenAt", "snoozed", "tickedAt", "pantrySort", "settings", "tonight", "cooking", "key", "kroger",
 ] as const;
 
 export function save(): void {

@@ -149,7 +149,7 @@ export function drawComposer(): void {
   go.hidden = !stopping && !listening && !say.value.trim();
   if (editing && !editedMsg()) editing = ""; // another chat, or it went
   const left = MAX_MESSAGE - say.value.length;
-  const words = kern.off ? "Gemmy is off · " + kern.off : !state.online ? "Offline. Gemmy needs a connection." : editing ? "Editing" : left < 200 ? `${left} characters left` : "";
+  const words = kern.off ? "Gemmy is off. " + kern.off : !state.online ? "Offline. Gemmy needs a connection." : editing ? "Editing" : left < 200 ? `${left} characters left` : "";
   note.classList.toggle("off", !!kern.off);
   note.hidden = !words;
   const drop = (): void => {
@@ -185,12 +185,20 @@ async function said(sends: boolean): Promise<void> {
   if (sends) submit();
 }
 
-/** The + in the bottom bar. The box is shown before this returns, so an iPhone lets it take the keyboard. */
+/** Ask Gemmy, in the bottom bar. The box is shown before this returns, so an iPhone lets it take the keyboard. */
 export function askGemmy(): void {
   if (state.view === "kern") closePanel();
   else openTalk(!replying());
   drawComposer();
   say.focus();
+}
+
+/** The mic in the bottom bar: the same window, already listening. No keyboard. */
+export function talkGemmy(): void {
+  if (state.view !== "kern") openTalk(!replying());
+  drawComposer();
+  if (!canSend() || replying()) return;
+  void listen(() => void said(false)).then((why) => why && notify(why));
 }
 
 /** The keyboard stays up: the next thing said is often the answer to what comes back. */

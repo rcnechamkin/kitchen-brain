@@ -22,5 +22,5 @@ export function degradedNote(degraded: readonly string[] | undefined): string | 
   }
   // Something unreachable is the more useful thing to say; the model fallback is only named when it is all there is.
   if (notes.size === 0 && other) notes.add("Answered without the model");
-  return [...notes].join(" · ");
+  return [...notes].join(". ");
 }
