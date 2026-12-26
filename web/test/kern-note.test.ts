@@ -13,7 +13,7 @@ test("each part that was out of reach is named", () => {
   assert.equal(degradedNote(["kitchen-key"]), "Couldn't reach the kitchen list");
   assert.equal(degradedNote(["media"]), "Couldn't reach Avrana");
   assert.equal(degradedNote(["home"]), "Couldn't reach the house");
-  assert.equal(degradedNote(["media", "kitchen"]), "Couldn't reach Avrana · Couldn't reach the kitchen list");
+  assert.equal(degradedNote(["media", "kitchen"]), "Couldn't reach Avrana. Couldn't reach the kitchen list");
 });
 
 test("model fallbacks and tags this app does not know say the plain thing, never a wrong specific one", () => {

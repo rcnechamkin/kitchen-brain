@@ -101,7 +101,7 @@ export async function pair(raw: string): Promise<string | null> {
   const read = readPairing(raw);
   if (/^klk_/.test(raw.trim())) return "That's an Avrana link, not a pairing code.";
   if (!read) return "That doesn't look like a pairing code.";
-  if (!kern.origin) return "Gemmy isn't set up on this Kitchen Brain.";
+  if (!kern.origin) return "Gemmy isn't set up yet.";
   if (pairing) return "Pairing…"; // a code works once: a second tap must not spend it twice
   pairing = true;
   try {

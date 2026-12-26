@@ -14,7 +14,6 @@ import { notify } from "./notice";
 import { openReceipts, receiptsWaiting } from "./receipts";
 import { scanSection } from "./scan";
 import { button, el } from "./dom";
-import { PALETTES } from "./palette";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
 import { DEFAULTS, isTemp, state } from "./state";
 import { flipStore, storesLabel, usualStores } from "./stores";
@@ -470,8 +469,7 @@ export function openSettings(): void {
   me.onchange = () => setMe(me.value);
   const theme = select([["system", "Match phone"], ["light", "Light"], ["dark", "Dark"]], state.settings.theme, (v) => setSetting("theme", v as Settings["theme"]));
   const size = select([["standard", "Standard"], ["large", "Large"]], state.settings.textSize, (v) => setSetting("textSize", v as Settings["textSize"]));
-  const colors = select(Object.entries(PALETTES).map(([k, p]): [string, string] => [k, p.label]), state.settings.palette, (v) => setSetting("palette", v));
-  const openTo = select([["home", "Home"], ["last", "Where I left off"], ["list", "List"], ["pantry", "Pantry"], ["tonight", "Tonight"]], state.settings.openTo, (v) => setSetting("openTo", v as Settings["openTo"]));
+  const openTo = select([["home", "Home"], ["last", "Where I left off"], ["list", "List"], ["pantry", "Pantry"], ["tonight", "Dinner"]], state.settings.openTo, (v) => setSetting("openTo", v as Settings["openTo"]));
   const key = el("input", { type: "password", value: state.key, maxLength: 200, placeholder: state.locked ? "Needed" : "Not set", autocomplete: "off", autocapitalize: "none", enterKeyHint: "done" });
   key.onchange = () => setKey(key.value);
   const download = button("wide", () => {
@@ -486,7 +484,7 @@ export function openSettings(): void {
     : [];
   const group = select([["az", "A to Z"], ["aisle", "Aisle"], ["category", "Category"]], state.pantrySort, (v) => sortPantry(v as PantrySort));
   const waiting = state.queue.length;
-  const syncLine = el("p", { className: "count" }, !state.online ? `Offline${waiting ? ` · ${waiting} to send` : ""}` : waiting ? `${waiting} to send` : `Synced ${ago(state.syncedAt).toLowerCase()}`);
+  const syncLine = el("p", { className: "count" }, !state.online ? `Offline${waiting ? `, ${waiting} to send` : ""}` : waiting ? `${waiting} to send` : `Synced ${ago(state.syncedAt).toLowerCase()}`);
   const syncNow = button("wide", () => {
     syncLine.textContent = "Syncing…";
     void sync().then(() => {
@@ -523,7 +521,6 @@ export function openSettings(): void {
     ...(kern.token ? alertSwitch("Timer and reminder alerts") : []),
     field("Household key", key),
     el("h4", {}, "Look"),
-    field("Colors", colors),
     field("Light or dark", theme),
     field("Text size", size),
     field("Open to", openTo),
@@ -534,7 +531,7 @@ export function openSettings(): void {
     toggle("Remind me what's usually due", "showDue"),
     el("h4", {}, "Pantry"),
     field("Group by", group),
-    toggle("Show aisle under names", "showAisle"),
+    toggle("Show the aisle when you search", "showAisle"),
     el("h4", {}, "Household"),
     el("p", { className: "count" }, "Shared with the other phone"),
     el(
@@ -556,7 +553,7 @@ export function openSettings(): void {
       setSetting("theme", "system");
       again();
     }, "Reset this phone's settings"),
-    el("p", { className: "count about" }, `Kitchen Brain · ${BUILD}`),
+    el("p", { className: "count about" }, `Version ${BUILD}`),
   );
 }
 
@@ -570,6 +567,7 @@ export function openStapleSheet(staple: Staple): void {
       { ...staple, itemId: staple.id, staple: staple.staple ?? true, usualListIds: usualStores(staple), usualQuantity: staple.usualQuantity ?? 1 },
       () => openStapleSheet(staple),
     ),
+    ...(state.list && !Object.values(state.entries).flat().some((e) => !e.checked && e.itemId === staple.id) ? [closing("Add to the list", () => void addTo(staple.usualListId && state.lists.some((l) => l.id === staple.usualListId) ? staple.usualListId : state.list!, staple.name))] : []),
     closing("Bought", () => bought(staple.id)),
   );
 }

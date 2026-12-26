@@ -7,7 +7,7 @@ import { FakeServer } from "./support/server.ts";
 import { saved } from "./support/browser.ts";
 import { state } from "../src/state.ts";
 import { sync } from "../src/sync.ts";
-import { addTo, commit, editEntry, setKey, setStock, tapStaple, toggle } from "../src/actions.ts";
+import { addTo, commit, editEntry, setKey, setStock, toggle } from "../src/actions.ts";
 import { settle } from "../src/notice.ts";
 import { limits } from "../src/api.ts";
 
@@ -175,8 +175,8 @@ test("one phone ticks a line while the other marks it Out: both end on the serve
 test("Out then back: two quick Pantry taps are two queued changes, sent in order", async () => {
   server.offline = true;
   const milk = state.pantry.find((s) => s.name === "Milk")!;
-  tapStaple(milk); // Out
-  tapStaple(milk); // back to Have
+  setStock(milk, "OUT");
+  setStock(milk, "STOCKED");
   await idle();
   assert.deepEqual(state.queue.map((o) => (o as { state: string }).state), ["OUT", "STOCKED"]);
   server.offline = false;

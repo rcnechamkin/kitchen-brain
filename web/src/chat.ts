@@ -12,6 +12,7 @@ import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
 import { closePanel, openPanel } from "./panel";
 import { actionOf, confirmedLine, isWrite, outcomeLine, shownRows, type Result, type ResultRow } from "./results";
+import { yearOf } from "./signs";
 import { state } from "./state";
 import { talk } from "./talk";
 import { asking, clock, dayName, failed, lastReply, outcomeOf, picking, replies, sameDay, splitLead, ticked, briefly } from "./words";
@@ -135,6 +136,15 @@ function resultRows(r: Result, msg: Msg, at: number, live: boolean): Node[] {
   return list.children.length ? [list] : [];
 }
 
+/** One light changed: the same well it has on Home, as full as it is now. */
+function lightMark(r: Result): Node[] {
+  const [one] = r.rows;
+  if (r.kind !== "device" || r.rows.length !== 1 || r.after || !one || (one.state && one.state !== "done") || !/light|lamp|bulb/i.test(one.label)) return [];
+  const level = el("i", {});
+  level.style.transform = `scaleY(${r.action === "off" ? 0 : Math.min(100, one.value ?? 100) / 100})`;
+  return [el("span", { className: "well", ariaHidden: "true" }, level)];
+}
+
 function resultBlock(r: Result, turn: Turn, at: number, live: boolean): HTMLElement {
   const msg = turn.reply!;
   const block = el("div", { className: "group " + r.kind });
@@ -143,7 +153,7 @@ function resultBlock(r: Result, turn: Turn, at: number, live: boolean): HTMLElem
   const said = once || outcomeLine(r);
   const act = actionOf(r);
   if (said || act) {
-    const head = el("div", { className: "head" }, el("p", {}, said));
+    const head = el("div", { className: "head" }, ...lightMark(r), el("p", {}, said));
     if (act?.undo) {
       const busy = isUndoing(act.undo);
       head.append(Object.assign(button("do", () => void undo(msg, at), busy ? "Undoing" : act.label), { disabled: busy || !!kern.off || !state.online }));
@@ -218,7 +228,14 @@ function keeps(msg: Msg, live: boolean): Node[] {
 /** Which one? Full-width rows; once tapped, only the one chosen stays. */
 function picks(msg: Msg, live: boolean): HTMLElement {
   const row = (c: Choice, tap: boolean): HTMLElement => {
-    const text = two(c.label, c.detail);
+    const film = yearOf(c.label, c.detail);
+    // Two of the same name: the year is what tells them apart, so it's the big part.
+    const text = film ? el("span", { className: "rl" }, el("b", { className: "num" }, film.year), el("span", { className: "bill" }, film.label), ...(film.detail ? [el("small", {}, film.detail)] : [])) : two(c.label, c.detail);
+    if (tap && film) {
+      const go = offline(button("choice", () => void choose(msg, c), text));
+      go.append(el("span", { className: "btn watch" }, "This one"));
+      return el("li", { className: "row film" }, go);
+    }
     if (!tap) return el("li", { className: "row two chosen" }, text);
     const go = offline(button("choice", () => void choose(msg, c), text));
     go.append(chevron());
@@ -463,7 +480,7 @@ function draw(): void {
 
 /** What the tab shows. Paired, it's always the same node, so scrolling and focus stay put. */
 export function chatView(): Node[] {
-  if (!kern.origin) return [el("p", { className: "empty" }, "Gemmy isn't set up on this Kitchen Brain.")];
+  if (!kern.origin) return [el("p", { className: "empty" }, "Gemmy isn't set up yet.")];
   if (!kern.token || kern.refused) return [pairingForm()];
   draw();
   return [root];

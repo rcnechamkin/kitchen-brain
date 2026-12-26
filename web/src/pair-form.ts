@@ -43,7 +43,7 @@ function codeForm(): HTMLElement {
   if (offered.code && inSafari()) {
     const copy = button("wide", () => {
       navigator.clipboard.writeText(offered.code).then(
-        () => (said.textContent = "Copied. Open Kitchen from your Home Screen and paste it there."),
+        () => (said.textContent = "Copied. Open Gemmy from your Home Screen and paste it there."),
         () => {
           code.type = "text"; // a password box can't be copied by hand
           code.select();

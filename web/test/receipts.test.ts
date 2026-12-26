@@ -27,8 +27,8 @@ test("the day is the household's day, not the phone's", () => {
 });
 
 test("the facts line leaves out what is missing", () => {
-  assert.equal(facts(line()), "Fred Meyer · Dec 14 · 64OZ · $4.99");
-  assert.equal(facts(line({ size: "", priceCents: null })), "Fred Meyer · Dec 14");
+  assert.equal(facts(line()), "Fred Meyer, Dec 14, 64OZ, $4.99");
+  assert.equal(facts(line({ size: "", priceCents: null })), "Fred Meyer, Dec 14");
 });
 
 test("the screen asks a question only when it has something to offer", () => {

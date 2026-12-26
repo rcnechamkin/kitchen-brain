@@ -75,7 +75,7 @@ export async function refreshKroger(force = false): Promise<void> {
   }
 }
 
-/** Small print for a line at the Kroger list: "Aisle 12 · Any brand · $2.99 sale". Price and stock only for a picked product. */
+/** Small print for a line at the Kroger list: "Aisle 12, Any brand, $2.99 sale". Price and stock only for a picked product. */
 export function krogerNotes(entry: Entry): string[] {
   if (!isKrogerList(state.list) || !entry.itemId) return [];
   const info = state.kroger.items[entry.itemId];
@@ -89,7 +89,7 @@ export function cartLead(): HTMLElement | null {
   if (!lines.length) return null;
   const { cents } = estimate(lines, state.kroger.items);
   const pick = needsPick(lines, state.kroger.items).length;
-  const words = [cents ? `About ${money(cents)}` : "", pick ? `${pick} to pick` : ""].filter(Boolean).join(" · ");
+  const words = [cents ? `About ${money(cents)}` : "", pick ? `${pick} to pick` : ""].filter(Boolean).join(", ");
   // Pick stays next to Send to cart while lines still need a product (the owner asked, 2026-12-16).
   const actions = [
     ...(pick ? [button("link", pickAll, "Pick")] : []),
@@ -109,8 +109,8 @@ async function sendToCart(again = false): Promise<void> {
   try {
     const r = await api.krogerCart(again);
     const pick = r.needPick.length;
-    if (r.sent.length) notify(`${r.sent.length} sent to your Kroger cart${pick ? ` · ${pick} to pick` : ""}`, pick ? pickAll : undefined, undefined, "Pick");
-    else if (pick) notify(`Pick products first · ${pick} to go`, pickAll, undefined, "Pick");
+    if (r.sent.length) notify(`${r.sent.length} sent to your Kroger cart${pick ? `, ${pick} to pick` : ""}`, pick ? pickAll : undefined, undefined, "Pick");
+    else if (pick) notify(`Pick products first, ${pick} to go`, pickAll, undefined, "Pick");
     else if (r.already.length) notify("Already in your cart", () => void sendToCart(true), undefined, "Send again");
     else notify("Nothing to send");
   } catch (e) {
@@ -121,9 +121,9 @@ async function sendToCart(again = false): Promise<void> {
   }
 }
 
-/** A product as a row: picture, name, then brand · size · price · aisle. */
+/** A product as a row: picture, name, then brand, size, price, aisle. */
 function productRow(p: KProduct, on: boolean, pick: () => void): HTMLLIElement {
-  const facts = [p.brand, p.size, priceLabel(p), aisleLabel({ product: p, chosen: true }), stockLabel(p)].filter(Boolean).join(" · ");
+  const facts = [p.brand, p.size, priceLabel(p), aisleLabel({ product: p, chosen: true }), stockLabel(p)].filter(Boolean).join(", ");
   const picture = p.image
     ? [el("img", { className: "thumb", src: `/kroger/img/${encodeURIComponent(p.productId)}`, alt: "", loading: "lazy", width: 44, height: 44 })]
     : [el("span", { className: "thumb" })];

@@ -33,9 +33,9 @@ export function dayLabel(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: zone });
 }
 
-/** "Fred Meyer · Dec 14 · 64OZ · $4.99", leaving out what is missing. */
+/** "Fred Meyer, Dec 14, 64OZ, $4.99", leaving out what is missing. */
 export function facts(line: ReceiptLine): string {
-  return [storeName(line.retailer), dayLabel(line.purchasedAt), line.size, line.priceCents === null ? "" : dollars(line.priceCents)].filter(Boolean).join(" · ");
+  return [storeName(line.retailer), dayLabel(line.purchasedAt), line.size, line.priceCents === null ? "" : dollars(line.priceCents)].filter(Boolean).join(", ");
 }
 
 /** One saved answer in words: what the register printed, and what it was taken to be. */

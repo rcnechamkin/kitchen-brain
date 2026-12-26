@@ -8,6 +8,8 @@ import { sync } from "./sync";
 import type { Aisle, Category, Entry, EntryPatch, ItemPatch, ItemSet, ListSummary, Op, PantrySort, Settings, Staple, StockChange, StockState, View } from "./types";
 
 let redraw: () => void = () => {};
+/** Draw again where you are: `show()` also goes to the top. */
+export const drawAgain = (): void => redraw();
 export function onAction(fn: () => void): void {
   redraw = fn;
 }
@@ -365,11 +367,6 @@ export function setStock(staple: Staple, next: Exclude<StockState, "UNKNOWN">): 
   };
   change(next);
   notify(`${staple.name}: ${WORDS[next]}`, () => change(before));
-}
-
-/** A Pantry tap says it ran out, or that it's back. */
-export function tapStaple(staple: Staple): void {
-  setStock(staple, staple.state === "OUT" ? "STOCKED" : "OUT");
 }
 
 /** Bought without it being on a list (or without checking it off). */

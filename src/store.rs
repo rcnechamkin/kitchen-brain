@@ -2361,11 +2361,12 @@ struct RecipeRow {
     steps: Vec<String>,
     serves: String,
     source_url: String,
+    minutes: Option<i32>,
     example: bool,
     last_made: Option<chrono::NaiveDate>,
 }
 
-const RECIPE: &str = "SELECT r.id, r.name, r.ingredients, r.steps, r.serves, r.source_url, r.example,
+const RECIPE: &str = "SELECT r.id, r.name, r.ingredients, r.steps, r.serves, r.source_url, r.minutes, r.example,
         (SELECT max(t.day) FROM tonight t WHERE t.recipe_id = r.id) AS last_made
      FROM recipes r";
 
@@ -2377,6 +2378,7 @@ fn to_recipe(r: RecipeRow) -> crate::recipes::Recipe {
         steps: r.steps,
         serves: r.serves,
         source_url: r.source_url,
+        minutes: r.minutes,
         example: r.example,
         last_made: r.last_made,
     }
@@ -2399,6 +2401,8 @@ pub struct RecipeInput<'a> {
     pub steps: &'a [String],
     pub serves: &'a str,
     pub source_url: &'a str,
+    /// How long it takes, if anyone said. `None` leaves what's there, `Some(None)` clears it.
+    pub minutes: Option<Option<i32>>,
 }
 
 fn tidy(lines: &[String], most: usize) -> AppResult<Vec<String>> {
@@ -2420,26 +2424,32 @@ pub async fn save_recipe(db: &PgPool, id: Option<Uuid>, r: RecipeInput<'_>) -> A
     if r.serves.chars().count() > 40 || r.source_url.chars().count() > 2000 {
         return Err(AppError::Invalid("serves or link too long"));
     }
+    if r.minutes.flatten().is_some_and(|m| !(1..=1440).contains(&m)) {
+        return Err(AppError::Invalid("minutes must be 1-1440"));
+    }
     let taken: Option<Uuid> = sqlx::query_scalar("SELECT id FROM recipes WHERE name_key = $1").bind(names::key(&name)).fetch_optional(db).await?;
     if taken.is_some_and(|t| Some(t) != id) {
         return Err(AppError::Conflict("there is already a recipe by that name"));
     }
     let saved: Option<Uuid> = match id {
         None => Some(
-            sqlx::query_scalar("INSERT INTO recipes (name, name_key, ingredients, steps, serves, source_url) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id")
-                .bind(&name)
-                .bind(names::key(&name))
-                .bind(&ingredients)
-                .bind(&steps)
-                .bind(r.serves.trim())
-                .bind(r.source_url.trim())
-                .fetch_one(db)
-                .await?,
+            sqlx::query_scalar(
+                "INSERT INTO recipes (name, name_key, ingredients, steps, serves, source_url, minutes) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+            )
+            .bind(&name)
+            .bind(names::key(&name))
+            .bind(&ingredients)
+            .bind(&steps)
+            .bind(r.serves.trim())
+            .bind(r.source_url.trim())
+            .bind(r.minutes.flatten())
+            .fetch_one(db)
+            .await?,
         ),
         Some(id) => {
             sqlx::query_scalar(
                 "UPDATE recipes SET name = $2, name_key = $3, ingredients = $4, steps = $5, serves = $6, source_url = $7,
-                        example = false, updated_at = now()
+                        minutes = CASE WHEN $8 THEN $9 ELSE minutes END, example = false, updated_at = now()
                  WHERE id = $1 RETURNING id",
             )
             .bind(id)
@@ -2449,6 +2459,8 @@ pub async fn save_recipe(db: &PgPool, id: Option<Uuid>, r: RecipeInput<'_>) -> A
             .bind(&steps)
             .bind(r.serves.trim())
             .bind(r.source_url.trim())
+            .bind(r.minutes.is_some())
+            .bind(r.minutes.flatten())
             .fetch_optional(db)
             .await?
         }

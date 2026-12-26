@@ -6,7 +6,7 @@ export {};
 
 const CACHE = "kitchen-shell-" + BUILD_ID;
 // The page names app.js and style.css by build (stamp.mjs).
-const SHELL = ["/", `/app.js?v=${BUILD_ID}`, `/style.css?v=${BUILD_ID}`, "/manifest.webmanifest", "/icon-192.png", "/icon-180.png", "/national-park-latin.woff2"];
+const SHELL = ["/", `/app.js?v=${BUILD_ID}`, `/style.css?v=${BUILD_ID}`, "/manifest.webmanifest", "/icon-192.png", "/icon-180.png", "/archivo-latin.woff2"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

@@ -191,6 +191,8 @@ export interface Recipe {
   /** One of the made-up examples. */
   example: boolean;
   lastMade: string | null;
+  /** Start to eating; null when nobody said. */
+  minutes?: number | null;
   /** ready: nothing to buy or check; check: nothing to buy; short: something to buy. */
   status: "ready" | "check" | "short";
   have: number;
@@ -207,6 +209,8 @@ export interface RecipeDraft {
   steps: string[];
   serves: string;
   sourceUrl: string;
+  /** Start to eating; null when nobody said. */
+  minutes?: number | null;
 }
 
 /** Tonight's pick and "what can we make", best first. */
@@ -231,14 +235,12 @@ export interface Settings {
   textSize: "standard" | "large";
   /** Which place the app opens to: the last one used, or always the same. */
   openTo: "last" | "home" | "list" | "pantry" | "tonight";
-  /** The set of colors (palette.ts), in light or dark. */
-  palette: string;
   /** Which design these settings were last saved under. */
   look: number;
   keepAwake: boolean;
   /** "If you're there": low things worth grabbing. */
   showPickups: boolean;
-  /** "N usual things due · Review". */
+  /** "N usual things due, Review". */
   showDue: boolean;
   /** Who added or ticked a line, under it. */
   showWho: boolean;

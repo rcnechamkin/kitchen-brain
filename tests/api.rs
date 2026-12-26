@@ -1481,6 +1481,7 @@ async fn recipes_can_be_added_edited_and_deleted(pool: PgPool) {
     let app = app(pool);
     let r = new_recipe(&app, "Rice bowl", &["1 cup rice"]).await;
     let id = r["id"].as_str().unwrap();
+    let path = format!("/api/v1/recipes/{id}");
     let (status, _) = call(&app, "POST", "/api/v1/recipes", Some(json!({ "name": "rice  BOWL", "ingredients": [] }))).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = call(&app, "POST", "/api/v1/recipes", Some(json!({ "name": "  ", "ingredients": [] }))).await;
@@ -1490,6 +1491,19 @@ async fn recipes_can_be_added_edited_and_deleted(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(edited["lines"].as_array().unwrap().len(), 2);
     assert_eq!(edited["serves"], "2");
+    assert_eq!(edited["minutes"], Value::Null, "nobody said");
+    // How long it takes: kept when a phone that doesn't know about it saves, cleared by null, never nonsense.
+    let put = |minutes: Option<Value>| {
+        let mut body = json!({ "name": "Rice bowl", "ingredients": ["1 cup rice"] });
+        if let Some(m) = minutes {
+            body["minutes"] = m;
+        }
+        call(&app, "PUT", &path, Some(body))
+    };
+    assert_eq!(put(Some(json!(25))).await.1["minutes"], 25);
+    assert_eq!(put(None).await.1["minutes"], 25);
+    assert_eq!(put(Some(json!(0))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(put(Some(Value::Null)).await.1["minutes"], Value::Null);
     let (status, _) = call(&app, "DELETE", &format!("/api/v1/recipes/{id}"), None).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(&app, "GET", &format!("/api/v1/recipes/{id}"), None).await;

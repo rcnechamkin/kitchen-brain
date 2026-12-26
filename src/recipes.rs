@@ -282,6 +282,8 @@ pub struct Recipe {
     pub steps: Vec<String>,
     pub serves: String,
     pub source_url: String,
+    /// Start to eating, when someone said.
+    pub minutes: Option<i32>,
     pub example: bool,
     /// The last day it was tonight's pick.
     pub last_made: Option<chrono::NaiveDate>,
@@ -296,6 +298,8 @@ pub struct RecipeView {
     pub steps: Vec<String>,
     pub serves: String,
     pub source_url: String,
+    /// Start to eating, when someone said.
+    pub minutes: Option<i32>,
     pub example: bool,
     pub last_made: Option<chrono::NaiveDate>,
     /// "ready" (nothing missing, nothing to check), "check" (nothing missing) or "short".
@@ -335,6 +339,7 @@ pub fn view(r: &Recipe, catalog: &Catalog) -> RecipeView {
         steps: r.steps.clone(),
         serves: r.serves.clone(),
         source_url: r.source_url.clone(),
+        minutes: r.minutes,
         example: r.example,
         last_made: r.last_made,
         status: if missing > 0 {
@@ -478,6 +483,8 @@ pub struct Draft {
     pub steps: Vec<String>,
     pub serves: String,
     pub source_url: String,
+    /// The page's own total, or prep and cooking added up.
+    pub minutes: Option<i32>,
 }
 
 pub const MAX_LINES: usize = 80;
@@ -602,6 +609,37 @@ fn texts(v: &Value, out: &mut Vec<String>, depth: usize) {
     }
 }
 
+/// "PT1H30M" -> 90. Days count, seconds don't. None for anything else, or nothing at all.
+fn iso_minutes(v: &Value) -> Option<i32> {
+    let rest = v.as_str()?.trim().strip_prefix('P')?;
+    let (mut total, mut digits, mut clock) = (0i32, String::new(), false);
+    for c in rest.chars() {
+        match c {
+            'T' => clock = true,
+            '0'..='9' if digits.len() < 5 => digits.push(c),
+            _ => {
+                let n: i32 = std::mem::take(&mut digits).parse().ok()?;
+                total += match (c, clock) {
+                    ('D', false) => n.checked_mul(1440)?,
+                    ('H', true) => n.checked_mul(60)?,
+                    ('M', true) => n,
+                    ('S', true) => 0,
+                    _ => return None,
+                };
+            }
+        }
+    }
+    (digits.is_empty() && (1..=1440).contains(&total)).then_some(total)
+}
+
+fn total_minutes(recipe: &Value) -> Option<i32> {
+    let parts = || match (iso_minutes(&recipe["prepTime"]), iso_minutes(&recipe["cookTime"])) {
+        (None, None) => None,
+        (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)).filter(|m| *m <= 1440),
+    };
+    iso_minutes(&recipe["totalTime"]).or_else(parts)
+}
+
 /// The page's schema.org Recipe (JSON-LD), as a draft. None if there isn't one.
 pub fn draft_from_html(html: &str, url: &str) -> Option<Draft> {
     let lower = html.to_ascii_lowercase();
@@ -637,6 +675,7 @@ pub fn draft_from_html(html: &str, url: &str) -> Option<Draft> {
             steps: steps.into_iter().take(MAX_LINES).map(|s| clip(s, MAX_STEP)).collect(),
             serves: clip(serves, 40),
             source_url: url.to_string(),
+            minutes: total_minutes(recipe),
         });
     }
     None
@@ -794,6 +833,7 @@ mod tests {
             steps: vec![],
             serves: String::new(),
             source_url: String::new(),
+            minutes: None,
             example: false,
             last_made: None,
         }
@@ -833,6 +873,18 @@ mod tests {
         let d = draft_from_html(html, "https://example.com/r").unwrap();
         assert_eq!(d.name, "Lemon & Herb Rice");
         assert_eq!(d.serves, "4");
+        for (json, minutes) in [
+            (serde_json::json!({"totalTime": "PT1H30M", "cookTime": "PT5M"}), Some(90)),
+            (serde_json::json!({"prepTime": "PT10M", "cookTime": "PT15M"}), Some(25)),
+            (serde_json::json!({"totalTime": "P0DT0H25M"}), Some(25)),
+            (serde_json::json!({"totalTime": "PT0M"}), None),
+            (serde_json::json!({"totalTime": "P1M"}), None),
+            (serde_json::json!({"totalTime": "P99999D"}), None),
+            (serde_json::json!({"totalTime": "25 minutes"}), None),
+            (serde_json::json!({}), None),
+        ] {
+            assert_eq!(total_minutes(&json), minutes, "{json}");
+        }
         assert_eq!(d.ingredients, vec!["1 cup rice", "2 cups water", "1 lemon, zested"]);
         assert_eq!(d.steps, vec!["Rinse the rice.", "Simmer 18 minutes."]);
         assert!(draft_from_html("<html><script type=\"application/ld+json\">{\"@type\":\"Article\"}</script></html>", "u").is_none());

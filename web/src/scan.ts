@@ -160,7 +160,7 @@ function drawReview(view: ScanView, r: R.Review, apply: Apply, back: () => void)
   body.push(
     el("div", { className: "field" }, el("span", {}, "Store"), pick),
     el("div", { className: "field" }, el("span", {}, "Day"), day),
-    el("p", { className: "count" }, `${p.lines.length} lines` + (p.totalCents !== null ? ` · total ${dollars(p.totalCents)}` : "")),
+    el("p", { className: "count" }, `${p.lines.length} lines` + (p.totalCents !== null ? `, total ${dollars(p.totalCents)}` : "")),
   );
   if (p.sameTrip) body.push(el("p", { className: "review" }, `Looks like the ${dayWord(p.sameTrip.purchasedAt)} ${storeName(p.sameTrip.retailer)} trip, which you already logged. Confirming won't double it.`));
   for (const n of pr.notes) body.push(el("p", { className: "review" }, n));
@@ -186,9 +186,9 @@ function describe(c: R.Choice | null): string {
 }
 
 function lineRow(s: R.Shown, onTap: () => void): HTMLElement {
-  const facts = [s.quantity > 1 ? `${s.quantity} x` : "", s.line.size, s.priceCents === null ? "" : dollars(s.priceCents), s.line.flags.includes("price") ? "price?" : ""].filter(Boolean).join(" · ");
+  const facts = [s.quantity > 1 ? `${s.quantity} x` : "", s.line.size, s.priceCents === null ? "" : dollars(s.priceCents), s.line.flags.includes("price") ? "price?" : ""].filter(Boolean).join(", ");
   const row = el("li", { className: "hist" }, el("span", { className: "text" }, el("span", {}, s.name), el("small", {}, facts)));
-  const word = s.settled ? describe(s.choice) : s.choice ? `Check · ${describe(s.choice)}` : "Check";
+  const word = s.settled ? describe(s.choice) : s.choice ? `Check: ${describe(s.choice)}` : "Check";
   row.append(button("link", onTap, word, `${s.name}: ${word}`));
   return row;
 }
@@ -215,7 +215,7 @@ function openLine(view: ScanView, r: R.Review, s: R.Shown, apply: Apply, back: (
   if (l.flags.includes("price")) notes.push("The price may be misread");
   if (l.flags.includes("name")) notes.push("The name may be misread");
   if (l.onList) notes.push(`On the ${l.onList.list} list: confirming ticks it`);
-  if (notes.length) items.push(el("p", { className: "lead" }, notes.join(" · ")));
+  if (notes.length) items.push(el("p", { className: "lead" }, notes.join(", ")));
   if (s.choice?.action === "item" || s.choice?.action === "new") {
     const remember = el("input", { type: "checkbox", role: "switch", checked: Boolean(r.edits[l.n]?.remember) });
     remember.onchange = () => apply(R.setRemember(r, l.n, remember.checked));
