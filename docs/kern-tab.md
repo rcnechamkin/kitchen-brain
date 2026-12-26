@@ -292,6 +292,8 @@ Each part is asked for on its own and shown only if the server has it. "Doesn't 
 | Still true? | `GET /api/v1/me/old`, `POST /api/v1/me/old/{id}` for yes, the usual delete for Forget |
 | What it knows | `/api/v1/me/remembered`, `/api/v1/memory`, `DELETE /api/v1/me/conversations` |
 
+- `GET /api/v1/today` (Kern ADR-0044): the weather and the next week off this member's calendars, for Home. Asked every five
+  minutes at most, kept on the phone as `k2:kernDay` under the member's name, and dropped when someone else signs in.
 - Calendar addresses and tokens go up once in a request body, are never shown again and never kept on the phone.
   `webcal://` becomes `https://`; plain `http://` is refused.
 - A 400, 403, 409 or 422 shows the server's own `detail`, so those sentences must be fit for people.

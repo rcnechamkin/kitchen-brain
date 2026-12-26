@@ -1,6 +1,7 @@
 // Gemmy's Settings: what it can reach, what it remembers, how it answers, this phone. Each person's own, from their own
 // phone: kern-core takes the person from this phone's device token, so the other phone shows only the other's.
 // A part the server doesn't have (404) isn't shown.
+import { refreshDay } from "./day";
 import { alertsStop } from "./alerts";
 import { setMe, show } from "./actions";
 import { clearChats, kern, signIn, turnedDown, unpair } from "./kern";
@@ -254,7 +255,7 @@ const stateOf = (c: Connector): string => (c.state === "on" && c.name !== "Web s
 function openConnection(c: Connector): void {
   const remove = button("wide danger", () => void sure(`Remove ${c.name}`, "Gemmy won't be able to use it. You can add it again.", "Remove", (b) => {
     b.disabled = true;
-    void api().removeConnector(c.id).then(() => (openGemmy(), notify(`${c.name} removed`)), (e) => ((b.disabled = false), oops(e)));
+    void api().removeConnector(c.id).then(() => (void refreshDay(true), openGemmy(), notify(`${c.name} removed`)), (e) => ((b.disabled = false), oops(e)));
   }), "Remove");
   const tools = c.tools ?? [];
   const broken = c.state === "error" || c.state === "needs_setup";
@@ -262,7 +263,8 @@ function openConnection(c: Connector): void {
     c.name,
     ...(c.description ? [el("p", { className: "review" }, c.description)] : []),
     ...(broken ? [el("p", { className: "small problem pad" }, c.detail || STATE[c.state])] : c.detail ? [small(c.detail)] : []),
-    ...(c.state === "needs_setup" ? [] : [toggle("Gemmy can use this", c.state !== "off", (v) => api().setConnector(c.id, v).then(() => void (c.state = v ? "on" : "off")))]),
+    ...(c.state === "needs_setup" ? [] : [toggle("Gemmy can use this", c.state !== "off", (v) => api().setConnector(c.id, v).then(() => (void refreshDay(true), void (c.state = v ? "on" : "off")))),
+      ...(c.kind === "calendar" ? [toggle(SHARE, !!c.household, (v) => api().shareConnector(c.id, v).then(() => void (c.household = v))), small(SHARED)] : [])]),
     ...(tools.length
       ? [
           heading("What it can do"),
@@ -298,7 +300,11 @@ function addForm(title: string, go: string, parts: Node[], act: () => Promise<st
 
 const boxed = (label: string, control: HTMLElement): HTMLElement => el("label", { className: "boxed" }, el("span", {}, label), control);
 
-function openAddCalendar(): void {
+const SHARE = "Share it with the house";
+const SHARED = "The speaker and the other phones can read it. Without this, only you can, in the app.";
+
+export function openAddCalendar(): void {
+  let household = false;
   const name = input({ placeholder: "Family", maxLength: 60, autocapitalize: "words" });
   const url = input({ inputMode: "url", placeholder: "https://…/basic.ics", maxLength: 2000 });
   addForm(
@@ -307,15 +313,17 @@ function openAddCalendar(): void {
     [
       boxed("Name", name),
       boxed("Private address", url),
-      el("p", { className: "small" }, el("b", {}, "Google: "), "Calendar settings, Integrate calendar, “Secret address in iCal format”."),
+      el("p", { className: "small" }, el("b", {}, "Google: "), "on a computer, Calendar settings, your calendar, “Secret address in iCal format”."),
       el("p", { className: "small" }, el("b", {}, "iCloud: "), "tap ⓘ by the calendar, Public Calendar, Share Link."),
       small("Anyone with the address can read it. Gemmy only reads."),
+      toggle(SHARE, false, async (v) => void (household = v)),
+      small(SHARED),
     ],
     () => {
       const at = httpsAddress(url.value);
       if (!name.value.trim()) return "Give it a name.";
       if (!at) return "That doesn't look like a calendar address.";
-      return api().addConnector({ kind: "calendar", name: name.value.trim(), url: at }).then((c) => `${c.name || name.value.trim()} added`);
+      return api().addConnector({ kind: "calendar", name: name.value.trim(), url: at, household }).then((c) => (void refreshDay(true), c)).then((c) => `${c.name || name.value.trim()} added`);
     },
   );
 }

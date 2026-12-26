@@ -1,6 +1,7 @@
 // The lights, plugs and TVs, as Gemmy's server reports them (GET/POST {origin}/api/v1/home). No drawing here (board.ts).
 // A tap shows at once, is sent as where the device should end up, and goes back if the house says no. What was last seen
 // is kept on the phone, so Home opens with something on it, and says how old it is when it can't be checked.
+import { forgetDay, refreshDay } from "./day";
 import { kern, turnedDown } from "./kern";
 import { forgetReminders, refreshReminders } from "./reminders";
 import { state } from "./state";
@@ -89,6 +90,7 @@ const ready = (): boolean => !!kern.origin && !!kern.token && !kern.refused && s
 export function forgetHouse(): void {
   forgetTimers();
   forgetReminders();
+  forgetDay();
   if (!house.devices.length && !house.at) return;
   Object.assign(house, { ...NONE, status: "asking" });
   house.failed.clear();
@@ -102,6 +104,7 @@ export async function refreshHouse(): Promise<void> {
   if (!kern.token) return forgetHouse();
   if (!ready() || asking) return;
   void refreshReminders();
+  void refreshDay();
   asking = true;
   const token = kern.token;
   const asOf = timerEpoch();

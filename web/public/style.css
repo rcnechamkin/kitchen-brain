@@ -52,6 +52,9 @@ body:not([data-view="home"], [data-view="kern"]) header { padding-top: 10px; }
 .today .num { display: none; }
 h1 { margin: 0; }
 .today h1 { font-size: 1.0625rem; line-height: 1.25; font-weight: 600; }
+.withsky { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; }
+.skyline { min-height: 44px; font-size: 1.0625rem; line-height: 1.25; font-weight: 750; }
+.withsky .full, .withsky .num { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 [data-view="list"] .bar { align-items: baseline; }
 #head h1.sign, .store h1 { font-size: min(2.625rem, 58px); line-height: 1; }
 .store { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -597,6 +600,12 @@ h3 { margin: 0; font-size: 2.125rem; line-height: 1; font-stretch: 68%; font-wei
 .doors { display: flex; flex-wrap: wrap; gap: 0 28px; }
 .doors [hidden] { display: none; }
 
+/* Starting within the hour. */
+.soon { display: block; width: 100%; padding: 14px var(--gutter) 16px; border-bottom: 2px solid var(--ink); }
+.soon .sign { display: block; font-size: 3.25rem; line-height: .95; }
+.soon .sign.long { font-size: 2.25rem; line-height: 1; }
+.soon > :last-child { display: block; margin-top: 8px; font-size: 1.0625rem; }
+
 /* A quiet moment: the next thing today has the page to itself. */
 .quiet { padding: clamp(24px, 9vh, 84px) var(--gutter) 24px; }
 .quiet .s1 { font-size: clamp(3.5rem, 24.5vw, 8rem); line-height: .9; margin-left: -2px; }
@@ -671,6 +680,25 @@ button.well::before { content: ""; position: absolute; inset: -8px -8px; }
 .whens .g > span { font-size: .9375rem; }
 .whens .islate { margin: 0 calc(-1 * var(--gutter)); padding-inline: var(--gutter); background: var(--late); color: var(--on-late); }
 .whens .islate .do { color: inherit; }
+
+/* The calendar, by day: when on the left, what on the right. */
+#sheet h4 { margin: 20px 0 0; padding-bottom: 6px; border-bottom: 2px solid var(--ink); font-size: 1rem; font-weight: 750; }
+.agenda li { align-items: baseline; gap: 14px; padding: 10px 0; }
+.agenda li::after { inset: auto 0 0; }
+.agenda li:last-child::after { display: none; }
+.agenda .at { flex: none; width: 5.5rem; font-size: .9375rem; font-weight: 700; }
+.agenda .sign { display: block; font-size: 1.625rem; line-height: 1.05; }
+.agenda .g > span { font-size: .9375rem; }
+/* The next 12 hours: how warm, how likely it is to rain, and when. */
+.hours { display: grid; grid-template-columns: repeat(12, 1fr); margin: 14px 0 8px; padding: 0; list-style: none; text-align: center; }
+.hours li { display: grid; justify-items: center; gap: 4px; font-size: .8125rem; }
+.hours .num { font-size: 1.125rem; }
+.hours .well { width: calc(100% - 6px); height: 84px; }
+.hours .well i { background: var(--ink); }
+.days + .where { margin-top: 12px; }
+.days .g > span { display: block; }
+.days .num { margin: 0; font-size: 1.75rem; }
+.days small { font-size: 1.25rem; font-weight: 600; color: var(--soft); }
 
 /* A store: its signs down the side, its things beside them. */
 .aisle { display: flex; margin-right: calc(-1 * var(--gutter)); border-top: 2px solid var(--ink); }
@@ -753,7 +781,11 @@ li:has(.by.first) { z-index: 2; }
   [data-view="home"] .bar { min-height: 84px; }
   .today { display: flex; align-items: center; gap: 28px; }
   .today .num { display: block; font-size: 4.25rem; line-height: 1; }
-  .today h1 { font-size: 1.5rem; }
+  .today h1, .skyline { font-size: 1.5rem; }
+  .withsky :is(.full, .num) { position: static; width: auto; height: auto; clip-path: none; }
+  .withsky .short { display: none; }
+  .soon .sign { font-size: 4.5rem; }
+  .soon > :last-child { font-size: 1.375rem; }
   .board { display: grid; grid-template-columns: 51fr 49fr; grid-template-rows: auto 1fr auto; }
   .loud { grid-area: 1 / 1 / 3 / 2; }
   .side { grid-area: 1 / 2 / 2 / 3; }

@@ -366,6 +366,10 @@ consumption, scans barcodes or types quantities.
   a time, a light is a well as full as it is bright. Everything else is plain words with the names in it, never a count
   where a name fits. Nothing shows when there's nothing to say, so a quiet Home is mostly empty on purpose. From 3 to 9 PM
   dinner is a sign; otherwise it's a line.
+- The day (owner, 2026-12-26): the temperature and the sky in words sit beside the date and open the forecast; what's on the
+  calendar and the reminders are lines in the order they come, before the shopping. Something starting within the hour is a
+  sign in ink (never red). `day.ts` fetches and keeps it, `daywords.ts` says it, `day-view.ts` is the sheets. A calendar that
+  couldn't be read is named, never passed off as a free day.
 - One typeface, Archivo (self-hosted variable woff2, Latin, `web/public`, with its OFL licence), in three voices: `.sign`
   (narrow, heavy), `.num` (narrowest, for times and amounts), `.bill` (wide, heavy, for food and films). Square corners, 2px
   ink rules between things. Mono is only for code. Sizes are in rem; "Large text" raises the root size, so everything

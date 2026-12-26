@@ -4,6 +4,9 @@
 import { mainStore, show } from "./actions";
 import { box } from "./chat";
 import { askGemmy } from "./composer";
+import { day, events, isOld, unread } from "./day";
+import { openCalendar } from "./day-view";
+import { begins, happensWords, isNear, isSoon, upcoming, type Happening } from "./daywords";
 import { button, el, icon } from "./dom";
 import { allOff, house, isLight, lit, minutesLeft, refreshHouse, tap, type Device } from "./house";
 import { kern } from "./kern";
@@ -11,9 +14,9 @@ import { speak } from "./live";
 import { openMenu } from "./menu";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
-import { finishReminder, isDue, reminders, restoreReminder, type Reminder } from "./reminders";
+import { dueWords, finishReminder, isDue, reminders, restoreReminder, type Reminder } from "./reminders";
 import { alertSwitch, close as closeSheet, field, open as openSheet } from "./sheet";
-import { awayWords, bare, lateWords, lengths, lowered, named, size, stepSeconds, whenWords } from "./signs";
+import { awayWords, bare, clockWords, lateWords, lengths, lowered, named, size, stepSeconds, whenWords } from "./signs";
 import { other, shownLists, state } from "./state";
 import { alsoHere, homeOf } from "./stores";
 import { changeTimer, clockface, dismiss, isDone, leftOf, nameOf, shownTimers, timers, typedLength, type Counting, type TimerChange } from "./timers";
@@ -491,11 +494,25 @@ function shortWords(): { out: string; where: string; low: string } {
   };
 }
 
-function plainWords(big: Reminder | null): Node[] {
+/** What's coming, in the order it comes: today and tomorrow off the calendar, and the next reminders. `said` and `big` are already signs above. */
+function dayWords(big: Reminder | null, said: Happening[]): Node[] {
+  if (!paired()) return [];
+  const near = happenings().filter((e) => isNear(e) && !said.includes(e));
+  const next = reminders.items.filter((r) => !isDue(r) && r !== big).sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
+  const most = near.length > 4 ? 3 : 4;
+  return [
+    ...[
+      ...near.slice(0, most).map((e) => ({ at: begins(e), node: run(openCalendar, e.title, " ", b(happensWords(e))) })),
+      ...next.slice(0, 2).map((r) => ({ at: Date.parse(r.at), node: run(openReminders, r.text, " ", b(whenWords(r.at))) })),
+    ].sort((x, y) => x.at - y.at).map((x) => x.node),
+    ...(near.length > most ? [run(openCalendar, `${near.length - most} more on the calendar`)] : []),
+    ...(next.length > 2 ? [run(openReminders, `${next.length - 2} more ${next.length === 3 ? "reminder" : "reminders"}`)] : []),
+    ...(unread().length ? [run(openCalendar, `Couldn't check ${named(unread())}`)] : isOld() && day.eventsAt ? [run(openCalendar, "Calendar last checked ", b(dueWords(new Date(day.eventsAt).toISOString()).replace(/^[TY]/, (c) => c.toLowerCase())))] : []),
+  ];
+}
+
+function plainWords(): Node[] {
   const out: Node[] = [];
-  const next = reminders.items.filter((r) => !isDue(r) && r !== big);
-  if (paired()) for (const r of next.slice(0, 2)) out.push(run(openReminders, r.text, " ", b(whenWords(r.at))));
-  if (next.length > 2 && paired()) out.push(run(openReminders, `${next.length - 2} more ${next.length === 3 ? "reminder" : "reminders"}`));
   const short = shortWords();
   if (short.out || short.low) out.push(run(() => show("pantry"), ...(short.out ? [b(short.out), short.where, short.low && " " + short.low] : [short.low])));
   if (!dinnertime() && !cookingNow()) {
@@ -506,6 +523,17 @@ function plainWords(big: Reminder | null): Node[] {
   return out;
 }
 
+/** Starting within the hour: said big, where you'll see it on the way past. */
+const soonSigns = (all: Happening[]): Node[] => all.map((e) => {
+  const words = button("soon", openCalendar, el("span", { className: "sign " + (e.title.length > 24 ? "long" : "") }, e.title));
+  words.append(el("span", {}, el("b", {}, begins(e) > Date.now() ? awayWords(e.start) : "now"), `, ${clockWords(begins(e))}${e.location ? `, ${e.location}` : ""}`));
+  return words;
+});
+
+function quietEvent(e: Happening): Node[] {
+  return [el("div", { className: "quiet" }, el("h2", { className: "sign " + size(e.title) }, e.title), el("p", { className: "at" }, happensWords(e)), el("p", { className: "soft" }, [awayWords(e.start), e.location].filter(Boolean).join(", ")))];
+}
+
 /** Nothing going on: the next thing today gets the room. */
 function quietSign(r: Reminder): Node[] {
   return [el("div", { className: "quiet" }, el("h2", { className: "sign " + size(r.text) }, r.text), el("p", { className: "at" }, whenWords(r.at)), el("p", { className: "soft" }, awayWords(r.at)), button("link", () => void takeAway(r), "Already did it", `Already did it: ${r.text}`))];
@@ -513,6 +541,8 @@ function quietSign(r: Reminder): Node[] {
 
 // ---- the page ------------------------------------------------------------------------------------
 
+/** What's still to come on this person's calendars. */
+const happenings = (): Happening[] => (paired() ? upcoming(events()) : []);
 const paired = (): boolean => !!kern.origin && !!kern.token && !kern.refused;
 const plainDevices = (): Device[] => {
   const here = paired() && house.status !== "none" ? house.devices : [];
@@ -550,23 +580,25 @@ function fill(into: HTMLElement, kids: Node[]): void {
 
 const away = part("away");
 const late = part("lates");
+const soon = part("soons");
 const running = el("div", { className: "clocks" });
 const signIn = el("div", { className: "signin", hidden: true });
 const dinner = part("dinners");
 const ruler = part("rulers");
 const quiet = part("quiets");
+const ahead = part("runs");
 const shopping = part("runs");
 const plain = part("runs plain");
 const doors = el("nav", { className: "doors", ariaLabel: "More" },
   button("link", () => show("tonight"), "Dinner"),
   button("link", () => show("pantry"), "Pantry"),
-  ...[button("link", openTimer, "Timer"), button("link", openReminders, "Reminders")]);
+  ...[button("link", openTimer, "Timer"), button("link", openReminders, "Reminders"), button("link", openCalendar, "Calendar")]);
 const lights = el("div", { className: "lights" });
 const rooms = part("rooms");
 const root = el("div", { className: "board" },
-  el("div", { className: "loud" }, away.node, late.node, running, signIn, quiet.node),
+  el("div", { className: "loud" }, away.node, late.node, soon.node, running, signIn, quiet.node),
   el("div", { className: "side" }, dinner.node, ruler.node),
-  el("div", { className: "words" }, shopping.node, plain.node, doors),
+  el("div", { className: "words" }, ahead.node, shopping.node, plain.node, doors),
   lights, rooms.node);
 const told = new Set<string>();
 
@@ -600,13 +632,20 @@ export function updateBoard(): void {
 
   const [next] = on ? reminders.items.filter((r) => !isDue(r)).sort((x, y) => Date.parse(x.at) - Date.parse(y.at)) : [];
   const calm = !gone && !ticking.length && !late.node.childElementCount && !dinner.node.childElementCount && !ruler.node.childElementCount;
-  const big = calm && next && sameDay(Date.parse(next.at), Date.now()) ? next : null;
-  quiet.put(big ? quietSign(big) : [], big?.id);
+  const first = calm && next && sameDay(Date.parse(next.at), Date.now()) ? next : null;
+  const coming = happenings();
+  const event = calm ? coming.find((e) => !e.allDay && begins(e) > Date.now() && sameDay(begins(e), Date.now()) && (!first || begins(e) <= Date.parse(first.at))) : undefined;
+  const big = event ? null : first;
+  quiet.put(event ? quietEvent(event) : big ? quietSign(big) : [], big?.id);
+  const close = coming.filter((e) => isSoon(e) && e !== event);
+  soon.put(soonSigns(close));
   shopping.put(listWords(), mainStore()?.id);
-  plain.put(plainWords(big));
-  const [, , timerDoor, reminderDoor] = doors.children as unknown as HTMLElement[];
+  ahead.put(dayWords(big, event ? [event, ...close] : close));
+  plain.put(plainWords());
+  const [, , timerDoor, reminderDoor, calendarDoor] = doors.children as unknown as HTMLElement[];
   timerDoor!.hidden = !on || !timers.has;
   reminderDoor!.hidden = !on;
+  calendarDoor!.hidden = !on || !day.has;
 
   const all = plainDevices();
   const many = all.length > FEW;

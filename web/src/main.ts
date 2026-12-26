@@ -1,9 +1,10 @@
 // Kitchen: offline-first shopping list and pantry.
 import { keyFromAddress, markSeen, onAction, show, undoAdd, whenShown } from "./actions";
 import { announce, paintReply } from "./chat";
+import { forgetDay, onDay } from "./day";
 import { onHouse, refreshHouse } from "./house";
 import { alertsKeep } from "./alerts";
-import { onReminders } from "./reminders";
+import { forgetReminders, onReminders } from "./reminders";
 import { onTimers } from "./timers";
 import { checkStatus, completeSignIn, loadOrigin, kern, replying, loadSignIn, offered, onKernChange, pairFromAddress, pairOffered, signInFromAddress } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
@@ -51,7 +52,16 @@ onAction(() => {
 });
 onNotice(render);
 let waiting = false;
+let who = { member: kern.member, token: kern.token };
 onKernChange(() => {
+  // Someone else signed in here: what was the last person's own goes before anything is drawn.
+  const was = who;
+  who = { member: kern.member, token: kern.token };
+  if (who.member !== was.member || (!who.member && who.token !== was.token)) {
+    forgetReminders();
+    forgetDay();
+    void refreshHouse();
+  }
   render();
   // What Gemmy just did may be a light, or a line on the list: look, rather than wait for the next round.
   const now = replying();
@@ -63,6 +73,7 @@ onKernChange(() => {
 onHouse(render);
 onTimers(render);
 onReminders(render);
+onDay(render);
 onKrogerChange(render);
 whenShown((view) => {
   if (view === "home") void refreshHouse();
