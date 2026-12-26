@@ -2,6 +2,7 @@
 // A tap shows at once, is sent as where the device should end up, and goes back if the house says no. What was last seen
 // is kept on the phone, so Home opens with something on it, and says how old it is when it can't be checked.
 import { kern, turnedDown } from "./kern";
+import { forgetReminders, refreshReminders } from "./reminders";
 import { state } from "./state";
 import { forgetTimers, takeTimers, timerEpoch, type OnBoard } from "./timers";
 
@@ -87,6 +88,7 @@ const ready = (): boolean => !!kern.origin && !!kern.token && !kern.refused && s
 /** Someone else's phone now, or nobody's: nothing of the house stays on it. */
 export function forgetHouse(): void {
   forgetTimers();
+  forgetReminders();
   if (!house.devices.length && !house.at) return;
   Object.assign(house, { ...NONE, status: "asking" });
   house.failed.clear();
@@ -99,6 +101,7 @@ let asking = false;
 export async function refreshHouse(): Promise<void> {
   if (!kern.token) return forgetHouse();
   if (!ready() || asking) return;
+  void refreshReminders();
   asking = true;
   const token = kern.token;
   const asOf = timerEpoch();

@@ -8,7 +8,7 @@
 //   * The kill switch (GET {origin}/v1/status, or a 503 "kill_switch") turns the tab off.
 // Kitchen Brain never sees the device token: it stays on this phone.
 import { api } from "./api";
-import { exchanges, loadChats, newId, saveChats, titleOf, type Chat, type Choice, type Msg, type Source } from "./chats";
+import { exchanges, loadChats, newId, saveChats, titleOf, type Chat, type Choice, type Keep, type Msg, type Source } from "./chats";
 import { readPairing, redeem } from "./kern-pair";
 import { finishSignIn, readReturn, signInPage, startSignIn, type Back } from "./kern-signin";
 import { plain, safeHref } from "./markdown";
@@ -345,6 +345,7 @@ interface ChatReply {
   results?: unknown;
   outcome?: unknown;
   changed?: unknown;
+  remember?: unknown;
   detail?: string;
   code?: string;
 }
@@ -393,6 +394,14 @@ export function readChoices(raw: unknown): Choice[] {
     .slice(0, 8);
 }
 
+export function readKeep(raw: unknown): Keep | undefined {
+  const [k] = list([raw]);
+  const said = text(k?.text);
+  if (!said || !text(k?.kind)) return undefined;
+  const [old] = list([k!.replaces]);
+  return { text: said, kind: text(k!.kind), ...(text(old?.id) && text(old?.text) ? { replaces: { id: text(old!.id), text: text(old!.text) } } : {}) };
+}
+
 function finish(msg: Msg, body: ChatReply): void {
   msg.text = body.reply ?? msg.text;
   msg.mode = body.mode;
@@ -418,6 +427,8 @@ function finish(msg: Msg, body: ChatReply): void {
   const results = readResults(body.results);
   if (results.length) msg.results = results;
   if (typeof body.outcome === "string") msg.outcome = body.outcome;
+  const keep = readKeep(body.remember);
+  if (keep) msg.keep = keep;
   const changed = typeof body.changed === "boolean" ? body.changed : results.length ? results.some(changedSomething) : undefined;
   if (changed !== undefined) msg.changed = changed;
 }
@@ -486,6 +497,26 @@ export function follow(msg: Msg, block: number, words: string): Promise<void> {
   if (!canSend()) return Promise.resolve();
   for (const row of msg.results?.[block]?.rows ?? []) if (row.send === words || row.state === "failed") row.sent = true;
   return send(words);
+}
+
+const keeping = new Set<string>();
+/** "Want me to remember that?" Yes keeps the person's own words; no keeps nothing. */
+export async function keepIt(msg: Msg, yes: boolean): Promise<void> {
+  const k = msg.keep;
+  if (!k || k.answer || keeping.has(msg.id)) return;
+  delete k.failed;
+  if (!yes) k.answer = "no";
+  else {
+    if (!kern.origin || !kern.token) return;
+    keeping.add(msg.id);
+    const body = JSON.stringify({ text: k.text, kind: k.kind, ...(k.replaces ? { replaces: k.replaces.id } : {}) });
+    const ok = await fetch(kern.origin + "/api/v1/me/keep", { method: "POST", headers: headers(), body, cache: "no-store", signal: AbortSignal.timeout(12_000) }).then((r) => r.ok, () => false);
+    keeping.delete(msg.id);
+    if (ok) k.answer = "yes";
+    else k.failed = true;
+    say(ok ? "Gemmy will remember that." : "Couldn't save that.");
+  }
+  changed();
 }
 
 const undoing = new Set<string>();

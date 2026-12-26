@@ -78,7 +78,7 @@ export function openGemmy(): void {
     knows,
     answers,
     heading("This phone"),
-    ...alertSwitch("Timer alerts"),
+    ...alertSwitch("Timer and reminder alerts"),
     rows(
       row("Name", state.me || "Not set", openName),
       row("Kitchen settings", "", openSettings),
@@ -91,10 +91,12 @@ export function openGemmy(): void {
   const slot = { connectors: el("li", { hidden: true }), avrana: el("li", { hidden: true }), calendar: el("li", { hidden: true }), server: el("li", { hidden: true }) };
   links.append(...Object.values(slot));
   connections.append(heading("Connections"), links);
+  const about = rows();
+  const old = el("div", {});
   const facts = rows();
   const docs = rows();
   const talk = rows();
-  knows.append(heading("What Gemmy remembers"), facts, docs, talk);
+  knows.append(heading("What Gemmy remembers"), about, old, facts, docs, talk);
 
   let failed = false;
   const token = kern.token;
@@ -118,6 +120,12 @@ export function openGemmy(): void {
       connections.hidden = false;
       slot.avrana.replaceWith(row("Avrana", l.linked ? "Paired" : "Not paired", openAvrana));
     }),
+    part(api().about(), (a) => {
+      knows.hidden = false;
+      const first = a.text.split("\n")[0]!;
+      about.append(row("About you", a.text ? "" : "Nothing yet", () => openAbout(a.text, a.max, a.withheld), "", first.length > 60 ? first.slice(0, 57).trimEnd() + "…" : first));
+    }),
+    part(api().old(), (items) => items.length && old.replaceChildren(...stillTrue(items))),
     part(api().documents(), (d) => {
       knows.hidden = false;
       docs.append(row("Documents", d.length ? String(d.length) : "None", openDocuments));
@@ -151,6 +159,39 @@ export function openGemmy(): void {
   });
 }
 
+/** What someone wants Gemmy to know every time. Theirs to write and to change. */
+function openAbout(text: string, max: number, withheld = false): void {
+  const box = el("textarea", { value: text, rows: 9, maxLength: max, placeholder: "Allergic to peanuts.\nKeep answers short.\nSam is my brother, in Boise." });
+  const save = el("button", { type: "submit", className: "wide accent" }, "Save");
+  const said = el("p", { className: "small problem", role: "status" });
+  const form = el("form", {}, boxed("What should Gemmy always know?", box), small("The other phone can't see this. It goes along with your questions."), ...(withheld ? [small("Not to your own assistant account though. That one doesn't get it yet.")] : []), save, said);
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    said.textContent = "";
+    void api().setAbout(box.value).then(() => (openGemmy(), notify("Saved")), (e) => ((save.disabled = false), (said.textContent = trouble(e))));
+  };
+  under("About you", form);
+}
+
+/** Old ones, a few at a time: true still, or let go. */
+function stillTrue(items: { id: string; text: string; since: string }[]): Node[] {
+  const list = rows(...items.map((i) => {
+    const settle = (go: Promise<unknown>, words: string): void => void go.then(() => (li.remove(), list.childElementCount || list.previousSibling?.remove(), notify(words)), oops);
+    const li = el("li", { className: "row two still" }, el("span", { className: "rl" }, i.text, el("small", {}, "Since " + since(i.since))),
+      button("do", () => settle(api().stillTrue(i.id), "Kept"), "Yes", `Yes, still true: ${i.text}`),
+      button("do", () => settle(api().forget(i.id), "Forgot that"), "Forget", `Forget: ${i.text}`));
+    return li;
+  }));
+  return [el("p", { className: "small pad" }, "Still true?"), list];
+}
+
+/** "Dec 26", with the year when it isn't this one. */
+const since = (at: string): string => {
+  const d = new Date(at);
+  return d.toLocaleDateString("en", { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+};
+
 /** What it keeps, in words. Tap one to forget it. */
 function remembered(list: HTMLUListElement, items: Remembered[], all = false): void {
   const cut = all || items.length <= SHOWN + 1 ? items : items.slice(0, SHOWN);
@@ -159,7 +200,7 @@ function remembered(list: HTMLUListElement, items: Remembered[], all = false): v
       const li = row(i.content, "", () => {
         const forget = (): void => void api().forget(i.id).then(() => (remembered(list, items.filter((x) => x.id !== i.id), all), notify("Forgot that")), oops);
         openMenu(li.querySelector("button")!, [{ label: "Forget", act: forget, cls: "danger" }], "Remembered");
-      }, "", i.scope === "household" ? "The household" : "Only you");
+      }, "", (i.scope === "household" ? "The household" : "Only you") + (i.createdAt ? `, since ${since(i.createdAt)}` : ""));
       li.querySelector("button")!.ariaHasPopup = "menu";
       return li;
     }),

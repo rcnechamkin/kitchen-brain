@@ -481,6 +481,11 @@ h3 { margin: 0; font-size: 1.25rem; font-weight: 700; letter-spacing: -.01em; ov
 .note { margin: 0; padding-top: 8px; font: 400 .9375rem/1.25rem var(--sans); color: var(--soft); }
 .ans .accent, .ans .wide { margin-top: 12px; }
 .ans .yesno .accent { margin-top: 12px; }
+.keeps { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); }
+.keeps .yesno { display: flex; gap: 8px; margin-top: 12px; }
+.ans .keeps .yesno button { flex: 1; margin-top: 0; }
+.keeps .line { margin-top: 4px; }
+.keeps small { display: block; margin-top: 2px; font-size: .9375rem; }
 .ans .accent:disabled, .ans .wide:disabled { opacity: .4; }
 .sources { padding-top: 12px; }
 .sources li::after { display: none; }
@@ -529,8 +534,9 @@ h3 { margin: 0; font-size: 1.25rem; font-weight: 700; letter-spacing: -.01em; ov
 .pairing .newaisle input { padding-right: 14px; }
 .boxed { display: block; margin-top: 14px; font-size: .9375rem; color: var(--soft); }
 .boxed input { display: block; width: 100%; min-height: 48px; margin-top: 6px; padding: 0 14px; border: 1.5px solid var(--control); border-radius: var(--cut); outline: 0; background: var(--raised); color: var(--ink); font: 400 1rem var(--sans); }
-.boxed input:focus { border-color: var(--ink); }
-.boxed input::placeholder { color: var(--soft); }
+.boxed textarea { display: block; width: 100%; margin-top: 6px; padding: 12px 14px; border: 1.5px solid var(--control); border-radius: var(--cut); outline: 0; background: var(--raised); color: var(--ink); font: 400 1rem/1.45 var(--sans); resize: vertical; }
+.boxed input:focus, .boxed textarea:focus { border-color: var(--ink); }
+.boxed input::placeholder, .boxed textarea::placeholder { color: var(--soft); }
 .panel form .accent { margin-top: 18px; }
 .link.shut { padding: 0 20px 0 0; color: var(--soft); font-weight: 600; }
 .sheethead .shut + h3 { flex: 1; }
@@ -609,6 +615,11 @@ h3 { margin: 0; font-size: 1.25rem; font-weight: 700; letter-spacing: -.01em; ov
 .entry .st { min-width: 0; text-align: right; overflow-wrap: anywhere; }
 /* What's on now, or what's for dinner. */
 .card { position: relative; border-radius: var(--wall); padding: 16px; background: var(--card); overflow: hidden; }
+.dues { display: grid; gap: 2px; border-radius: var(--wall); overflow: hidden; }
+.dues:empty { display: none; }
+.dues:not(:empty) { margin-bottom: 10px; }
+.dues .card { border-radius: 0; }
+.dues .pill { flex: none; }
 .cardtop { display: flex; align-items: center; gap: 12px; }
 .card .big { margin: 0; font-size: 1.5rem; line-height: 1.875rem; font-weight: 700; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .card .st + .big, .card .big + .st { margin-top: 2px; }

@@ -84,6 +84,7 @@ export interface Remembered {
   content: string;
   scope: string;
   kind: string;
+  createdAt?: string;
 }
 
 export interface Conn {
@@ -116,6 +117,11 @@ export function meApi(conn: Conn) {
       const { items } = await call<{ items: Remembered[] }>("GET", "/api/v1/memory?limit=100");
       return items.filter((i) => i.scope === "household" || i.scope === "personal:" + member);
     },
+    about: (): Promise<{ text: string; max: number; withheld?: boolean }> => call("GET", "/api/v1/me/about"),
+    setAbout: (text: string): Promise<{ text: string }> => call("PUT", "/api/v1/me/about", { text }),
+    /** Memories nobody has looked at in months. */
+    old: async (): Promise<{ id: string; text: string; since: string }[]> => (await call<{ items: { id: string; text: string; since: string }[] }>("GET", "/api/v1/me/old")).items ?? [],
+    stillTrue: (id: string): Promise<unknown> => call("POST", "/api/v1/me/old/" + encodeURIComponent(id)),
     forget: (id: string): Promise<unknown> => call("DELETE", "/api/v1/memory/" + encodeURIComponent(id)),
     async forgetConversations(): Promise<number> {
       return (await call<{ scrubbed: number }>("DELETE", "/api/v1/me/conversations")).scrubbed;
