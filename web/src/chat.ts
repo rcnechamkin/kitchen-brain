@@ -397,7 +397,7 @@ export function announce(what: string): void {
 }
 
 /** Only on a phone where nothing was ever asked: three things that work, as they'd be typed. */
-const STARTERS = ["turn off the living room lights", "add oat milk and bread", "what can we make tonight"];
+const STARTERS = ["What can we make tonight?", "Remind me to water the plants at 6", "Add oat milk and bread"];
 
 function starters(): HTMLElement {
   const rows = STARTERS.map((s) => {

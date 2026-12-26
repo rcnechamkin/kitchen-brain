@@ -21,7 +21,8 @@ import { flipStore, storesLabel, usualStores } from "./stores";
 import { sync } from "./sync";
 import type { Aisle, Category, Entry, ItemPatch, ItemStats, ListSummary, PantrySort, Settings, Staple } from "./types";
 
-const dialog = el("dialog", { id: "sheet" });
+const dialog = el("dialog", { id: "sheet", tabIndex: -1 });
+dialog.setAttribute("aria-labelledby", "sheettitle");
 document.body.append(dialog);
 dialog.onclick = (event) => {
   if (event.target === dialog) close(); // tap outside
@@ -262,11 +263,14 @@ function itemFields(item: ItemFacts, reopen: () => void = close): HTMLElement[] 
 export function open(title: string, ...body: Node[]): HTMLElement {
   // In the Gemmy place the way out is at the top left, like its own screens.
   const left = state.view === "kern";
-  const out = button("link" + (left ? " shut" : ""), close, left ? "Close" : "Done");
-  const headRow = draggable(el("div", { className: "sheethead" }, ...(left ? [out, el("h3", {}, title)] : [el("h3", {}, title), out])));
+  const out = button("link" + (left ? " shut" : ""), close, "Close"); // every sheet: "Done" is for things you did
+  const headRow = draggable(el("div", { className: "sheethead" }, ...(left ? [out, el("h3", { id: "sheettitle" }, title)] : [el("h3", { id: "sheettitle" }, title), out])));
   const same = dialog.querySelector("h3")?.textContent === title;
   dialog.replaceChildren(headRow, ...body);
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    dialog.showModal();
+    dialog.focus({ preventScroll: true });
+  }
   if (!same) dialog.scrollTop = 0; // another sheet starts at its top; the same one redrawn stays put
   return headRow;
 }
@@ -478,7 +482,7 @@ export function openSettings(): void {
     }).catch(() => (download.textContent = "Couldn't download. Try again."));
   }, "Download a copy of everything");
   const gemmy: Node[] = kern.origin
-    ? [el("h4", {}, "Gemmy"), el("ul", { className: "choices" }, opener("Gemmy", !kern.token ? "Not paired" : kern.off ? "Switched off" : "Paired", () => (close(), openGemmy())))]
+    ? [el("ul", { className: "choices" }, opener("Gemmy settings", !kern.token ? "Not paired" : kern.off ? "Switched off" : "Memory, connections", () => (close(), openGemmy())))]
     : [];
   const group = select([["az", "A to Z"], ["aisle", "Aisle"], ["category", "Category"]], state.pantrySort, (v) => sortPantry(v as PantrySort));
   const waiting = state.queue.length;
@@ -513,8 +517,10 @@ export function openSettings(): void {
   const shownCount = state.lists.length - state.settings.hiddenStores.filter((id) => state.lists.some((l) => l.id === id)).length;
   open(
     "Settings",
+    ...gemmy,
     el("h4", {}, "This phone"),
     field("Your name", me),
+    ...(kern.token ? alertSwitch("Timer and reminder alerts") : []),
     field("Household key", key),
     el("h4", {}, "Look"),
     field("Colors", colors),
@@ -538,7 +544,6 @@ export function openSettings(): void {
       opener("Aisles", String(state.aisles.length), () => openAisles(again)),
       opener("Categories", String(state.categories.length), () => openCategories(again)),
     ),
-    ...gemmy,
     ...krogerPart,
     el("h4", {}, "Data"),
     syncLine,
@@ -632,7 +637,7 @@ export function openKitchen(): void {
   body.push(scanSection(openKitchen), receipts);
 
   body.push(button("wide", openSettings, "Settings"));
-  open("Kitchen", ...body);
+  open("History and sets", ...body);
   void receiptsWaiting().then((n) => {
     if (n > 0) receipts.append(button("wide", () => void openReceipts(openKitchen), `Receipts to check (${n})`));
   });

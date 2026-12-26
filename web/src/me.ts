@@ -4,14 +4,15 @@
 import { alertsStop } from "./alerts";
 import { setMe, show } from "./actions";
 import { clearChats, kern, signIn, turnedDown, unpair } from "./kern";
-import { button, el } from "./dom";
+import { button, el, icon } from "./dom";
 import { httpsAddress, ifThere, MAX_FILE, meApi, Refused, trouble, type Connector, type Doc, type Remembered } from "./me-api";
 import { openMenu } from "./menu";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
-import { closePanel, openPanel, showingPanel, type Panel } from "./panel";
+import { closePanel, openPanel, panel, showingPanel, type Panel } from "./panel";
 import { alertSwitch, field, openSettings } from "./sheet";
 import { state } from "./state";
+import type { View } from "./types";
 
 const api = (): ReturnType<typeof meApi> => meApi(kern);
 const oops = (e: unknown): void => notify(trouble(e));
@@ -37,15 +38,36 @@ function toggle(label: string, on: boolean, set: (want: boolean) => Promise<unkn
 }
 
 /** A row that opens something, with a word at the end. */
-function row(label: string, end: string, go: () => void, cls = "", sub = ""): HTMLLIElement {
+function row(label: string, end: string, go: () => void, cls = "", sub = "", dots = false): HTMLLIElement {
   const text = el("span", { className: "rl" }, label, ...(sub ? [el("small", {}, sub)] : []));
   const b = button("choice " + cls, go, text, [label, sub, end].filter(Boolean).join(" "));
   if (end) b.append(el("span", { className: "state" }, end));
+  if (dots) {
+    const more = icon("more");
+    more.classList.add("dots3");
+    b.append(more);
+    b.ariaHasPopup = "menu";
+  }
   return el("li", { className: sub ? "row two" : "row" }, b);
 }
 
 /** A screen under Settings, with Back at the top left. */
 const under = (title: string, ...body: Node[]): Panel => openPanel({ title, back: "Back", goBack: openGemmy, body: el("div", { className: "panel" }, ...body) });
+
+/** Asked before something that can't be taken back. */
+const sure = (title: string, words: string, does: string, act: (b: HTMLButtonElement) => void): Panel => {
+  const b = button("wide danger", () => act(b), does);
+  return under(title, el("p", { className: "review" }, words), b);
+};
+
+/** Where Settings was opened from, to go back there. */
+let from: View | null = null;
+const leave = (): void => {
+  const to = from;
+  from = null;
+  closePanel();
+  if (to) show(to);
+};
 
 /** Rows shown before "N more". */
 const SHOWN = 4;
@@ -61,11 +83,14 @@ const openUnpair = (): Panel =>
   );
 
 export function openGemmy(): void {
-  if (state.view !== "kern") show("kern");
+  if (state.view !== "kern") {
+    from = state.view;
+    show("kern");
+  } else if (!panel()) from = null;
   const body = el("div", { className: "panel" });
-  const mine = openPanel({ title: "Settings", back: "Close", goBack: closePanel, body });
+  const mine = openPanel({ title: "Gemmy settings", back: "Close", goBack: leave, body });
   if (!kern.token) return void body.append(pairingForm());
-  if (kern.refused) return void body.append(pairingForm(), heading("This phone"), rows(row("Kitchen settings", "", openSettings), row("Unpair this phone", "", openUnpair, "danger")));
+  if (kern.refused) return void body.append(pairingForm(), heading("This phone"), rows(row("All settings", "", openSettings), row("Unpair this phone", "", openUnpair, "danger")));
 
   const connections = el("div", { hidden: true });
   const knows = el("div", { hidden: true });
@@ -74,14 +99,14 @@ export function openGemmy(): void {
   body.append(
     ...(kern.off ? [soft("Gemmy is switched off.")] : []),
     wait,
-    connections,
     knows,
+    connections,
     answers,
     heading("This phone"),
     ...alertSwitch("Timer and reminder alerts"),
     rows(
       row("Name", state.me || "Not set", openName),
-      row("Kitchen settings", "", openSettings),
+      row("All settings", "", openSettings),
       row("Unpair this phone", "", openUnpair, "danger"),
     ),
   );
@@ -134,7 +159,7 @@ export function openGemmy(): void {
       answers.hidden = false;
       answers.append(
         heading("How it answers"),
-        toggle("Cloud for my questions", me.cloudOptIn, (v) => api().setCloud(v), (on) => (on ? "Gemmy can use the cloud for your questions" : "Gemmy keeps your questions at home")),
+        toggle("Send my questions to the cloud", me.cloudOptIn, (v) => api().setCloud(v), (on) => (on ? "Gemmy can use the cloud for your questions" : "Gemmy keeps your questions at home")),
         ...(typeof me.personalProvider === "boolean"
           ? [toggle("Use my own assistant account", me.personalProvider, (v) => api().setPersonal(v), (on) => (on ? "Your own account answers you now" : "Your own account is off"))]
           : []),
@@ -143,11 +168,14 @@ export function openGemmy(): void {
     part(Promise.all([api().get(), api().remembered()]), ([me, kept]) => {
       knows.hidden = false;
       const forget = row("Forget our conversations", "", () => {
-        void api().forgetConversations().then((n) => {
-          clearChats();
-          forget.querySelector("button")!.disabled = true;
-          notify(n === 1 ? "Forgot one message" : `Forgot ${n} messages`);
-        }, oops);
+        sure("Forget our conversations", "Your chats with Gemmy are deleted, here and on the server. What Gemmy remembers stays.", "Forget them", (b) => {
+          b.disabled = true;
+          void api().forgetConversations().then((n) => {
+            clearChats();
+            openGemmy();
+            notify(n === 1 ? "Forgot one message" : `Forgot ${n} messages`);
+          }, (e) => ((b.disabled = false), oops(e)));
+        });
       }, "danger");
       forget.querySelector("button")!.disabled = kept.conversationTurns === 0 && !kern.chats.length;
       talk.append(forget);
@@ -178,9 +206,9 @@ function openAbout(text: string, max: number, withheld = false): void {
 function stillTrue(items: { id: string; text: string; since: string }[]): Node[] {
   const list = rows(...items.map((i) => {
     const settle = (go: Promise<unknown>, words: string): void => void go.then(() => (li.remove(), list.childElementCount || list.previousSibling?.remove(), notify(words)), oops);
+    const forget = button("wide", () => openMenu(forget, [{ label: "Forget it", act: () => settle(api().forget(i.id), "Forgot that"), cls: "danger" }], i.text), "Forget", `Forget: ${i.text}`);
     const li = el("li", { className: "row two still" }, el("span", { className: "rl" }, i.text, el("small", {}, "Since " + since(i.since))),
-      button("do", () => settle(api().stillTrue(i.id), "Kept"), "Yes", `Yes, still true: ${i.text}`),
-      button("do", () => settle(api().forget(i.id), "Forgot that"), "Forget", `Forget: ${i.text}`));
+      button("wide", () => settle(api().stillTrue(i.id), "Kept"), "Yes", `Yes, still true: ${i.text}`), forget);
     return li;
   }));
   return [el("p", { className: "small pad" }, "Still true?"), list];
@@ -200,8 +228,7 @@ function remembered(list: HTMLUListElement, items: Remembered[], all = false): v
       const li = row(i.content, "", () => {
         const forget = (): void => void api().forget(i.id).then(() => (remembered(list, items.filter((x) => x.id !== i.id), all), notify("Forgot that")), oops);
         openMenu(li.querySelector("button")!, [{ label: "Forget", act: forget, cls: "danger" }], "Remembered");
-      }, "", (i.scope === "household" ? "The household" : "Only you") + (i.createdAt ? `, since ${since(i.createdAt)}` : ""));
-      li.querySelector("button")!.ariaHasPopup = "menu";
+      }, "", (i.scope === "household" ? "The household" : "Only you") + (i.createdAt ? `, since ${since(i.createdAt)}` : ""), true);
       return li;
     }),
     ...(items.length > cut.length ? [row(`${items.length - cut.length} more`, "", () => remembered(list, items, true), "accentrow")] : []),
@@ -225,10 +252,10 @@ const STATE: Record<Connector["state"], string> = { on: "On", off: "Off", needs_
 const stateOf = (c: Connector): string => (c.state === "on" && c.name !== "Web search" ? "Connected" : (STATE[c.state] ?? ""));
 
 function openConnection(c: Connector): void {
-  const remove = button("wide danger", () => {
-    remove.disabled = true;
-    void api().removeConnector(c.id).then(() => (openGemmy(), notify(`${c.name} removed`)), (e) => ((remove.disabled = false), oops(e)));
-  }, "Remove");
+  const remove = button("wide danger", () => void sure(`Remove ${c.name}`, "Gemmy won't be able to use it. You can add it again.", "Remove", (b) => {
+    b.disabled = true;
+    void api().removeConnector(c.id).then(() => (openGemmy(), notify(`${c.name} removed`)), (e) => ((b.disabled = false), oops(e)));
+  }), "Remove");
   const tools = c.tools ?? [];
   const broken = c.state === "error" || c.state === "needs_setup";
   under(
@@ -300,7 +327,7 @@ function openAddServer(): void {
   addForm(
     "Add a server",
     "Add it",
-    [boxed("Name", name), boxed("MCP address", url), boxed("Token", token), small("Only add ones you trust.")],
+    [boxed("Name", name), boxed("Server address", url), boxed("Token or key", token), small("Only add ones you trust.")],
     () => {
       const at = httpsAddress(url.value);
       const key = token.value.trim();
@@ -404,10 +431,11 @@ function openDocuments(): void {
 
 function docRow(d: Doc, gone: () => void): HTMLLIElement {
   const title = d.title.replace(/^upload:/, ""); // what a file sent without a title is called
+  const del = button("do", () => openMenu(del, [{ label: "Delete it", act: () => void api().removeDocument(d.id).then(() => (gone(), notify(`${title} deleted`)), oops), cls: "danger" }], title), "Delete", "Delete " + title);
   return el(
     "li",
     { className: "row two" },
     el("span", { className: "rl" }, title, el("small", {}, d.scope === "household" ? "The household" : "Only you")),
-    button("do", () => void api().removeDocument(d.id).then(() => (gone(), notify(`${title} deleted`)), oops), "Delete", "Delete " + title),
+    del,
   );
 }

@@ -45,7 +45,11 @@ function mirror(name: string, next: StockState): void {
 /** In the cart, or back out of it. Ticking it here takes it off the other store's list.
  *  A line shown at this store from another store's list is ticked on its own list, and
  *  stays in this store's cart. */
-export function toggle(entry: Entry): void {
+/** The line as it is now. A sync swaps every line for a new copy, and a row or sheet may still be holding the old one. */
+export const lineNow = (entry: Entry): Entry => Object.values(state.entries).flat().find((e) => e.id === entry.id) ?? entry;
+
+export function toggle(line: Entry): void {
+  const entry = lineNow(line);
   entry.checked = !entry.checked;
   entry.checkedAt = entry.checked ? new Date().toISOString() : null;
   entry.checkedBy = entry.checked ? (state.me ?? "") : "";
@@ -162,7 +166,8 @@ export function pickUp(name: string): void {
 }
 
 /** Take a line off the list. Straight after adding it, this is an undo; later, we don't need it. */
-export function removeEntry(entry: Entry): void {
+export function removeEntry(line: Entry): void {
+  const entry = lineNow(line);
   const listId = listOf(entry);
   if (listId && !entry.checked) {
     notify("Removed " + lower(entry.name), () => {
@@ -176,7 +181,8 @@ export function removeEntry(entry: Entry): void {
   commit({ op: "del", id: entry.id });
 }
 
-export function editEntry(entry: Entry, patch: EntryPatch): void {
+export function editEntry(line: Entry, patch: EntryPatch): void {
+  const entry = lineNow(line);
   if (patch.quantity !== undefined) entry.quantity = patch.quantity;
   if (patch.note !== undefined) entry.note = patch.note;
   if (patch.listId !== undefined) {
@@ -192,7 +198,8 @@ export const otherList = (listId?: string): string | undefined =>
   state.lists.length === 2 ? state.lists.find((l) => l.id !== listId)?.id : undefined;
 
 /** Swipe "Move": to the other store, with a way back. */
-export function moveEntry(entry: Entry, to?: string): void {
+export function moveEntry(line: Entry, to?: string): void {
+  const entry = lineNow(line);
   const from = listOf(entry);
   const target = to ?? otherList(from);
   if (!from || !target) return;
