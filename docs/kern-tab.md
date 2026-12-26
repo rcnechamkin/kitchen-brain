@@ -38,6 +38,19 @@ change, and one change at a time, always where it should end up (`on`, `off`, `b
 never a toggle. Read when Home opens, every 10 s while it shows, and after Gemmy answers. A 404 (an older kern-core) hides
 the house. What was last seen is kept on the phone and forgotten when the phone is unpaired.
 
+### Reminders
+
+`web/src/reminders.ts` (kern-core ADR-0043). Set in words ("remind me to call the vet tomorrow at 9"), kept by the server, sent to
+that person's phones when due. Home asks with the house: `GET /api/v1/reminders` gives `items: [{id, text, at, told}]`. Due
+ones sit at the top until "Done"; the rest are the Reminders row. Done and Delete are `DELETE /api/v1/reminders/{id}`; Undo is
+`POST {text, at}`. A server without the route shows nothing.
+
+### "Want me to remember that?"
+
+A reply may carry `remember: {text, kind, replaces?: {id, text}}`: something lasting the person just said. It's drawn under the
+reply with the exact words. "Remember it" sends `POST /api/v1/me/keep {text, kind, replaces?: id}`; "No thanks" sends nothing.
+Nothing is kept without that tap. The answer stays with the chat on the phone (`Msg.keep`).
+
 ### Timers
 
 `web/src/timers.ts`. The speaker keeps and rings them (kern-core ADR-0041), so a timer set by voice shows here and one set here
@@ -275,6 +288,8 @@ Each part is asked for on its own and shown only if the server has it. "Doesn't 
 | Avrana | `GET/PUT {"token"}/DELETE /api/v1/me/media-link`; `PUT /api/v1/me/media-link/voice {"enabled"}`, shown only when GET has `voice`. Hidden when `configured` is false |
 | Documents | `GET /api/v1/knowledge`, `POST /api/v1/knowledge/upload?filename=&title=&scope=` (the file as the body, 25 MB), `DELETE /api/v1/knowledge/{id}`. Just you unless "Share with the household" is on |
 | How it answers | `GET/PUT /api/v1/me/settings`: `cloudOptIn`, and `personalProvider` only when the server sends it |
+| About you | `GET/PUT /api/v1/me/about {"text"}`, up to `max`. `withheld` means their own assistant account isn't sent it, and the page says so |
+| Still true? | `GET /api/v1/me/old`, `POST /api/v1/me/old/{id}` for yes, the usual delete for Forget |
 | What it knows | `/api/v1/me/remembered`, `/api/v1/memory`, `DELETE /api/v1/me/conversations` |
 
 - Calendar addresses and tokens go up once in a request body, are never shown again and never kept on the phone.
@@ -308,5 +323,5 @@ Each part is asked for on its own and shown only if the server has it. "Doesn't 
 - `GET /v1/status` says `listen` and `alerts`. The mic button and the alert switches show only when true and the browser can.
 - Mic: the phone records up to a minute, makes a 16 kHz mono WAV and posts it to `/api/v1/listen`. Send sends the words as a normal
   message; if the minute runs out they land in the box. Cancel, closing the window or leaving the app drops the recording.
-- Alerts: "Alert this phone too" in the timer sheet and "Timer alerts" in Gemmy's settings subscribe with `POST /api/v1/push`
+- Alerts: "Alert this phone too" in the timer sheet and "Timer and reminder alerts" in Gemmy's settings subscribe with `POST /api/v1/push`
   (`alerts.ts`); `sw/sw.ts` shows them. iPhones need the Home Screen app. Signing in again re-subscribes, unpairing ends them.

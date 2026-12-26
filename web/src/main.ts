@@ -3,6 +3,7 @@ import { keyFromAddress, markSeen, onAction, show, undoAdd, whenShown } from "./
 import { announce, paintReply } from "./chat";
 import { onHouse, refreshHouse } from "./house";
 import { alertsKeep } from "./alerts";
+import { onReminders } from "./reminders";
 import { onTimers } from "./timers";
 import { checkStatus, completeSignIn, loadOrigin, kern, replying, loadSignIn, offered, onKernChange, pairFromAddress, pairOffered, signInFromAddress } from "./kern";
 import { onKrogerChange, refreshKroger } from "./kroger";
@@ -61,6 +62,7 @@ onKernChange(() => {
 }, paintReply, announce);
 onHouse(render);
 onTimers(render);
+onReminders(render);
 onKrogerChange(render);
 whenShown((view) => {
   if (view === "home") void refreshHouse();

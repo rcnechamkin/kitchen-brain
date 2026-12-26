@@ -4,7 +4,7 @@
 // The design: docs/kern-tab.md, "The thread".
 import { exchanges, type Chat, type Choice, type Exchange, type Msg, type Source, type Turn } from "./chats";
 import { button, el, icon } from "./dom";
-import { answer, canRetry, canSend, chat, choose, crossStep, deleteChat, follow, isUndoing, kern, newChat, openChat, retry, send, undo, check, failedButton, openQuestion } from "./kern";
+import { answer, canRetry, canSend, chat, choose, crossStep, deleteChat, follow, isUndoing, keepIt, kern, newChat, openChat, retry, send, undo, check, failedButton, openQuestion } from "./kern";
 import { degradedNote } from "./kern-note";
 import { plain, render as markdown } from "./markdown";
 import { openMenu, type MenuAction } from "./menu";
@@ -198,6 +198,23 @@ function confirmation(msg: Msg, live: boolean): Node[] {
   return [el("p", { className: "ask19" }, c.question), group];
 }
 
+/** "Want me to remember that?", with the words it would keep. Nothing is kept until yes. */
+function keeps(msg: Msg, live: boolean): Node[] {
+  const k = msg.keep!;
+  if (k.answer === "yes") return [el("p", { className: "line soft" }, "Gemmy will remember that.")];
+  if (k.answer || !live) return [];
+  const q = "Want me to remember that?";
+  const yes = offline(button("accent", () => void keepIt(msg, true), "Remember it", `Remember it: ${k.text}`));
+  const no = button("wide", () => void keepIt(msg, false), "No thanks");
+  return [
+    el("div", { className: "keeps", role: "group", ariaLabel: q },
+      el("p", { className: "ask19" }, q),
+      el("p", { className: "line soft" }, `“${k.text}”`, ...(k.replaces ? [el("small", {}, `Instead of “${k.replaces.text}”`)] : [])),
+      ...(k.failed ? [el("p", { className: "small problem", role: "status" }, "Couldn't save that. Try again.")] : []),
+      el("div", { className: "yesno" }, yes, no)),
+  ];
+}
+
 /** Which one? Full-width rows; once tapped, only the one chosen stays. */
 function picks(msg: Msg, live: boolean): HTMLElement {
   const row = (c: Choice, tap: boolean): HTMLElement => {
@@ -290,6 +307,7 @@ function reply(turn: Turn, live: boolean): Node[] {
     out.push(offline(button("wide check", () => void retry(turn.mine, true), "Use the API instead")), el("p", { className: "note" }, "That one costs a little."));
   }
   if (msg.status === "cut" || msg.status === "stopped") out.push(...failure(turn, live));
+  if (msg.keep) out.push(...keeps(msg, live));
   return out;
 }
 

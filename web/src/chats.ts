@@ -31,6 +31,16 @@ export interface Choice {
   detail?: string;
 }
 
+/** Something lasting the person said. Gemmy asks before it's kept. */
+export interface Keep {
+  text: string;
+  kind: string;
+  /** What it would take the place of. */
+  replaces?: { id: string; text: string };
+  answer?: "yes" | "no";
+  failed?: boolean;
+}
+
 export interface Msg {
   id: string;
   who: "me" | "kern";
@@ -57,6 +67,8 @@ export interface Msg {
   results?: Result[];
   /** Gemmy's only: how the turn went, in the server's one word: done, partial, failed, asked or answered. */
   outcome?: string;
+  /** Gemmy's only: "Want me to remember that?" */
+  keep?: Keep;
   /** Gemmy's only: whether this turn changed something. Absent = the server didn't say, so assume it may have. */
   changed?: boolean;
   /** The choice that was tapped. */

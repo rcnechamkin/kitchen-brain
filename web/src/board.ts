@@ -6,6 +6,7 @@ import { kern } from "./kern";
 import { allOff, house, isLight, lit, minutesLeft, refreshHouse, tap, type Device } from "./house";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
+import { dueWords, finishReminder, isDue, reminders, restoreReminder, type Reminder } from "./reminders";
 import { alertSwitch, close as closeSheet, field, open as openSheet } from "./sheet";
 import { shownLists, state } from "./state";
 
@@ -285,12 +286,35 @@ function openTimer(): void {
   );
 }
 
+// ---- reminders ---------------------------------------------------------------------------------
+
+function tickOff(r: Reminder): void {
+  void finishReminder(r).then((ok) => notify(ok ? "Done" : "Couldn't tick that off. Try again.", ok ? () => void restoreReminder(r).then((back) => back || notify("Couldn't put that back.")) : undefined));
+}
+
+/** The ones whose time has come, until they're ticked off. */
+function dueCards(): Node[] {
+  return reminders.items.filter((r) => isDue(r)).map((r) =>
+    el("div", { className: "card due" }, el("div", { className: "cardtop" }, el("div", { className: "g" }, el("p", { className: "big" }, r.text), el("p", { className: "st" }, dueWords(r.at))), button("pill accent", () => tickOff(r), "Done", `Done: ${r.text}`))),
+  );
+}
+
+function openReminders(): void {
+  const list = el("ul", { className: "rows" }, ...reminders.items.map((r) => {
+    const li = el("li", { className: "row two" }, el("span", { className: "rl" }, r.text, el("small", {}, dueWords(r.at))),
+      button("do", () => (tickOff(r), li.remove(), list.childElementCount || closeSheet()), isDue(r) ? "Did it" : "Delete", `${isDue(r) ? "Did it" : "Delete"}: ${r.text}`));
+    return li;
+  }));
+  openSheet("Reminders", list, el("p", { className: "small" }, "To add one, tell Gemmy: “remind me to call Mom tomorrow at 5”."));
+}
+
 // ---- the page ------------------------------------------------------------------------------------
 
 const old = el("div", { className: "strip", role: "status", hidden: true });
+const due = el("div", { className: "dues" });
 const running = el("div", { className: "clocks" });
 const spot = el("div", { className: "now" });
-const top = el("div", { className: "spot" }, running, spot);
+const top = el("div", { className: "spot" }, due, running, spot);
 const group = (title: string): { node: HTMLElement; tiles: HTMLElement; end: HTMLElement } => {
   const end = el("span", {});
   const grid = el("div", { className: "tiles" });
@@ -315,6 +339,11 @@ function place(name: string, words: string, go: () => void): HTMLElement {
   return b;
 }
 
+function nextOne(): string {
+  const [r] = reminders.items.filter((x) => !isDue(x));
+  return r ? `${r.text}. ${dueWords(r.at)}` : "";
+}
+
 function kitchenTiles(): Node[] {
   const main = mainStore() && shownLists().some((l) => l.id === mainStore()!.id) ? mainStore()! : shownLists()[0];
   const open = main ? (state.entries[main.id] ?? []).filter((e) => !e.checked).length + alsoHere(state.entries, state.lists, main.id).length : 0;
@@ -325,6 +354,7 @@ function kitchenTiles(): Node[] {
   return [
     ...(main ? [place(main.name, open ? `${open} to buy` : "Nothing to buy", () => show("list", main.id))] : []),
     ...(timers.has && kern.token && !kern.refused ? [place("Timer", timers.ready ? "Set one" : "Speaker's offline", openTimer)] : []),
+    ...(kern.token && reminders.items.some((r) => !isDue(r)) ? [place("Reminders", nextOne(), openReminders)] : []),
     place("Tonight", picked ? picked.name : ready ? `${ready} ready to make` : "Nothing picked", () => show("tonight")),
     place("Pantry", short || "Nothing low", () => show("pantry")),
   ];
@@ -369,6 +399,7 @@ function spotCard(): Node[] {
 
 let spotLook = "";
 let kitchenLook = "";
+let dueLook = "";
 
 export function updateBoard(): void {
   const paired = !!kern.origin && !!kern.token && !kern.refused;
@@ -396,11 +427,15 @@ export function updateBoard(): void {
   for (const id of clocks.keys()) if (!ticking.some((t) => t.id === id)) clocks.delete(id);
   if (ticking.length && !beat) beat = window.setInterval(count, 1000);
 
+  const owed = paired ? JSON.stringify(reminders.items.filter((r) => isDue(r))) : "";
+  if (owed !== dueLook) fill(due, paired ? dueCards() : []);
+  dueLook = owed;
+
   const look = JSON.stringify([ticking.length > 0, kern.origin, kern.token, kern.refused, kern.signIn, house.status, here.filter((d) => d.playing).map((d) => [d, minutesLeft(d)]), state.tonight, state.lists.length]);
   // The sign-in form is typed in: never swapped for a copy of itself.
   if (look !== spotLook) fill(spot, spotCard());
   spotLook = look;
-  const k = JSON.stringify([timers.has, timers.ready, paired, state.entries, state.lists, state.tonight, state.settings.hiddenStores, state.pantry.map((p) => p.state)]);
+  const k = JSON.stringify([timers.has, timers.ready, paired, state.entries, state.lists, state.tonight, state.settings.hiddenStores, state.pantry.map((p) => p.state), nextOne()]);
   if (k !== kitchenLook) fill(kitchen.tiles, kitchenTiles());
   kitchenLook = k;
 }

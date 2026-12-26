@@ -1,4 +1,4 @@
-// Timer alerts on this phone, even with the app closed: the phone's own push service carries them, encrypted.
+// Timer and reminder alerts on this phone, even with the app closed: the phone's own push service carries them, encrypted.
 // sw/sw.ts shows them.
 import { kern } from "./kern";
 
