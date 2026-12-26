@@ -56,7 +56,7 @@ export function openCalendar(): void {
   const about = (e: Happening): string[] => [e.location ?? "", many ? (names.get(e.from) ?? "") : ""].filter(Boolean);
   openSheet(
     "Calendar",
-    ...(missed.length ? [el("p", { className: "review" }, `Couldn't check ${named(missed)}. Something may be missing.`)] : []),
+    ...(missed.length ? [el("p", { className: "review" }, `Couldn't check ${named(missed)}.`)] : []),
     ...(isOld() && day.eventsAt ? [el("p", { className: "review" }, checked())] : []),
     ...days.flatMap(({ day: name, items }) => [
       el("h4", {}, name),

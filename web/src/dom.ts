@@ -38,6 +38,7 @@ const ICONS = {
   pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
   warn: '<path d="M12 4l9 16H3zM12 10v5M12 17.500h.01"/>',
   more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+  next: '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   down: '<path d="M12 5v13.5M6 13l6 6 6-6"/>',
   copy: '<path d="M9 9h11v11H9z"/><path d="M15 6V4H4v11h2"/>',
@@ -52,3 +53,10 @@ export function icon(name: IconName): HTMLSpanElement {
 
 /** The part of the page that scrolls: between the header and the box at the bottom, so those never move. */
 export const toTop = (): void => document.getElementById?.("view")?.scrollTo(0, 0);
+
+/** At the end of a row that opens something. */
+export const chevron = (): HTMLElement => {
+  const i = icon("next");
+  i.classList.add("chev");
+  return i;
+};

@@ -34,7 +34,7 @@ test("the words come back, or why not", async () => {
   answer = json({ code: "failed" }, 502);
   assert.match((await words(wav) as { said: string }).said, /Try again/);
   answer = () => Promise.reject(new Error("gone"));
-  assert.deepEqual(await words(wav), { said: "Couldn't reach Gemmy." });
+  assert.deepEqual(await words(wav), { said: "Couldn't reach Gemmy. Try again." });
   assert.equal(await words(wav, () => false), null, "cancelled meanwhile: nothing is said");
 });
 

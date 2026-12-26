@@ -117,7 +117,7 @@ async function sendToCart(again = false): Promise<void> {
     if (e instanceof HttpError && e.status === 409) {
       if (state.kroger.status) state.kroger.status.connected = false;
       notify("Connect your Kroger account in Settings first");
-    } else notify(state.online ? "Couldn't reach Kroger. Try again." : "Offline. Try again with signal.");
+    } else notify(state.online ? "Couldn't reach Kroger. Try again." : "You're offline. Try again later.");
   }
 }
 

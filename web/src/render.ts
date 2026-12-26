@@ -238,7 +238,7 @@ function stapleRow(staple: Staple, hint?: Hint, where = false): HTMLLIElement {
   if (!open) return li;
   const pick = (words: string, on: boolean, act: () => void): HTMLButtonElement => Object.assign(button("", () => ((opened = ""), on ? render() : act()), words), { ariaPressed: String(on) });
   li.append(el("div", { className: "choose", role: "group", ariaLabel: staple.name },
-    pick("Plenty", staple.state === "STOCKED", () => setStock(staple, "STOCKED")),
+    pick("Have", staple.state === "STOCKED", () => setStock(staple, "STOCKED")),
     pick("Low", staple.state === "LOW", () => setStock(staple, "LOW")),
     pick("Out", staple.state === "OUT", () => setStock(staple, "OUT")),
     button("link", () => ((opened = ""), bought(staple.id)), "Just bought it"),
@@ -272,7 +272,7 @@ function pickupRow(staple: Staple): HTMLLIElement {
       tick(li, true);
       pickUp(staple.name);
     },
-    label: staple.name + ", low. Tap when it's in the cart.",
+    label: staple.name + ", low. Mark in cart",
     details: () => openStapleSheet(staple),
   });
   return li;

@@ -41,7 +41,7 @@ export async function redeem(origin: string, pairing: Pairing): Promise<{ token:
       cache: "no-store",
     });
   } catch {
-    return { said: "Couldn't reach Gemmy. Is Tailscale on?" };
+    return { said: "Couldn't reach Gemmy. Turn on Tailscale and try again." };
   }
   if (res.status === 401) return { said: "That code's been used or expired. Make a new one." };
   if (res.status === 429) return { said: "Too many tries. Wait a minute." };

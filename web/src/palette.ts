@@ -22,7 +22,7 @@ export const COLORS: { light: Colors; dark: Colors } = {
   },
   dark: {
     bg: "#0E1213", card: "#161C1E", raised: "#1E2527", line: "#343D40", control: "#6E7976", ink: "#BEC7C4", soft: "#8D9895",
-    accent: "#BEC7C4", onAccent: "#0E1213", late: "#64201C", onLate: "#F0D2CD",
+    accent: "#BEC7C4", onAccent: "#0E1213", late: "#7A2822", onLate: "#F0D2CD",
     food: "#529A9B", onFood: "#061516", foodPale: "#102426", watch: "#7489CA", onWatch: "#070B17", watchPale: "#171E33",
     lit: "#937F35", onLit: "#0E1213", unlit: "#252C2E", onUnlit: "#BEC7C4",
   },

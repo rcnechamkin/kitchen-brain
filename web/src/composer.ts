@@ -149,7 +149,7 @@ export function drawComposer(): void {
   go.hidden = !stopping && !listening && !say.value.trim();
   if (editing && !editedMsg()) editing = ""; // another chat, or it went
   const left = MAX_MESSAGE - say.value.length;
-  const words = kern.off ? "Gemmy is off. " + kern.off : !state.online ? "Offline. Gemmy needs a connection." : editing ? "Editing" : left < 200 ? `${left} characters left` : "";
+  const words = kern.off ? "Gemmy is switched off. " + kern.off : !state.online ? "You're offline. Gemmy needs a connection." : editing ? "Editing" : left < 200 ? `${left} characters left` : "";
   note.classList.toggle("off", !!kern.off);
   note.hidden = !words;
   const drop = (): void => {

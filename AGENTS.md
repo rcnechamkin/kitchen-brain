@@ -29,6 +29,7 @@ consumption, scans barcodes or types quantities.
 - `src/recipes.rs` recipe lines -> catalog items, "what can we make" ranking, recipe-page import (no model)
 - `migrations/`    schema and starting catalog, embedded and run at startup
 - `tests/api.rs`   end-to-end tests through the router
+- `DESIGN.md`    how the phone app looks and talks
 - `web/src`, `web/sw`, `web/public`  phone app, service worker, static files
   (`board.ts` Home, `house.ts` lights/plugs/TVs through kern-core, `timers.ts` the speaker's timers, `talk.ts` Gemmy's answer over any place, `palette.ts`
   the colors, `signs.ts` how Home and the list put things (when, how big, who added it); `tonight.ts` the Dinner place; Gemmy: `kern.ts` pairing, sending and streaming, `chats.ts` the kept chats,
@@ -50,7 +51,7 @@ consumption, scans barcodes or types quantities.
 - Stock is coarse on purpose: UNKNOWN, STOCKED, LOW, OUT. Never show quantities
   nobody measured. LOW means some is left: it takes the item off the lists and
   the list shows it under "If you're there" (at its usual stores, or at
-  every store if it has none). A Pantry tap opens Plenty, Low and Out under the
+  every store if it has none). A Pantry tap opens Have, Low and Out under the
   row (with "Just bought it" and Edit).
 - Changing your mind within 10 minutes (Out, Low or Have, then something else)
   is a correction: the fresh OUT/LOW/HAVE row is deleted before the new state
@@ -326,6 +327,8 @@ consumption, scans barcodes or types quantities.
   `ng-rehearsal`, `ng-core`).
 
 ## Phone app design
+- **How it looks and what it says is in `DESIGN.md`.** Read it before changing anything on screen. `web/test/design.test.ts` fails on a size, gap,
+  color or word that isn't in it. This section is what the parts do.
 - The assistant is called **Gemmy** everywhere a person reads or hears it (owner, 2026-12-23). "Kern" stays in code, routes,
   headers, env vars, saved keys (`k2:kernToken`) and `X-Who`. `web/test/copy.test.ts` fails on a "Kern" in the app's words.
   Its icon is a filled heading with two lines under it; never a sparkle, a burst or a bubble. It must not look like
@@ -357,30 +360,14 @@ consumption, scans barcodes or types quantities.
   button of the jump bar, remembered per phone).
 - A tap does the row's main thing (tick it; in the Pantry, open its choices). "Edit" in the List's header makes a tap open
   the item instead; a long press opens it any time. No swiping, and no ··· on the rows.
-- No bubbles, pills, shadows, gradients, shimmer, emoji or decorative icons, no rounded cards, never a box in a box. The only
+- The only
   floating message is the notice bar: an undo after a change (6 s), or a short note (4 s); nothing
   asks "are you sure". Ticks have no undo bar: tapping again is the undo.
   Icons are the inline SVGs in `web/src/dom.ts`.
-- The look is Signs (owner, 2026-12-26). What needs you is the biggest thing on the page and each kind of thing has its own
-  form: something late is a red sign, a timer is a block that empties, dinner and the film are lengths from now that end at
-  a time, a light is a well as full as it is bright. Everything else is plain words with the names in it, never a count
-  where a name fits. Nothing shows when there's nothing to say, so a quiet Home is mostly empty on purpose. From 3 to 9 PM
-  dinner is a sign; otherwise it's a line.
 - The day (owner, 2026-12-26): the temperature and the sky in words sit beside the date and open the forecast; what's on the
   calendar and the reminders are lines in the order they come, before the shopping. Something starting within the hour is a
   sign in ink (never red). `day.ts` fetches and keeps it, `daywords.ts` says it, `day-view.ts` is the sheets. A calendar that
   couldn't be read is named, never passed off as a free day.
-- One typeface, Archivo (self-hosted variable woff2, Latin, `web/public`, with its OFL licence), in three voices: `.sign`
-  (narrow, heavy), `.num` (narrowest, for times and amounts), `.bill` (wide, heavy, for food and films). Square corners, 2px
-  ink rules between things. Mono is only for code. Sizes are in rem; "Large text" raises the root size, so everything
-  grows. Header words stop at about 1.3x.
-- Words on screen: say it the way you would across the kitchen. State first, then what to do, in one or two short sentences.
-  No "just now" or "right now" padding, no "so nothing changed" when the state already shows it, no jokes, no reassurance, no
-  em dashes or semicolons. "Couldn't save that. Try again."
-- Colors live in `web/src/palette.ts`, one table each for light and dark; `web/test/palette.test.ts` checks contrast and that
-  `style.css` starts with the same ones. A color is a kind of thing: red is late and nothing else (not delete, not errors),
-  teal is food, blue is the TV, yellow (`--lit`) is a light that's on. Buttons with no kind are ink. Never orange.
-- Copy is short and plain; no helper sentence where the layout already says it.
 - Motion answers something the person did and is over within 300 ms: a press
   tints the row, the tick and strike-through draw in, rows glide to their new
   place (`glide()` in `render.ts`), the sheet rises and can be pulled down.
@@ -443,7 +430,7 @@ consumption, scans barcodes or types quantities.
     that sends neither gets plain text: no tick, no actions.
   - A retry never repeats a change: "Try again" only when the server said nothing changed; after a lost connection
     "Check" asks with the same turn id, and the words never claim nothing happened.
-  - Header: "Gemmy", "Earlier", "Settings", in words. Sheets and pages here have Close at the top left. A new chat starts
+  - Header: "Gemmy", "Earlier", "Settings", in words. Sheets here have Close at the top left; pages an arrow. A new chat starts
     after 30 quiet minutes and from the top of Earlier. Copy, Try again and Edit are on demand (the band is the button).
   - The box says "Ask or tell Gemmy", with "Send" and then "Stop"; on a phone Return adds a line and the keyboard stays up.
     A strip above it shows only for a question waiting or a failed send.

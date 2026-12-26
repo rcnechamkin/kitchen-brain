@@ -135,7 +135,7 @@ export async function words(wav: ArrayBuffer, wanted: () => boolean = () => true
     if (!res.ok) return { said: body.code === "kill_switch" ? "Gemmy is switched off." : "Couldn't make that out. Try again." };
     return body.text ? { words: body.text } : { said: "Didn't catch that." };
   } catch {
-    return wanted() ? { said: "Couldn't reach Gemmy." } : null;
+    return wanted() ? { said: "Couldn't reach Gemmy. Try again." } : null;
   }
 }
 

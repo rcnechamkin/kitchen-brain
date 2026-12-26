@@ -74,7 +74,7 @@ test("what came of an ask, for Earlier; times with no AM or PM; days in words", 
   assert.equal(outcomeOf(exchange({ results: [lamps("done", "done")] })), "2 lights off");
   assert.equal(outcomeOf(exchange({ status: "error", text: "Lost the connection." })), "Lost the connection");
   assert.doesNotMatch(clock(new Date(2026, 11, 23, 19, 41).getTime()), /[AP]M/i);
-  assert.equal(dayName(new Date(2026, 11, 22, 9).getTime(), new Date(2026, 11, 23, 9).getTime()), "Tuesday 22 December");
+  assert.equal(dayName(new Date(2026, 11, 22, 9).getTime(), new Date(2026, 11, 23, 9).getTime()), "Tuesday, December 22");
 });
 
 // Copied from the server branch's report (sprint/gemmy-results, 929d49b).
@@ -102,4 +102,14 @@ test("every example the server branch reports is read in full", () => {
   }
   assert.equal(briefly("Which one did you mean: Dune (2021, film) or Dune (1984, film)?"), "Which one?");
   assert.equal(briefly("Which room?"), "Which room?");
+});
+
+test("a light that was set says where it is, not that it changed", () => {
+  const set = (action: string, ...values: (number | undefined)[]): Result => one({ kind: "device", action, rows: values.map((value, i) => ({ label: i ? "Bookshelf Light" : "Library Lamp", ...(value === undefined ? {} : { value }) })) });
+  assert.equal(outcomeLine(set("brightness", 30)), "Library Lamp is at 30%.");
+  assert.equal(outcomeLine(set("volume", 20)), "Library Lamp volume is at 20%.");
+  assert.equal(outcomeLine(set("color_temp", 2700)), "Library Lamp changed.");
+  assert.equal(outcomeLine(set("brightness", 30, 30)), "2 lights at 30%.");
+  assert.equal(outcomeLine(set("brightness", 30, 40)), "2 lights changed.");
+  assert.equal(outcomeLine(set("dimmer", undefined)), "Library Lamp changed.");
 });

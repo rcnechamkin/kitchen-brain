@@ -71,7 +71,7 @@ function filler(d: Device, unit: "brightness" | "volume", moved: () => void): HT
   const nums = [el("span", {}), el("span", {})] as const;
   const big = (n: HTMLElement): HTMLElement => el("p", { className: "num", ariaHidden: "true" }, n, el("small", {}, "%"));
   const level = el("div", { className: "fill" }, big(nums[1]));
-  const node = el("div", { className: "filler " + unit, role: "slider", tabIndex: 0, ariaLabel: `${d.name} ${unit}`, ariaValueMin: String(least), ariaValueMax: "100" }, big(nums[0]), level);
+  const node = el("div", { className: "filler " + unit, role: "slider", tabIndex: 0, ariaLabel: `${d.name} ${unit}`, ariaValueMin: String(least), ariaValueMax: "100" }, big(nums[0]), level, ...(unit === "volume" ? [el("p", { className: "of", ariaHidden: "true" }, "Volume")] : []));
   const draw = (): void => {
     for (const n of nums) n.textContent = String(now);
     node.ariaValueNow = String(now);
@@ -130,13 +130,13 @@ function openDevice(id: string): void {
   // Sliding a light up from off turns it on, so what the button offers changes too.
   const power = (): void => {
     const on = !!(house.devices.find((x) => x.id === id) ?? d).on;
-    pair.replaceChildren(on ? act("ink", "Turn off", () => go("off")) : act("ink", "Turn on", () => go("on")), ...(isLight(d) && on && others ? [act("line", "All lights off", () => (closeSheet(), everyLightOff()))] : []));
+    pair.replaceChildren(...(isLight(d) && on && others ? [act("line", "All lights off", () => (closeSheet(), everyLightOff()))] : []), act("ink", on ? "Turn off" : "Turn on", () => go(on ? "off" : "on")));
   };
   power();
   openSheet(
     d.name,
-    el("p", { className: "where" }, [d.room, d.kind === "media_player" ? says(d) : ""].filter(Boolean).join(". ")),
-    ...(d.can.includes("brightness") ? [filler(d, "brightness", power)] : typeof d.volume === "number" && d.can.includes("volume") ? [el("p", { className: "where" }, "Volume"), filler(d, "volume", power)] : []),
+    el("p", { className: "where" }, [d.name.includes(d.room ?? "") ? "" : d.room, d.kind === "media_player" ? says(d) : ""].filter(Boolean).join(". ")),
+    ...(d.can.includes("brightness") ? [filler(d, "brightness", power)] : typeof d.volume === "number" && d.can.includes("volume") ? [filler(d, "volume", power)] : []),
     pair,
   );
 }
@@ -233,8 +233,9 @@ function lateSigns(): Node[] {
 function openReminders(): void {
   const list = el("ul", { className: "whens" }, ...reminders.items.map((r) => {
     const late = isDue(r);
-    const li = el("li", { className: late ? "islate" : "" }, el("div", { className: "g" }, el("b", { className: "sign" }, r.text), el("span", {}, late ? lateWords(r.at) : sameDay(Date.parse(r.at), Date.now()) ? `${whenWords(r.at)}, ${awayWords(r.at)}` : whenWords(r.at))),
-      button("do", () => (takeAway(r), li.remove(), list.childElementCount || closeSheet()), late ? "Done" : "Delete", `${late ? "Done" : "Delete"}: ${r.text}`));
+    const gone = (): void => (takeAway(r), li.remove(), void (list.childElementCount || closeSheet()));
+    const li: HTMLElement = el("li", { className: late ? "islate" : "" }, el("div", { className: "g" }, el("b", { className: "sign" }, r.text), el("span", {}, late ? lateWords(r.at) : sameDay(Date.parse(r.at), Date.now()) ? `${whenWords(r.at)}, ${awayWords(r.at)}` : whenWords(r.at))),
+      late ? act("onlate", "Done", gone, `Done: ${r.text}`) : button("do", gone, "Delete", `Delete: ${r.text}`));
     return li;
   }));
   openSheet(
@@ -296,13 +297,13 @@ function makeClock(first: Counting): Clock {
       drawn = kind;
       node.className = `clock ${done ? "done" : t.status}${alone ? " alone" : ""}`;
       const toggle = t.status === "paused" ? act("line", "Resume", () => void send({ action: "resume", id: t.id })) : act("line", "Pause", () => void send({ action: "pause", id: t.id }));
-      acts.replaceChildren(...(!alone ? [] : done ? [act("ink", "OK", () => dismiss(t.id)), act("line", "+1 min", () => longer(t))] : [act("line", "Stop", () => cancel(t)), toggle, act("ink", "+1 min", () => longer(t))]));
+      acts.replaceChildren(...(!alone ? [] : done ? [act("line", "+1 min", () => longer(t)), act("ink", "OK", () => dismiss(t.id))] : [act("line", "Stop", () => cancel(t)), toggle, act("ink", "+1 min", () => longer(t))]));
       // Side by side there's no room for buttons: the block is one, and it asks.
       tank.replaceChildren(both[0].node, level);
       if (!alone) {
         const more: HTMLButtonElement = button("over", () => openMenu(more, isDone(t)
-          ? [{ label: "OK", act: () => dismiss(t.id) }, { label: "1 more minute", act: () => longer(t) }]
-          : [{ label: "1 more minute", act: () => longer(t) }, t.status === "paused" ? { label: "Resume", act: () => void send({ action: "resume", id: t.id }) } : { label: "Pause", act: () => void send({ action: "pause", id: t.id }) }, { label: "Stop", act: () => cancel(t) }], nameOf(t)), "", `${nameOf(t)} timer`);
+          ? [{ label: "OK", act: () => dismiss(t.id) }, { label: "+1 min", act: () => longer(t) }]
+          : [{ label: "+1 min", act: () => longer(t) }, t.status === "paused" ? { label: "Resume", act: () => void send({ action: "resume", id: t.id }) } : { label: "Pause", act: () => void send({ action: "pause", id: t.id }) }, { label: "Stop", act: () => cancel(t) }], nameOf(t)), "", `${nameOf(t)} timer`);
         more.ariaHasPopup = "menu";
         tank.append(more);
       }
@@ -388,14 +389,14 @@ function chain(r: Recipe, step: number): Node[] {
     line("now", r.steps[step]!),
     ...(last ? [] : [line("next", r.steps[step + 1]!)]),
   ];
-  const mins = secs ? (secs % 3600 ? `${Math.round(secs / 60)} min` : `${secs / 3600} h`) : "";
+  const mins = secs ? (secs % 3600 ? `${Math.round(secs / 60)} min` : `${secs / 3600} hr`) : "";
   const ringing = shownTimers().some((t) => t.name?.toLowerCase() === r.name.slice(0, 40).toLowerCase());
   return [
     el("div", { className: "cookhead" }, el("p", {}, el("b", {}, r.name), r.serves ? `, serves ${r.serves}` : ""), button("link", () => openRecipe(r), "Recipe")),
     el("div", { className: "chain" }, ...steps),
     el("div", { className: "pair csteps" },
       ...(step ? [act("line", "Back", () => stepTo(step - 1))] : []),
-      ...(secs && timers.ready && !ringing ? [act("food", `Start ${mins}`, () => void send({ action: "start", seconds: secs, name: r.name.slice(0, 40) }), `Start a ${mins} timer`)] : []),
+      ...(secs && timers.ready && !ringing ? [act("food", `Start ${mins}`, () => void send({ action: "start", seconds: secs, name: r.name.slice(0, 40) }), `Start ${mins} timer`)] : []),
       act("ink", last ? "All done" : "Next step", () => stepTo(last ? null : step + 1))),
   ];
 }
@@ -407,7 +408,7 @@ function dinnerSign(): Node[] {
   if (!dinnertime()) return [];
   const idea = picked ?? canMake.find((r) => r.status === "ready");
   if (!idea) return [];
-  const words = button("dname", () => show("tonight"), el("span", { className: "k" }, picked ? "Tonight" : "Dinner? We have it all for"));
+  const words = button("dname", () => show("tonight"), el("span", { className: "k" }, picked ? "Tonight" : "We can make"));
   words.append(el("span", { className: "bill " + (idea.name.length > 24 ? "long" : "") }, idea.name));
   return [el("div", { className: "dinner" }, words, idea.steps.length ? act("food", "Cook", () => cook(idea), `Cook ${idea.name}`) : act("food", "Recipe", () => openRecipe(idea)))];
 }
@@ -518,7 +519,7 @@ function plainWords(): Node[] {
   if (!dinnertime() && !cookingNow()) {
     const { pick: picked, canMake } = tonightNow();
     const idea = picked ?? canMake.find((r) => r.status === "ready");
-    if (idea) out.push(run(() => show("tonight"), ...(picked ? ["Tonight it's ", b(idea.name)] : ["We have it all for ", b(idea.name)])));
+    if (idea) out.push(run(() => show("tonight"), ...(picked ? ["Tonight it's ", b(idea.name)] : ["We can make ", b(idea.name)])));
   }
   return out;
 }

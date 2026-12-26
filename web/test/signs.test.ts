@@ -13,7 +13,7 @@ test("when, the way you'd say it", () => {
   assert.equal(whenWords(at(2026, 11, 30, 9, 30), now), "Wednesday at 9:30 AM");
   assert.equal(whenWords(at(2027, 0, 14, 9, 0), now), "January 14");
   assert.equal(lateWords(at(2026, 11, 26, 17, 30), now), "was due 5:30, 12 min ago");
-  assert.equal(lateWords(at(2026, 11, 26, 16, 0), now), "was due 4:00, 1 h 42 min ago");
+  assert.equal(lateWords(at(2026, 11, 26, 16, 0), now), "was due 4:00, 1 hr 42 min ago");
   assert.equal(lateWords(at(2026, 11, 26, 17, 42), now), "due now");
   assert.equal(lateWords(at(2026, 11, 25, 17, 0), now), "was due yesterday at 5 PM");
   assert.equal(lateWords(at(2026, 11, 20, 17, 0), now), "was due December 20");
