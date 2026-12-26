@@ -285,7 +285,7 @@ Each part is asked for on its own and shown only if the server has it. "Doesn't 
 | part | routes |
 |---|---|
 | Connections | `GET/POST /api/v1/me/connectors`, `PUT {"enabled"}` / `DELETE /api/v1/me/connectors/{id}` |
-| Avrana | `GET/PUT {"token"}/DELETE /api/v1/me/media-link`; `PUT /api/v1/me/media-link/voice {"enabled"}`, shown only when GET has `voice`. Hidden when `configured` is false |
+| Avrana | `GET/PUT {"token"}/DELETE /api/v1/me/media-link`; `PUT /api/v1/me/media-link/voice {"enabled"}`, shown only when GET has `voice`; `PUT /api/v1/me/media-link/claude {"enabled"}`, shown only when GET has `claude`. Hidden when `configured` is false |
 | Documents | `GET /api/v1/knowledge`, `POST /api/v1/knowledge/upload?filename=&title=&scope=` (the file as the body, 25 MB), `DELETE /api/v1/knowledge/{id}`. Just you unless "Share with the household" is on |
 | How it answers | `GET/PUT /api/v1/me/settings`: `cloudOptIn`, and `personalProvider` only when the server sends it |
 | About you | `GET/PUT /api/v1/me/about {"text"}`, up to `max`. `withheld` means their own assistant account isn't sent it, and the page says so |

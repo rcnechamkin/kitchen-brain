@@ -21,6 +21,16 @@ test("say it once: one write has no rows, and rows that agree say nothing", () =
   assert.equal(outcomeLine(lamps("done", "done")), "2 lights off.");
 });
 
+test("what changed in Avrana is named for what it was", () => {
+  const did = (action: string, state = "done", title?: string): string => outcomeLine(one({ kind: "request", action, title, rows: [{ label: "Dune (2021, film)", state }] }));
+  assert.equal(did("cancelled"), "Cancelled the request.");
+  assert.equal(did("marked"), "Marked it finished in Avrana.");
+  assert.equal(did("listed", "done", "Cozy"), "Put it on your Cozy list in Avrana.");
+  assert.equal(did("unlisted", "done", "Cozy"), "Took it off your Cozy list in Avrana.");
+  assert.equal(did("cancelled", "failed"), "That didn't change in Avrana.");
+  assert.equal(did("asked", "failed"), "Couldn't ask Avrana for it.");
+});
+
 test("a part that failed is said, row by row", () => {
   const mixed = list(["Oat milk", "already"], ["Bread", "done"]);
   assert.equal(outcomeLine(mixed), "Added bread to Fred Meyer.");

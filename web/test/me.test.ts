@@ -81,7 +81,7 @@ test("connections, Avrana and documents: the routes, and nothing in them that na
   answers["POST /api/v1/me/connectors"] = { id: "c1", name: "Family" };
   answers["PUT /api/v1/me/connectors/c%2F1"] = {};
   answers["DELETE /api/v1/me/connectors/c%2F1"] = {};
-  answers["GET /api/v1/me/media-link"] = { linked: true, configured: true, voice: false };
+  answers["GET /api/v1/me/media-link"] = { linked: true, configured: true, voice: false, claude: false };
   answers["PUT /api/v1/me/media-link"] = { linked: true };
   answers["PUT /api/v1/me/media-link/voice"] = {};
   answers["GET /api/v1/knowledge"] = { sources: [{ id: "d1", title: "Washer", scope: "household" }] };
