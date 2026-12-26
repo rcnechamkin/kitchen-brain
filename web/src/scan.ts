@@ -7,7 +7,7 @@ import { dollars, storeName } from "./receipt-lines";
 import { prepare } from "./scan-prep";
 import { createQueue, idbStore } from "./scan-queue";
 import * as R from "./scan-review";
-import { close, open } from "./sheet";
+import { boxed, close, open } from "./sheet";
 import { state } from "./state";
 import { sync } from "./sync";
 import type { ScanView } from "./types";
@@ -112,7 +112,7 @@ function openFailed(s: ScanView, back: () => void): void {
     "Couldn't read it",
     el("p", { className: "review" }, s.error ?? "Couldn't read that one. Lay it flat in good light."),
     button("wide accent", () => (close(), flushPickAgain(back)), "Try again with a new photo"),
-    button("wide", () => void api.discardScan(s.id).then(back, () => notify("Couldn't discard that. Try again.")), "Discard"),
+    button("wide", () => void api.discardScan(s.id).then(back, () => notify("Couldn't delete that. Try again.")), "Delete"),
     button("link back", back, "Back"),
   );
 }
@@ -172,7 +172,7 @@ function drawReview(view: ScanView, r: R.Review, apply: Apply, back: () => void)
   const blocked = pr.needs.length > 0;
   const go = button("wide accent", () => void confirm(view, r), R.confirmLabel(r));
   go.disabled = blocked;
-  body.push(go, button("wide", () => void discard(view, back), "Discard photo"), button("link back", back, "Back"));
+  body.push(go, button("wide", () => void discard(view, back), "Delete photo"), button("link back", back, "Back"));
   open("Check the receipt", ...body);
 }
 
@@ -257,7 +257,7 @@ function openNew(view: ScanView, r: R.Review, s: R.Shown, apply: Apply, back: ()
     if (!name.value.trim()) return name.focus();
     apply(R.newItem(r, s.line.n, name.value), `New: ${name.value.trim()}`);
   };
-  const form = el("form", {}, el("label", { className: "field" }, el("span", {}, "Name"), name), button("wide accent", done, "Add it"));
+  const form = el("form", {}, boxed("Name", name), button("wide accent", done, "Add"));
   form.onsubmit = (e) => (e.preventDefault(), done());
   open("New item", form, button("link back", () => openLine(view, r, s, apply, back), "Back"));
 }
@@ -295,7 +295,7 @@ async function confirm(view: ScanView, r: R.Review): Promise<void> {
         : () =>
             void api
               .undoReceipt(res.receiptId)
-              .then(() => (notify("Undone."), sync()))
+              .then(() => (notify("Undone"), sync()))
               .catch(() => notify("Couldn't undo that. Try again.")),
     );
     void sync(); // lists and Pantry changed on the server
@@ -307,10 +307,10 @@ async function confirm(view: ScanView, r: R.Review): Promise<void> {
 async function discard(view: ScanView, back: () => void): Promise<void> {
   try {
     await api.discardScan(view.id);
-    notify("Photo discarded.");
+    notify("Photo deleted");
     back();
   } catch {
-    notify("Couldn't discard that. Try again.");
+    notify("Couldn't delete that. Try again.");
   }
 }
 

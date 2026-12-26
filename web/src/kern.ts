@@ -99,7 +99,7 @@ export const offered = { code: "", said: "" };
 /** Pair with what was pasted or scanned. Returns null when paired, else what to tell the person. */
 export async function pair(raw: string): Promise<string | null> {
   const read = readPairing(raw);
-  if (/^klk_/.test(raw.trim())) return "That's an Avrana link, not a pairing code.";
+  if (/^klk_/.test(raw.trim())) return "That's a Gemmy link. Paste it under Avrana.";
   if (!read) return "That doesn't look like a pairing code.";
   if (!kern.origin) return "Gemmy isn't set up yet.";
   if (pairing) return "Pairing…"; // a code works once: a second tap must not spend it twice
@@ -170,7 +170,7 @@ export async function completeSignIn(): Promise<boolean> {
   const got = back;
   back = null;
   if (!got) return false;
-  const done = "said" in got ? got : kern.origin ? await finishSignIn(kern.origin, got, kern.token) : { said: "Couldn't reach Gemmy. Is Tailscale on?" };
+  const done = "said" in got ? got : kern.origin ? await finishSignIn(kern.origin, got, kern.token) : { said: "Couldn't reach Gemmy. Turn on Tailscale and try again." };
   if ("said" in done) {
     offered.said = done.said;
     changed();
@@ -351,7 +351,7 @@ interface ChatReply {
 }
 
 const LOST = "Lost the connection.\nIt may still have gone through.";
-const CANT_TELL = "Not sure that went through.";
+const CANT_TELL = "That may not have gone through.";
 const UNFINISHED = "Gemmy couldn't finish that.\nIt may still have gone through.";
 
 /** Words for an answer that was a failure, and whether the server said no before running anything. */
@@ -595,7 +595,7 @@ export async function check(mine: Msg): Promise<void> {
     const at = to.messages.indexOf(mine);
     const reply = to.messages[at + 1]?.who === "kern" ? to.messages[at + 1] : undefined;
     if (at < 0 || reply?.status === "done") return;
-    if (!looked) return say("Couldn't reach Gemmy.");
+    if (!looked) return say("Couldn't reach Gemmy. Try again.");
     if (!kern.replay || !canSend()) return;
     if (reply) to.messages.splice(at + 1, 1);
     await ask(to, mine, false, true);

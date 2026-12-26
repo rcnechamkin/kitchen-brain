@@ -115,6 +115,8 @@ const NUM = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight
 const num = (n: number): string => NUM[n] ?? String(n);
 const lights = (rows: ResultRow[]): boolean => rows.every((r) => /light|lamp|bulb/i.test(r.label));
 const things = (rows: ResultRow[], n: number): string => (lights(rows) ? (n === 1 ? "light" : "lights") : n === 1 ? "thing" : "things");
+/** Where a level was put: "30%". Color warmth has a number too, but nobody says it. */
+const levelOf = (r: Result, x: ResultRow): string => (x.value !== undefined && (r.action === "brightness" || r.action === "volume") ? `${x.value}%` : "");
 const deviceWord = (action: string | undefined): string => (action === "on" ? "on" : action === "off" ? "off" : "changed");
 
 /** The one sentence over a block; "" when its rows say it on their own. */
@@ -144,9 +146,11 @@ export function outcomeLine(r: Result): string {
     }
     case "device": {
       const word = deviceWord(r.action);
-      if (one) return one.state === "failed" ? `${one.label} didn't answer.` : one.state === "unsure" ? `${one.label} may not have changed.` : `${one.label} ${word === "changed" ? "changed" : `is ${word}`}.`;
+      if (one) return one.state === "failed" ? `${one.label} didn't answer.` : one.state === "unsure" ? `${one.label} may not have changed.` : word !== "changed" ? `${one.label} is ${word}.` : levelOf(r, one) ? `${one.label}${r.action === "volume" ? " volume" : ""} is at ${levelOf(r, one)}.` : `${one.label} changed.`;
       if (failed.length) return `${num(failed.length)} ${things(r.rows, failed.length)} didn't answer.`;
       if (unsure.length) return `${num(unsure.length)} ${things(r.rows, unsure.length)} may not have changed.`;
+      const level = levelOf(r, r.rows[0]!);
+      if (level && r.rows.every((x) => levelOf(r, x) === level)) return `${total} ${things(r.rows, total)} at ${level}.`;
       return `${total} ${things(r.rows, total)} ${word}.`;
     }
     case "memory": {
@@ -180,7 +184,7 @@ export function stateWord(r: Result, x: ResultRow): string {
   const s = x.state ?? "done";
   if (s === "done") {
     if (r.kind === "list") return r.action === "remove" ? "Removed" : "Added";
-    if (r.kind === "device") return x.value !== undefined && r.action !== "off" && r.action !== "on" ? String(x.value) : r.action === "on" ? "On" : r.action === "off" ? "Off" : "Done";
+    if (r.kind === "device") return levelOf(r, x) ? levelOf(r, x) : r.action === "on" ? "On" : r.action === "off" ? "Off" : "Done";
     if (r.kind === "memory") return r.action === "forgot" ? "Forgotten" : "Kept";
     if (r.kind === "request") return r.action === "asked" ? "Asked" : "Done";
     return "";

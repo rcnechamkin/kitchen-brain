@@ -4,6 +4,9 @@
 import { mainStore, show } from "./actions";
 import { box } from "./chat";
 import { askGemmy } from "./composer";
+import { day, events, isOld, unread } from "./day";
+import { openCalendar } from "./day-view";
+import { begins, happensWords, isNear, isSoon, upcoming, type Happening } from "./daywords";
 import { button, el, icon } from "./dom";
 import { allOff, house, isLight, lit, minutesLeft, refreshHouse, tap, type Device } from "./house";
 import { kern } from "./kern";
@@ -11,9 +14,9 @@ import { speak } from "./live";
 import { openMenu } from "./menu";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
-import { finishReminder, isDue, reminders, restoreReminder, type Reminder } from "./reminders";
+import { dueWords, finishReminder, isDue, reminders, restoreReminder, type Reminder } from "./reminders";
 import { alertSwitch, close as closeSheet, field, open as openSheet } from "./sheet";
-import { awayWords, bare, lateWords, lengths, lowered, named, size, stepSeconds, whenWords } from "./signs";
+import { awayWords, bare, clockWords, lateWords, lengths, lowered, named, size, stepSeconds, whenWords } from "./signs";
 import { other, shownLists, state } from "./state";
 import { alsoHere, homeOf } from "./stores";
 import { changeTimer, clockface, dismiss, isDone, leftOf, nameOf, shownTimers, timers, typedLength, type Counting, type TimerChange } from "./timers";
@@ -68,7 +71,7 @@ function filler(d: Device, unit: "brightness" | "volume", moved: () => void): HT
   const nums = [el("span", {}), el("span", {})] as const;
   const big = (n: HTMLElement): HTMLElement => el("p", { className: "num", ariaHidden: "true" }, n, el("small", {}, "%"));
   const level = el("div", { className: "fill" }, big(nums[1]));
-  const node = el("div", { className: "filler " + unit, role: "slider", tabIndex: 0, ariaLabel: `${d.name} ${unit}`, ariaValueMin: String(least), ariaValueMax: "100" }, big(nums[0]), level);
+  const node = el("div", { className: "filler " + unit, role: "slider", tabIndex: 0, ariaLabel: `${d.name} ${unit}`, ariaValueMin: String(least), ariaValueMax: "100" }, big(nums[0]), level, ...(unit === "volume" ? [el("p", { className: "of", ariaHidden: "true" }, "Volume")] : []));
   const draw = (): void => {
     for (const n of nums) n.textContent = String(now);
     node.ariaValueNow = String(now);
@@ -127,13 +130,13 @@ function openDevice(id: string): void {
   // Sliding a light up from off turns it on, so what the button offers changes too.
   const power = (): void => {
     const on = !!(house.devices.find((x) => x.id === id) ?? d).on;
-    pair.replaceChildren(on ? act("ink", "Turn off", () => go("off")) : act("ink", "Turn on", () => go("on")), ...(isLight(d) && on && others ? [act("line", "All lights off", () => (closeSheet(), everyLightOff()))] : []));
+    pair.replaceChildren(...(isLight(d) && on && others ? [act("line", "All lights off", () => (closeSheet(), everyLightOff()))] : []), act("ink", on ? "Turn off" : "Turn on", () => go(on ? "off" : "on")));
   };
   power();
   openSheet(
     d.name,
-    el("p", { className: "where" }, [d.room, d.kind === "media_player" ? says(d) : ""].filter(Boolean).join(". ")),
-    ...(d.can.includes("brightness") ? [filler(d, "brightness", power)] : typeof d.volume === "number" && d.can.includes("volume") ? [el("p", { className: "where" }, "Volume"), filler(d, "volume", power)] : []),
+    el("p", { className: "where" }, [d.name.includes(d.room ?? "") ? "" : d.room, d.kind === "media_player" ? says(d) : ""].filter(Boolean).join(". ")),
+    ...(d.can.includes("brightness") ? [filler(d, "brightness", power)] : typeof d.volume === "number" && d.can.includes("volume") ? [filler(d, "volume", power)] : []),
     pair,
   );
 }
@@ -230,8 +233,9 @@ function lateSigns(): Node[] {
 function openReminders(): void {
   const list = el("ul", { className: "whens" }, ...reminders.items.map((r) => {
     const late = isDue(r);
-    const li = el("li", { className: late ? "islate" : "" }, el("div", { className: "g" }, el("b", { className: "sign" }, r.text), el("span", {}, late ? lateWords(r.at) : sameDay(Date.parse(r.at), Date.now()) ? `${whenWords(r.at)}, ${awayWords(r.at)}` : whenWords(r.at))),
-      button("do", () => (takeAway(r), li.remove(), list.childElementCount || closeSheet()), late ? "Done" : "Delete", `${late ? "Done" : "Delete"}: ${r.text}`));
+    const gone = (): void => (takeAway(r), li.remove(), void (list.childElementCount || closeSheet()));
+    const li: HTMLElement = el("li", { className: late ? "islate" : "" }, el("div", { className: "g" }, el("b", { className: "sign" }, r.text), el("span", {}, late ? lateWords(r.at) : sameDay(Date.parse(r.at), Date.now()) ? `${whenWords(r.at)}, ${awayWords(r.at)}` : whenWords(r.at))),
+      late ? act("onlate", "Done", gone, `Done: ${r.text}`) : button("do", gone, "Delete", `Delete: ${r.text}`));
     return li;
   }));
   openSheet(
@@ -293,13 +297,13 @@ function makeClock(first: Counting): Clock {
       drawn = kind;
       node.className = `clock ${done ? "done" : t.status}${alone ? " alone" : ""}`;
       const toggle = t.status === "paused" ? act("line", "Resume", () => void send({ action: "resume", id: t.id })) : act("line", "Pause", () => void send({ action: "pause", id: t.id }));
-      acts.replaceChildren(...(!alone ? [] : done ? [act("ink", "OK", () => dismiss(t.id)), act("line", "+1 min", () => longer(t))] : [act("line", "Stop", () => cancel(t)), toggle, act("ink", "+1 min", () => longer(t))]));
+      acts.replaceChildren(...(!alone ? [] : done ? [act("line", "+1 min", () => longer(t)), act("ink", "OK", () => dismiss(t.id))] : [act("line", "Stop", () => cancel(t)), toggle, act("ink", "+1 min", () => longer(t))]));
       // Side by side there's no room for buttons: the block is one, and it asks.
       tank.replaceChildren(both[0].node, level);
       if (!alone) {
         const more: HTMLButtonElement = button("over", () => openMenu(more, isDone(t)
-          ? [{ label: "OK", act: () => dismiss(t.id) }, { label: "1 more minute", act: () => longer(t) }]
-          : [{ label: "1 more minute", act: () => longer(t) }, t.status === "paused" ? { label: "Resume", act: () => void send({ action: "resume", id: t.id }) } : { label: "Pause", act: () => void send({ action: "pause", id: t.id }) }, { label: "Stop", act: () => cancel(t) }], nameOf(t)), "", `${nameOf(t)} timer`);
+          ? [{ label: "OK", act: () => dismiss(t.id) }, { label: "+1 min", act: () => longer(t) }]
+          : [{ label: "+1 min", act: () => longer(t) }, t.status === "paused" ? { label: "Resume", act: () => void send({ action: "resume", id: t.id }) } : { label: "Pause", act: () => void send({ action: "pause", id: t.id }) }, { label: "Stop", act: () => cancel(t) }], nameOf(t)), "", `${nameOf(t)} timer`);
         more.ariaHasPopup = "menu";
         tank.append(more);
       }
@@ -385,14 +389,14 @@ function chain(r: Recipe, step: number): Node[] {
     line("now", r.steps[step]!),
     ...(last ? [] : [line("next", r.steps[step + 1]!)]),
   ];
-  const mins = secs ? (secs % 3600 ? `${Math.round(secs / 60)} min` : `${secs / 3600} h`) : "";
+  const mins = secs ? (secs % 3600 ? `${Math.round(secs / 60)} min` : `${secs / 3600} hr`) : "";
   const ringing = shownTimers().some((t) => t.name?.toLowerCase() === r.name.slice(0, 40).toLowerCase());
   return [
     el("div", { className: "cookhead" }, el("p", {}, el("b", {}, r.name), r.serves ? `, serves ${r.serves}` : ""), button("link", () => openRecipe(r), "Recipe")),
     el("div", { className: "chain" }, ...steps),
     el("div", { className: "pair csteps" },
       ...(step ? [act("line", "Back", () => stepTo(step - 1))] : []),
-      ...(secs && timers.ready && !ringing ? [act("food", `Start ${mins}`, () => void send({ action: "start", seconds: secs, name: r.name.slice(0, 40) }), `Start a ${mins} timer`)] : []),
+      ...(secs && timers.ready && !ringing ? [act("food", `Start ${mins}`, () => void send({ action: "start", seconds: secs, name: r.name.slice(0, 40) }), `Start ${mins} timer`)] : []),
       act("ink", last ? "All done" : "Next step", () => stepTo(last ? null : step + 1))),
   ];
 }
@@ -404,7 +408,7 @@ function dinnerSign(): Node[] {
   if (!dinnertime()) return [];
   const idea = picked ?? canMake.find((r) => r.status === "ready");
   if (!idea) return [];
-  const words = button("dname", () => show("tonight"), el("span", { className: "k" }, picked ? "Tonight" : "Dinner? We have it all for"));
+  const words = button("dname", () => show("tonight"), el("span", { className: "k" }, picked ? "Tonight" : "We can make"));
   words.append(el("span", { className: "bill " + (idea.name.length > 24 ? "long" : "") }, idea.name));
   return [el("div", { className: "dinner" }, words, idea.steps.length ? act("food", "Cook", () => cook(idea), `Cook ${idea.name}`) : act("food", "Recipe", () => openRecipe(idea)))];
 }
@@ -491,19 +495,44 @@ function shortWords(): { out: string; where: string; low: string } {
   };
 }
 
-function plainWords(big: Reminder | null): Node[] {
+/** What's coming, in the order it comes: today and tomorrow off the calendar, and the next reminders. `said` and `big` are already signs above. */
+function dayWords(big: Reminder | null, said: Happening[]): Node[] {
+  if (!paired()) return [];
+  const near = happenings().filter((e) => isNear(e) && !said.includes(e));
+  const next = reminders.items.filter((r) => !isDue(r) && r !== big).sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
+  const most = near.length > 4 ? 3 : 4;
+  return [
+    ...[
+      ...near.slice(0, most).map((e) => ({ at: begins(e), node: run(openCalendar, e.title, " ", b(happensWords(e))) })),
+      ...next.slice(0, 2).map((r) => ({ at: Date.parse(r.at), node: run(openReminders, r.text, " ", b(whenWords(r.at))) })),
+    ].sort((x, y) => x.at - y.at).map((x) => x.node),
+    ...(near.length > most ? [run(openCalendar, `${near.length - most} more on the calendar`)] : []),
+    ...(next.length > 2 ? [run(openReminders, `${next.length - 2} more ${next.length === 3 ? "reminder" : "reminders"}`)] : []),
+    ...(unread().length ? [run(openCalendar, `Couldn't check ${named(unread())}`)] : isOld() && day.eventsAt ? [run(openCalendar, "Calendar last checked ", b(dueWords(new Date(day.eventsAt).toISOString()).replace(/^[TY]/, (c) => c.toLowerCase())))] : []),
+  ];
+}
+
+function plainWords(): Node[] {
   const out: Node[] = [];
-  const next = reminders.items.filter((r) => !isDue(r) && r !== big);
-  if (paired()) for (const r of next.slice(0, 2)) out.push(run(openReminders, r.text, " ", b(whenWords(r.at))));
-  if (next.length > 2 && paired()) out.push(run(openReminders, `${next.length - 2} more ${next.length === 3 ? "reminder" : "reminders"}`));
   const short = shortWords();
   if (short.out || short.low) out.push(run(() => show("pantry"), ...(short.out ? [b(short.out), short.where, short.low && " " + short.low] : [short.low])));
   if (!dinnertime() && !cookingNow()) {
     const { pick: picked, canMake } = tonightNow();
     const idea = picked ?? canMake.find((r) => r.status === "ready");
-    if (idea) out.push(run(() => show("tonight"), ...(picked ? ["Tonight it's ", b(idea.name)] : ["We have it all for ", b(idea.name)])));
+    if (idea) out.push(run(() => show("tonight"), ...(picked ? ["Tonight it's ", b(idea.name)] : ["We can make ", b(idea.name)])));
   }
   return out;
+}
+
+/** Starting within the hour: said big, where you'll see it on the way past. */
+const soonSigns = (all: Happening[]): Node[] => all.map((e) => {
+  const words = button("soon", openCalendar, el("span", { className: "sign " + (e.title.length > 24 ? "long" : "") }, e.title));
+  words.append(el("span", {}, el("b", {}, begins(e) > Date.now() ? awayWords(e.start) : "now"), `, ${clockWords(begins(e))}${e.location ? `, ${e.location}` : ""}`));
+  return words;
+});
+
+function quietEvent(e: Happening): Node[] {
+  return [el("div", { className: "quiet" }, el("h2", { className: "sign " + size(e.title) }, e.title), el("p", { className: "at" }, happensWords(e)), el("p", { className: "soft" }, [awayWords(e.start), e.location].filter(Boolean).join(", ")))];
 }
 
 /** Nothing going on: the next thing today gets the room. */
@@ -513,6 +542,8 @@ function quietSign(r: Reminder): Node[] {
 
 // ---- the page ------------------------------------------------------------------------------------
 
+/** What's still to come on this person's calendars. */
+const happenings = (): Happening[] => (paired() ? upcoming(events()) : []);
 const paired = (): boolean => !!kern.origin && !!kern.token && !kern.refused;
 const plainDevices = (): Device[] => {
   const here = paired() && house.status !== "none" ? house.devices : [];
@@ -550,23 +581,25 @@ function fill(into: HTMLElement, kids: Node[]): void {
 
 const away = part("away");
 const late = part("lates");
+const soon = part("soons");
 const running = el("div", { className: "clocks" });
 const signIn = el("div", { className: "signin", hidden: true });
 const dinner = part("dinners");
 const ruler = part("rulers");
 const quiet = part("quiets");
+const ahead = part("runs");
 const shopping = part("runs");
 const plain = part("runs plain");
 const doors = el("nav", { className: "doors", ariaLabel: "More" },
   button("link", () => show("tonight"), "Dinner"),
   button("link", () => show("pantry"), "Pantry"),
-  ...[button("link", openTimer, "Timer"), button("link", openReminders, "Reminders")]);
+  ...[button("link", openTimer, "Timer"), button("link", openReminders, "Reminders"), button("link", openCalendar, "Calendar")]);
 const lights = el("div", { className: "lights" });
 const rooms = part("rooms");
 const root = el("div", { className: "board" },
-  el("div", { className: "loud" }, away.node, late.node, running, signIn, quiet.node),
+  el("div", { className: "loud" }, away.node, late.node, soon.node, running, signIn, quiet.node),
   el("div", { className: "side" }, dinner.node, ruler.node),
-  el("div", { className: "words" }, shopping.node, plain.node, doors),
+  el("div", { className: "words" }, ahead.node, shopping.node, plain.node, doors),
   lights, rooms.node);
 const told = new Set<string>();
 
@@ -600,13 +633,20 @@ export function updateBoard(): void {
 
   const [next] = on ? reminders.items.filter((r) => !isDue(r)).sort((x, y) => Date.parse(x.at) - Date.parse(y.at)) : [];
   const calm = !gone && !ticking.length && !late.node.childElementCount && !dinner.node.childElementCount && !ruler.node.childElementCount;
-  const big = calm && next && sameDay(Date.parse(next.at), Date.now()) ? next : null;
-  quiet.put(big ? quietSign(big) : [], big?.id);
+  const first = calm && next && sameDay(Date.parse(next.at), Date.now()) ? next : null;
+  const coming = happenings();
+  const event = calm ? coming.find((e) => !e.allDay && begins(e) > Date.now() && sameDay(begins(e), Date.now()) && (!first || begins(e) <= Date.parse(first.at))) : undefined;
+  const big = event ? null : first;
+  quiet.put(event ? quietEvent(event) : big ? quietSign(big) : [], big?.id);
+  const close = coming.filter((e) => isSoon(e) && e !== event);
+  soon.put(soonSigns(close));
   shopping.put(listWords(), mainStore()?.id);
-  plain.put(plainWords(big));
-  const [, , timerDoor, reminderDoor] = doors.children as unknown as HTMLElement[];
+  ahead.put(dayWords(big, event ? [event, ...close] : close));
+  plain.put(plainWords());
+  const [, , timerDoor, reminderDoor, calendarDoor] = doors.children as unknown as HTMLElement[];
   timerDoor!.hidden = !on || !timers.has;
   reminderDoor!.hidden = !on;
+  calendarDoor!.hidden = !on || !day.has;
 
   const all = plainDevices();
   const many = all.length > FEW;

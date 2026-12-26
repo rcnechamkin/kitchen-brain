@@ -22,6 +22,8 @@ import { bare, lowered, named, runs, worksNow } from "./signs";
 import { alsoHere, homeOf, sellsAt } from "./stores";
 import { closeTalk, onTalk, talk } from "./talk";
 import { remindersLook } from "./reminders";
+import { day } from "./day";
+import { skyButton } from "./day-view";
 import { timers } from "./timers";
 import { tonightNow, tonightView } from "./tonight";
 import type { Entry, PantrySort, Staple, StockState, View } from "./types";
@@ -236,7 +238,7 @@ function stapleRow(staple: Staple, hint?: Hint, where = false): HTMLLIElement {
   if (!open) return li;
   const pick = (words: string, on: boolean, act: () => void): HTMLButtonElement => Object.assign(button("", () => ((opened = ""), on ? render() : act()), words), { ariaPressed: String(on) });
   li.append(el("div", { className: "choose", role: "group", ariaLabel: staple.name },
-    pick("Plenty", staple.state === "STOCKED", () => setStock(staple, "STOCKED")),
+    pick("Have", staple.state === "STOCKED", () => setStock(staple, "STOCKED")),
     pick("Low", staple.state === "LOW", () => setStock(staple, "LOW")),
     pick("Out", staple.state === "OUT", () => setStock(staple, "OUT")),
     button("link", () => ((opened = ""), bought(staple.id)), "Just bought it"),
@@ -270,7 +272,7 @@ function pickupRow(staple: Staple): HTMLLIElement {
       tick(li, true);
       pickUp(staple.name);
     },
-    label: staple.name + ", low. Tap when it's in the cart.",
+    label: staple.name + ", low. Mark in cart",
     details: () => openStapleSheet(staple),
   });
   return li;
@@ -445,7 +447,14 @@ function tabs(label: string, items: { name: string; on: boolean; pick: () => voi
 }
 
 function title(): Node {
-  if (state.view === "home") return el("div", { className: "today" }, el("b", { className: "num", ariaHidden: "true" }, bare(Date.now())), el("h1", {}, el("span", { className: "sr" }, "Home. "), new Date().toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric" })));
+  if (state.view === "home") {
+    // With the weather beside it there's no room for the month on a phone.
+    const [sky, now] = [skyButton(), new Date()];
+    const date = now.toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric" });
+    const short = `${now.toLocaleDateString("en", { weekday: "long" })} ${now.getDate()}`;
+    return el("div", { className: "today" + (sky.length ? " withsky" : "") }, el("b", { className: "num", ariaHidden: "true" }, bare(Date.now())),
+      el("h1", {}, el("span", { className: "sr" }, "Home. "), el("span", { className: "full" }, date), ...(sky.length ? [el("span", { className: "short", ariaHidden: "true" }, short)] : [])), ...sky);
+  }
   if (state.view === "kern") return el("h1", { className: "sign" }, panel()?.title ?? "Gemmy");
   if (state.view !== "list") return el("h1", { className: "sign" }, PLACE[state.view]);
   const store = state.lists.find((l) => l.id === state.list);
@@ -630,7 +639,7 @@ export function render(): void {
     return;
   }
   const { view: at, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue, notice: note } = state;
-  const next = JSON.stringify([at, at === "home" || at === "tonight" ? Math.floor(Date.now() / 60_000) : 0, fixing, opened, cartOpen, state.cooking, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, state.kroger, kern.rev, panels.rev, house.rev, talk.rev, timers.rev, remindersLook()]);
+  const next = JSON.stringify([at, at === "home" || at === "tonight" ? Math.floor(Date.now() / 60_000) : 0, fixing, opened, cartOpen, state.cooking, list, pantryOnly, lists, entries, pantry, stats, rhythm, sets, shopping, me, snoozed, settings, online, queue.length, note?.text, state.find, state.pantrySort, state.tonight, state.locked, state.tickedAt, state.kroger, kern.rev, panels.rev, house.rev, talk.rev, timers.rev, day.rev, remindersLook()]);
   if (next === drawn) return; // nothing on screen would change
   drawn = next;
   const here = `${at} ${list} ${pantryOnly} ${lists.length} ${state.pantrySort} ${at === "kern" ? `${kern.open} ${panel()?.title ?? ""}` : ""}`;

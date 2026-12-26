@@ -1,16 +1,17 @@
 // Gemmy's Settings: what it can reach, what it remembers, how it answers, this phone. Each person's own, from their own
 // phone: kern-core takes the person from this phone's device token, so the other phone shows only the other's.
 // A part the server doesn't have (404) isn't shown.
+import { refreshDay } from "./day";
 import { alertsStop } from "./alerts";
 import { setMe, show } from "./actions";
 import { clearChats, kern, signIn, turnedDown, unpair } from "./kern";
-import { button, el, icon } from "./dom";
+import { button, chevron, el, icon } from "./dom";
 import { httpsAddress, ifThere, MAX_FILE, meApi, Refused, trouble, type Connector, type Doc, type Remembered } from "./me-api";
 import { openMenu } from "./menu";
 import { notify } from "./notice";
 import { pairingForm } from "./pair-form";
 import { closePanel, openPanel, panel, showingPanel, type Panel } from "./panel";
-import { alertSwitch, field, openSettings } from "./sheet";
+import { alertSwitch, boxed, field, openSettings } from "./sheet";
 import { state } from "./state";
 import type { View } from "./types";
 
@@ -42,6 +43,7 @@ function row(label: string, end: string, go: () => void, cls = "", sub = "", dot
   const text = el("span", { className: "rl" }, label, ...(sub ? [el("small", {}, sub)] : []));
   const b = button("choice " + cls, go, text, [label, sub, end].filter(Boolean).join(" "));
   if (end) b.append(el("span", { className: "state" }, end));
+  if (!dots && !cls.includes("more")) b.append(chevron());
   if (dots) {
     const more = icon("more");
     more.classList.add("dots3");
@@ -143,7 +145,7 @@ export function openGemmy(): void {
     part(api().mediaLink(), (l) => {
       if (!l.linked && l.configured === false) return;
       connections.hidden = false;
-      slot.avrana.replaceWith(row("Avrana", l.linked ? "Paired" : "Not paired", openAvrana));
+      slot.avrana.replaceWith(row("Avrana", l.linked ? "Connected" : "Not connected", openAvrana));
     }),
     part(api().about(), (a) => {
       knows.hidden = false;
@@ -168,7 +170,7 @@ export function openGemmy(): void {
     part(Promise.all([api().get(), api().remembered()]), ([me, kept]) => {
       knows.hidden = false;
       const forget = row("Forget our conversations", "", () => {
-        sure("Forget our conversations", "Your chats with Gemmy are deleted, here and on the server. What Gemmy remembers stays.", "Forget them", (b) => {
+        sure("Forget our conversations", "Your chats with Gemmy are deleted, here and everywhere else. What Gemmy remembers stays.", "Forget them", (b) => {
           b.disabled = true;
           void api().forgetConversations().then((n) => {
             clearChats();
@@ -182,7 +184,7 @@ export function openGemmy(): void {
       if (kept.memoryItems) void part(api().memory(me.member), (items) => remembered(facts, items));
     }),
   ]).then(() => {
-    if (failed) wait.textContent = "Some of this didn't load. Try again in a bit.";
+    if (failed) wait.textContent = "Couldn't load some of this. Try again.";
     else wait.remove();
   });
 }
@@ -206,7 +208,7 @@ function openAbout(text: string, max: number, withheld = false): void {
 function stillTrue(items: { id: string; text: string; since: string }[]): Node[] {
   const list = rows(...items.map((i) => {
     const settle = (go: Promise<unknown>, words: string): void => void go.then(() => (li.remove(), list.childElementCount || list.previousSibling?.remove(), notify(words)), oops);
-    const forget = button("wide", () => openMenu(forget, [{ label: "Forget it", act: () => settle(api().forget(i.id), "Forgot that"), cls: "danger" }], i.text), "Forget", `Forget: ${i.text}`);
+    const forget = button("wide", () => openMenu(forget, [{ label: "Forget", act: () => settle(api().forget(i.id), "Forgot that"), cls: "danger" }], i.text), "Forget", `Forget: ${i.text}`);
     const li = el("li", { className: "row two still" }, el("span", { className: "rl" }, i.text, el("small", {}, "Since " + since(i.since))),
       button("wide", () => settle(api().stillTrue(i.id), "Kept"), "Yes", `Yes, still true: ${i.text}`), forget);
     return li;
@@ -231,7 +233,7 @@ function remembered(list: HTMLUListElement, items: Remembered[], all = false): v
       }, "", (i.scope === "household" ? "The household" : "Only you") + (i.createdAt ? `, since ${since(i.createdAt)}` : ""), true);
       return li;
     }),
-    ...(items.length > cut.length ? [row(`${items.length - cut.length} more`, "", () => remembered(list, items, true), "accentrow")] : []),
+    ...(items.length > cut.length ? [row(`${items.length - cut.length} more`, "", () => remembered(list, items, true), "accentrow more")] : []),
   );
 }
 
@@ -254,7 +256,7 @@ const stateOf = (c: Connector): string => (c.state === "on" && c.name !== "Web s
 function openConnection(c: Connector): void {
   const remove = button("wide danger", () => void sure(`Remove ${c.name}`, "Gemmy won't be able to use it. You can add it again.", "Remove", (b) => {
     b.disabled = true;
-    void api().removeConnector(c.id).then(() => (openGemmy(), notify(`${c.name} removed`)), (e) => ((b.disabled = false), oops(e)));
+    void api().removeConnector(c.id).then(() => (void refreshDay(true), openGemmy(), notify(`${c.name} removed`)), (e) => ((b.disabled = false), oops(e)));
   }), "Remove");
   const tools = c.tools ?? [];
   const broken = c.state === "error" || c.state === "needs_setup";
@@ -262,7 +264,8 @@ function openConnection(c: Connector): void {
     c.name,
     ...(c.description ? [el("p", { className: "review" }, c.description)] : []),
     ...(broken ? [el("p", { className: "small problem pad" }, c.detail || STATE[c.state])] : c.detail ? [small(c.detail)] : []),
-    ...(c.state === "needs_setup" ? [] : [toggle("Gemmy can use this", c.state !== "off", (v) => api().setConnector(c.id, v).then(() => void (c.state = v ? "on" : "off")))]),
+    ...(c.state === "needs_setup" ? [] : [toggle("Gemmy can use this", c.state !== "off", (v) => api().setConnector(c.id, v).then(() => (void refreshDay(true), void (c.state = v ? "on" : "off")))),
+      ...(c.kind === "calendar" ? [toggle(SHARE, !!c.household, (v) => api().shareConnector(c.id, v).then(() => void (c.household = v))), small(SHARED)] : [])]),
     ...(tools.length
       ? [
           heading("What it can do"),
@@ -296,26 +299,31 @@ function addForm(title: string, go: string, parts: Node[], act: () => Promise<st
   under(title, form);
 }
 
-const boxed = (label: string, control: HTMLElement): HTMLElement => el("label", { className: "boxed" }, el("span", {}, label), control);
 
-function openAddCalendar(): void {
+const SHARE = "Share it with the house";
+const SHARED = "The speaker and the other phones can read it. Without this, only you can, in the app.";
+
+export function openAddCalendar(): void {
+  let household = false;
   const name = input({ placeholder: "Family", maxLength: 60, autocapitalize: "words" });
   const url = input({ inputMode: "url", placeholder: "https://…/basic.ics", maxLength: 2000 });
   addForm(
     "Add a calendar",
-    "Add it",
+    "Add",
     [
       boxed("Name", name),
       boxed("Private address", url),
-      el("p", { className: "small" }, el("b", {}, "Google: "), "Calendar settings, Integrate calendar, “Secret address in iCal format”."),
+      el("p", { className: "small" }, el("b", {}, "Google: "), "on a computer, Calendar settings, your calendar, “Secret address in iCal format”."),
       el("p", { className: "small" }, el("b", {}, "iCloud: "), "tap ⓘ by the calendar, Public Calendar, Share Link."),
       small("Anyone with the address can read it. Gemmy only reads."),
+      toggle(SHARE, false, async (v) => void (household = v)),
+      small(SHARED),
     ],
     () => {
       const at = httpsAddress(url.value);
       if (!name.value.trim()) return "Give it a name.";
       if (!at) return "That doesn't look like a calendar address.";
-      return api().addConnector({ kind: "calendar", name: name.value.trim(), url: at }).then((c) => `${c.name || name.value.trim()} added`);
+      return api().addConnector({ kind: "calendar", name: name.value.trim(), url: at, household }).then((c) => (void refreshDay(true), c)).then((c) => `${c.name || name.value.trim()} added`);
     },
   );
 }
@@ -326,7 +334,7 @@ function openAddServer(): void {
   const token = input({ type: "password", placeholder: "Only if it needs one", maxLength: 2000 });
   addForm(
     "Add a server",
-    "Add it",
+    "Add",
     [boxed("Name", name), boxed("Server address", url), boxed("Token or key", token), small("Only add ones you trust.")],
     () => {
       const at = httpsAddress(url.value);
@@ -349,10 +357,10 @@ function openAvrana(): void {
       if (l.linked) {
         const off = button("wide danger", () => {
           off.disabled = true;
-          void api().unlinkMedia().then(() => (again(), notify("Avrana unpaired")), (e) => ((off.disabled = false), oops(e)));
-        }, "Unpair Avrana");
+          void api().unlinkMedia().then(() => (again(), notify("Avrana disconnected")), (e) => ((off.disabled = false), oops(e)));
+        }, "Disconnect Avrana");
         body.replaceChildren(
-          el("p", { className: "review" }, "Paired. Ask for a film, a show or a book."),
+          el("p", { className: "review" }, "Connected. Ask for a film, a show or a book."),
           ...(typeof l.voice === "boolean"
             ? [toggle("Let the speaker use my Avrana", l.voice, (v) => api().setMediaVoice(v)), small("Anyone in the room can ask as you. It never says what you've been watching.")]
             : []),
@@ -371,7 +379,7 @@ function openAvrana(): void {
       }
       const token = input({ type: "password", placeholder: "Gemmy link", ariaLabel: "Gemmy link", maxLength: 400 });
       const said = el("p", { className: "small problem", role: "status" });
-      const go = el("button", { type: "submit", className: "wide accent" }, "Pair");
+      const go = el("button", { type: "submit", className: "wide accent" }, "Connect");
       const form = el("form", {}, el("div", { className: "newaisle" }, token), small("Make a Gemmy link in Avrana and paste it here."), go, said);
       form.onsubmit = (event) => {
         event.preventDefault();
@@ -379,7 +387,7 @@ function openAvrana(): void {
         if (!link) return void (said.textContent = "Paste the link first.");
         go.disabled = true;
         said.textContent = "";
-        void api().linkMedia(link).then(() => (again(), notify("Avrana paired")), (e) => ((go.disabled = false), (said.textContent = trouble(e))));
+        void api().linkMedia(link).then(() => (again(), notify("Avrana connected")), (e) => ((go.disabled = false), (said.textContent = trouble(e))));
       };
       body.replaceChildren(form);
     },
@@ -420,7 +428,7 @@ function openDocuments(): void {
       if (!showingPanel(mine)) return;
       const draw = (left: Doc[]): void => {
         lead.hidden = !!left.length;
-        lead.textContent = "None yet";
+        lead.textContent = "No documents yet.";
         list.replaceChildren(...left.map((d) => docRow(d, () => draw(left.filter((x) => x !== d)))));
       };
       draw(docs);
@@ -431,7 +439,7 @@ function openDocuments(): void {
 
 function docRow(d: Doc, gone: () => void): HTMLLIElement {
   const title = d.title.replace(/^upload:/, ""); // what a file sent without a title is called
-  const del = button("do", () => openMenu(del, [{ label: "Delete it", act: () => void api().removeDocument(d.id).then(() => (gone(), notify(`${title} deleted`)), oops), cls: "danger" }], title), "Delete", "Delete " + title);
+  const del = button("do", () => openMenu(del, [{ label: "Delete", act: () => void api().removeDocument(d.id).then(() => (gone(), notify(`${title} deleted`)), oops), cls: "danger" }], title), "Delete", "Delete " + title);
   return el(
     "li",
     { className: "row two" },

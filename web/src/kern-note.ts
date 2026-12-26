@@ -4,8 +4,8 @@
 // plain fallback, so a new tag from a newer Kern is never shown as a wrong specific claim.
 
 const REACH: Record<string, string> = {
-  kitchen: "Couldn't reach the kitchen list",
-  "kitchen-key": "Couldn't reach the kitchen list",
+  kitchen: "Couldn't check the list",
+  "kitchen-key": "Couldn't check the list",
   media: "Couldn't reach Avrana",
   home: "Couldn't reach the house",
 };

@@ -115,7 +115,7 @@ test("a token Gemmy turns down shows as signed out, not as a quiet blank", async
   assert.equal(k.kern.refused, true);
   assert.equal(k.canSend(), false);
   assert.equal(k.kern.chats.length, 1);
-  assert.match((await k.pair("klk_" + "a".repeat(43)))!, /Avrana link/);
+  assert.match((await k.pair("klk_" + "a".repeat(43)))!, /Gemmy link/);
 });
 
 test("only an https page is ever opened", async () => {

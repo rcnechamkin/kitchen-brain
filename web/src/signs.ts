@@ -23,7 +23,7 @@ export function whenWords(iso: string, now = Date.now()): string {
 const span = (mins: number): string => {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
-  return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`;
+  return h ? `${h} hr${m ? ` ${m} min` : ""}` : `${m} min`;
 };
 
 /** "was due 5:30, 12 min ago", "was due yesterday at 5 PM". */

@@ -19,6 +19,8 @@ export interface Connector {
   detail?: string;
   tools?: { name: string; description?: string; access: "read" | "write" }[];
   removable: boolean;
+  /** A calendar the speaker and the other phones may read too. */
+  household?: boolean;
 }
 
 export interface MediaLink {
@@ -129,8 +131,9 @@ export function meApi(conn: Conn) {
 
     connectors: async (): Promise<Connector[]> => (await call<{ connectors: Connector[] }>("GET", "/api/v1/me/connectors")).connectors ?? [],
     /** The server tries the address before it keeps it. The address and token go up once and are never sent back. */
-    addConnector: (it: { kind: "calendar" | "mcp"; name: string; url: string; token?: string }): Promise<Connector> => call("POST", "/api/v1/me/connectors", it),
+    addConnector: (it: { kind: "calendar" | "mcp"; name: string; url: string; token?: string; household?: boolean }): Promise<Connector> => call("POST", "/api/v1/me/connectors", it),
     setConnector: (id: string, enabled: boolean): Promise<unknown> => call("PUT", "/api/v1/me/connectors/" + encodeURIComponent(id), { enabled }),
+    shareConnector: (id: string, household: boolean): Promise<unknown> => call("PUT", "/api/v1/me/connectors/" + encodeURIComponent(id), { household }),
     removeConnector: (id: string): Promise<unknown> => call("DELETE", "/api/v1/me/connectors/" + encodeURIComponent(id)),
 
     mediaLink: (): Promise<MediaLink> => call("GET", "/api/v1/me/media-link"),

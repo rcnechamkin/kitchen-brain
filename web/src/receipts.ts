@@ -24,7 +24,7 @@ export async function openReceipts(back: () => void = close, skipped: Set<string
   try {
     queue = await api.receiptReview();
   } catch {
-    return notify("Couldn't reach the server. Try again.");
+    return notify("Couldn't load receipts. Try again.");
   }
   const line = queue.lines.find((l) => !skipped.has(l.id));
   if (!line) {
@@ -32,7 +32,7 @@ export async function openReceipts(back: () => void = close, skipped: Set<string
       "Receipts",
       el("p", { className: "review" }, queue.total ? "Nothing more for now." : "All checked."),
       button("wide", () => void openSaved(() => void openReceipts(back, skipped)), "Saved answers"),
-      button("link back", back, "Done"),
+      button("link back", back, "Back"),
     );
     void sync();
     return;
@@ -67,7 +67,7 @@ async function openSaved(back: () => void): Promise<void> {
   try {
     saved = (await api.receiptAliases()).aliases;
   } catch {
-    return notify("Couldn't reach the server. Try again.");
+    return notify("Couldn't load receipts. Try again.");
   }
   const rows = saved.map((a) =>
     el(

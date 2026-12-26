@@ -3,7 +3,7 @@
 // reply's words are. Gemmy's words are drawn by markdown.ts as text: no HTML, no images, safe links.
 // The design: docs/kern-tab.md, "The thread".
 import { exchanges, type Chat, type Choice, type Exchange, type Msg, type Source, type Turn } from "./chats";
-import { button, el, icon } from "./dom";
+import { button, el, icon, chevron } from "./dom";
 import { answer, canRetry, canSend, chat, choose, crossStep, deleteChat, follow, isUndoing, keepIt, kern, newChat, openChat, retry, send, undo, check, failedButton, openQuestion } from "./kern";
 import { degradedNote } from "./kern-note";
 import { plain, render as markdown } from "./markdown";
@@ -44,7 +44,6 @@ const copied = (words: string): void => void copyText(words).then((ok) => notify
 // The pen tick from the design (20 x 20.5), sitting on the words' baseline.
 const TICK = '<svg viewBox="0 0 20 20.5" aria-hidden="true"><path pathLength="1" d="M3.33333 15.1667C5 16.1667 6.16667 17.5 7.16667 19.5C9.66667 14.1667 12.8333 10.8333 17.0833 8.16667"/></svg>';
 const tickMark = (draw = false): HTMLElement => el("span", { className: "tick" + (draw ? " draw" : ""), innerHTML: TICK });
-const chevron = (): HTMLElement => el("span", { className: "chev", innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg>' });
 const offline = <T extends HTMLButtonElement>(b: T): T => Object.assign(b, { disabled: !canSend() });
 
 // ---- one reply -------------------------------------------------------------------------
@@ -162,7 +161,7 @@ function resultBlock(r: Result, turn: Turn, at: number, live: boolean): HTMLElem
   }
   if (r.kind === "events") {
     const first = r.rows.find((x) => x.start);
-    if (first) block.append(el("p", { className: "dayhead" }, new Date(first.start!.length === 10 ? first.start + "T12:00" : first.start!).toLocaleDateString("en", { weekday: "long", day: "numeric", month: "long" }).replace(/^(\w+), (\w+) (\d+)$/, "$1 $3 $2")));
+    if (first) block.append(el("p", { className: "dayhead" }, new Date(first.start!.length === 10 ? first.start + "T12:00" : first.start!).toLocaleDateString("en", { weekday: "long", day: "numeric", month: "long" })));
     if (!r.rows.length) block.append(el("div", { className: "head" }, el("p", {}, "Nothing on the calendar.")));
   }
   if (!once) block.append(...resultRows(r, msg, at, live));
@@ -321,7 +320,7 @@ function reply(turn: Turn, live: boolean): Node[] {
   if (note) out.push(el("p", { className: "note" }, note));
   if (msg.sources?.length) out.push(sources(msg.sources));
   if (msg.offer && live) {
-    out.push(offline(button("wide check", () => void retry(turn.mine, true), "Use the API instead")), el("p", { className: "note" }, "That one costs a little."));
+    out.push(offline(button("wide check", () => void retry(turn.mine, true), "Ask the paid one")), el("p", { className: "note" }, "It costs a few cents."));
   }
   if (msg.status === "cut" || msg.status === "stopped") out.push(...failure(turn, live));
   if (msg.keep) out.push(...keeps(msg, live));

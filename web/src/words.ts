@@ -14,13 +14,13 @@ export const clock = (at: number): string =>
 
 export const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() === new Date(b).toDateString();
 
-/** "Today", else "Tuesday 22 December" (with the year when it isn't this one). */
+/** "Today", else "Tuesday, December 22" (with the year when it isn't this one). */
 export function dayName(at: number, now = Date.now()): string {
   if (sameDay(at, now)) return "Today";
   const d = new Date(at);
   const part = (o: Intl.DateTimeFormatOptions): string => d.toLocaleDateString("en", o);
-  const year = d.getFullYear() === new Date(now).getFullYear() ? "" : " " + d.getFullYear();
-  return `${part({ weekday: "long" })} ${d.getDate()} ${part({ month: "long" })}${year}`;
+  const year = d.getFullYear() === new Date(now).getFullYear() ? "" : ", " + d.getFullYear();
+  return `${part({ weekday: "long" })}, ${part({ month: "long" })} ${d.getDate()}${year}`;
 }
 
 /** A prose answer's first sentence, set larger when there's more under it. null when the answer is all one thing. */

@@ -216,7 +216,7 @@ function shortShelf(): Node[] {
     ...short.slice(0, SHORT).map((s) => {
       const store = listedAt(s.id, s.name);
       return el("div", { className: "have " + s.state.toLowerCase() }, el("b", { className: "sign" }, s.name),
-        el("p", {}, `${s.state === "OUT" ? "out" : "low"}${store ? `, on the ${store} list` : ""}`), ...(store ? [] : [button("btn line", () => addShort(s), "Add it", `Add ${s.name} to the list`)]));
+        el("p", {}, `${s.state === "OUT" ? "out" : "low"}${store ? `, on the ${store} list` : ""}`), ...(store ? [] : [button("btn line", () => addShort(s), "Add to list", `Add ${s.name} to the list`)]));
     }),
     el("div", { className: "also" }, el("p", { className: "facts" }, rest), button("link", () => show("pantry"), "The whole pantry")))];
 }
@@ -315,7 +315,7 @@ export function openAddRecipe(): void {
   const read = async (): Promise<void> => {
     if (!url.value.trim()) return url.focus();
     if (!state.online) {
-      said.textContent = "Importing needs a connection.";
+      said.textContent = "You're offline. Try again later.";
       return;
     }
     go.disabled = true;

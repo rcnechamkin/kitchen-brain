@@ -133,10 +133,10 @@ export async function changeTimer(c: TimerChange): Promise<string | null> {
     if (body.code === "speaker_away") return "The speaker's offline, so it couldn't ring.";
     if (body.code === "home_down") return "Can't reach home.";
     if (body.code === "kill_switch" || body.code === "control_off") return "Gemmy is switched off.";
-    if (body.code === "unsure") return "No answer. Check if it went through before you try again.";
+    if (body.code === "unsure") return "That may not have gone through. Check before you try again.";
     return "That didn't work. Try again.";
   } catch {
     epoch++;
-    return "No answer. Check if it went through before you try again.";
+    return "That may not have gone through. Check before you try again.";
   }
 }

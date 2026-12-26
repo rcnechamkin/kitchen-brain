@@ -13,7 +13,7 @@ import { krogerOn, krogerSummary, openKrogerAccount, openKrogerList, openKrogerS
 import { notify } from "./notice";
 import { openReceipts, receiptsWaiting } from "./receipts";
 import { scanSection } from "./scan";
-import { button, el } from "./dom";
+import { button, chevron, el } from "./dom";
 import { dots, every, keepsRunningOut, rhythmLine, why } from "./insight";
 import { DEFAULTS, isTemp, state } from "./state";
 import { flipStore, storesLabel, usualStores } from "./stores";
@@ -67,6 +67,9 @@ function draggable(handle: HTMLElement): HTMLElement {
 
 export const field = (label: string, control: HTMLElement, cls = ""): HTMLLabelElement =>
   el("label", { className: "field " + cls }, el("span", {}, label), control);
+
+/** A box to type in, in a form: its name above it. */
+export const boxed = (label: string, control: HTMLElement): HTMLElement => el("label", { className: "boxed" }, el("span", {}, label), control);
 
 /** "Alert this phone", where it's wanted: next to setting a timer, and in Gemmy's settings. */
 export function alertSwitch(label: string): HTMLElement[] {
@@ -165,7 +168,7 @@ export function openStorePicker(item: ItemFacts, back: () => void = close): void
       ...state.lists.map((l) => choice(l.name, ids.includes(l.id), () => set(flipStore(ids, l.id)))),
     ),
     el("p", { className: "count" }, first ? (ids.length > 1 ? `Goes on ${first.name}'s list. Shows at the others too.` : `Goes on ${first.name}'s list.`) : "Shows at every store."),
-    button("link back", back, "Done"),
+    button("link back", back, "Back"),
   );
 }
 
@@ -174,7 +177,7 @@ export function openAisles(back?: () => void): void {
   aislesBack = back;
   const rows = state.aisles.map((a) => {
     const n = inAisle(a);
-    return el("li", {}, button("choice", () => openAisle(a), a.name, `${a.name}, ${n} in the Pantry`), el("span", { className: "n" }, n ? String(n) : ""));
+    return el("li", {}, ...opens(a.name, n ? String(n) : "", `${a.name}, ${n} in the Pantry`, () => openAisle(a)));
   });
   open(
     "Aisles",
@@ -343,7 +346,7 @@ export function openCategories(back?: () => void): void {
   const again = (): void => openCategories(back);
   const rows = state.categories.map((c) => {
     const n = inCategory(c);
-    return el("li", {}, button("choice", () => openCategory(c, again), c.name, `${c.name}, ${n} in the Pantry`), el("span", { className: "n" }, n ? String(n) : ""));
+    return el("li", {}, ...opens(c.name, n ? String(n) : "", `${c.name}, ${n} in the Pantry`, () => openCategory(c, again)));
   });
   open(
     "Categories",
@@ -402,11 +405,11 @@ export function openStores(back?: () => void): void {
   const rows = state.lists.map((l) => {
     const hidden = state.settings.hiddenStores.includes(l.id);
     const tag = l.main ? "Main" : hidden ? "Hidden" : "";
-    return el("li", {}, button("choice", () => openStore(l, again), l.name, l.name + (tag ? `, ${tag.toLowerCase()}` : "")), el("span", { className: "n" }, tag));
+    return el("li", {}, ...opens(l.name, tag, l.name + (tag ? `, ${tag.toLowerCase()}` : ""), () => openStore(l, again)));
   });
   open(
     "Stores",
-    el("p", { className: "count" }, "In the order of the tabs"),
+    el("p", { className: "count" }, "In the order they show"),
     el("ul", { className: "choices" }, ...rows),
     newNameForm("New store", (name) => (newStore(name), again())),
     ...(back ? [button("link back", back, "Settings")] : []),
@@ -455,12 +458,19 @@ function toggle(label: string, key: { [K in keyof Settings]: Settings[K] extends
 function ago(ms: number): string {
   if (!ms) return "Not yet";
   const mins = Math.round((Date.now() - ms) / 60_000);
-  return mins < 1 ? "Just now" : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : new Date(ms).toLocaleDateString();
+  return mins < 1 ? "Just now" : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} hr ago` : new Date(ms).toLocaleDateString("en", { month: "long", day: "numeric" });
+}
+
+function opens(label: string, end: string, said: string, go: () => void): Node[] {
+  const b = button("choice", go, el("span", { className: "g" }, label), said);
+  b.append(...(end ? [el("span", { className: "state" }, end)] : []), chevron());
+  return [b];
 }
 
 /** A row that opens another sheet, with a count at the end. */
-const opener = (label: string, count: string, go: () => void): HTMLLIElement =>
-  el("li", {}, button("choice", go, label, `${label}, ${count}`), el("span", { className: "n" }, count));
+const opener = (label: string, count: string, go: () => void): HTMLLIElement => {
+  return el("li", {}, ...opens(label, count, `${label}, ${count}`, go));
+};
 
 /** This phone's choices, the household's stores, aisles and categories, and the data. */
 export function openSettings(): void {
@@ -496,7 +506,7 @@ export function openSettings(): void {
       // Kitchen Brain has no copy of the Gemmy pairing or chats, so they stay.
       for (const key of Object.keys(localStorage)) if (key.startsWith("k2:") && !/^k2:(settings|me|kern.*|gemmy.*)$/.test(key)) localStorage.removeItem(key);
       location.reload();
-    }, "Reload everything from the server"),
+    }, "Reload everything"),
     { disabled: waiting > 0 },
   );
   const k = krogerSummary();
@@ -634,7 +644,7 @@ export function openKitchen(): void {
   const receipts = el("div");
   body.push(scanSection(openKitchen), receipts);
 
-  body.push(button("wide", openSettings, "Settings"));
+  body.push(button("link back", openSettings, "Settings"));
   open("History and sets", ...body);
   void receiptsWaiting().then((n) => {
     if (n > 0) receipts.append(button("wide", () => void openReceipts(openKitchen), `Receipts to check (${n})`));
@@ -649,7 +659,7 @@ export function askWho(): void {
     setMe(name.value);
     close();
   };
-  const form = el("form", {}, field("Name", name), button("wide accent", done, "Save"));
+  const form = el("form", {}, boxed("Name", name), button("wide accent", done, "Save"));
   form.onsubmit = (event) => (event.preventDefault(), done());
   open("Whose phone is this?", el("p", { className: "review" }, "So the other phone can show who added what."), form);
 }
@@ -662,7 +672,7 @@ export function askSetName(items: string[]): void {
     saveSet(name.value, items);
     close();
   };
-  const form = el("form", {}, field("Name", name), button("wide accent", done, "Save"));
+  const form = el("form", {}, boxed("Name", name), button("wide accent", done, "Save"));
   form.onsubmit = (event) => (event.preventDefault(), done());
   open("Save as a set", el("p", { className: "review" }, items.join(", ")), form);
   name.focus();
